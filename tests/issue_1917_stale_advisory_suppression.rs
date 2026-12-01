@@ -30,9 +30,10 @@ const RETIRED_ADVISORY: &str = "GHSA-2f9f-gq7v-9h6m";
 /// here, which forces its author to name the crate carrying the risk — and
 /// makes the suppression fail loudly once that crate leaves `Cargo.lock`.
 const JUSTIFIED_IGNORES: &[(&str, &str)] = &[
-    // Empty: `deny.toml` suppresses no advisory. RUSTSEC-2024-0436 (paste)
-    // was retired when parquet 59.3.0 finished migrating to `pastey` and
-    // `paste` left the graph (Issue #2054).
+    // History: RUSTSEC-2024-0436 (paste) was retired when parquet 59.3.0
+    // finished migrating to `pastey` and `paste` left the graph (Issue #2054).
+    // chrono is unmaintained with no safe upgrade and enters only via the Arrow/parquet stack (Issue #2586).
+    ("RUSTSEC-2026-0543", "chrono"),
 ];
 
 fn repo_root() -> &'static Path {

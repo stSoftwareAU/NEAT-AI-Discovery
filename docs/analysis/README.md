@@ -46,6 +46,7 @@ flowchart LR
 | [`candidates-cache-study-1920.md`](candidates-cache-study-1920.md) — production candidates-cache study | #1920 | 2026-08-02 | **Superseded** — all three follow-ups (#1923, #1924, #1925) have shipped |
 | [`neuron-ranking-score-1924.md`](neuron-ranking-score-1924.md) — the reliability-weighted add-neuron rank score | #1924 | 2026-08-02 | **Current** |
 | [`module-skip-attribution-1925.md`](module-skip-attribution-1925.md) — why a barren run proposed nothing | #1925 | 2026-08-02 | **Current** |
+| [`compaction-convergence-audit-2586.md`](compaction-convergence-audit-2586.md) — Discovery compaction paths audited against the shared core `compact_creature` API | #2586 | 2026-12-01 | **Current** |
 
 ## Related `docs/`-level audits
 
