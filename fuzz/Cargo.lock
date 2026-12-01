@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "neat_ai_discovery"
-version = "0.74.371"
+version = "0.74.372"
 dependencies = [
  "anyhow",
  "arrow",
