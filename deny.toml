@@ -56,13 +56,22 @@ highlight = "lowest-version"
 # the check instead of warning, so a stale suppression is caught by the tooling
 # rather than by an audit years later (Issue #1917).
 unused-ignored-advisory = "deny"
-# No advisory is suppressed. RUSTSEC-2024-0436 (paste, unmaintained) was
-# ignored while parquet pulled `paste` in transitively; parquet 59.3.0 completed
-# the migration to `pastey` the ignore was waiting on, so `paste` left
-# Cargo.lock and the ignore matched nothing. `unused-ignored-advisory = "deny"`
-# then failed every `cargo deny check`, which disabled dependency bumps for the
-# repo until the dead entry was removed (Issue #2054).
-ignore = []
+# One advisory is suppressed: RUSTSEC-2026-0543 (chrono, unmaintained, no safe
+# upgrade available). `chrono` enters only transitively via the Apache Arrow
+# crates behind `arrow` and `parquet`, which this crate cannot replace; it is
+# not a direct dependency (Issue #2586).
+# `tests/issue_1917_stale_advisory_suppression.rs` ties the ignore to `chrono`
+# being in Cargo.lock, and with `unused-ignored-advisory = "deny"` the ignore
+# fails loud once chrono leaves the graph, so remove it then.
+# History: RUSTSEC-2024-0436 (paste, unmaintained) was ignored while parquet
+# pulled `paste` in transitively; parquet 59.3.0 completed the migration to
+# `pastey` the ignore was waiting on, so `paste` left Cargo.lock and the ignore
+# matched nothing. `unused-ignored-advisory = "deny"` then failed every
+# `cargo deny check`, which disabled dependency bumps for the repo until the
+# dead entry was removed (Issue #2054).
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (no safe upgrade); it enters only through the arrow/parquet stack, which this crate cannot replace" },
+]
 
 # =============================================================================
 # Sources — only allow crates from crates.io
