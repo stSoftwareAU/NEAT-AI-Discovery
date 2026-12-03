@@ -138,7 +138,10 @@ mod supervisor_tests {
         while !marker.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(marker.exists(), "owned child received its request and parked");
+        assert!(
+            marker.exists(),
+            "owned child received its request and parked"
+        );
     }
 
     /// A child parked after request authorisation must be killed and reaped,
@@ -150,12 +153,10 @@ mod supervisor_tests {
         let temp = tempfile::tempdir().unwrap();
         let (first_executable, first_id) = fixture(temp.path(), "first");
         let (second_executable, second_id) = fixture(temp.path(), "second");
-        let first = std::thread::spawn(move || {
-            take_json(check_gpu_available_in_lifecycle(first_id))
-        });
-        let second = std::thread::spawn(move || {
-            take_json(check_gpu_available_in_lifecycle(second_id))
-        });
+        let first =
+            std::thread::spawn(move || take_json(check_gpu_available_in_lifecycle(first_id)));
+        let second =
+            std::thread::spawn(move || take_json(check_gpu_available_in_lifecycle(second_id)));
         wait_parked(&first_executable);
         wait_parked(&second_executable);
 
@@ -165,7 +166,10 @@ mod supervisor_tests {
         assert_eq!(report["driverInitialisations"], 0, "{report}");
         assert_eq!(first.join().unwrap()["errorKind"], "gpu_lifecycle_closed");
         assert!(!first_executable.with_extension("late").exists());
-        assert!(!second.is_finished(), "closing one lifecycle must not cancel another");
+        assert!(
+            !second.is_finished(),
+            "closing one lifecycle must not cancel another"
+        );
         assert_eq!(
             take_json(check_gpu_available_in_lifecycle(first_id))["errorKind"],
             "gpu_lifecycle_closed"
@@ -229,12 +233,20 @@ fn process_lifecycle_routes_real_gpu_off_helper() {
     const CHILD: &str = "DISCOVERY_TEST_PROCESS_LIFECYCLE_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let result = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "process_lifecycle_routes_real_gpu_off_helper", "--nocapture"])
+            .args([
+                "--exact",
+                "process_lifecycle_routes_real_gpu_off_helper",
+                "--nocapture",
+            ])
             .env(CHILD, "1")
             .env("NEAT_AI_DISCOVERY_GPU", "off")
             .output()
             .unwrap();
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         return;
     }
 

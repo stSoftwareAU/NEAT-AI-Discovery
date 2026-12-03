@@ -23,6 +23,7 @@ pub mod ffi;
 mod ffi_internal;
 pub mod ffi_types;
 pub mod focus;
+mod gpu_process;
 pub mod intern;
 pub mod observability;
 pub mod parquet_format;
@@ -31,7 +32,6 @@ pub mod streaming;
 pub mod tracking_alloc;
 pub mod types;
 mod watchdog;
-mod gpu_process;
 
 // Re-export the FFI boundary types so that `crate::TypeName` and
 // `neat_ai_discovery::TypeName` continue to work for existing callers

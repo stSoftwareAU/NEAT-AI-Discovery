@@ -129,7 +129,9 @@ pub fn analyze_parallel_internal(input_json: &str) -> Result<String> {
         }
         return match crate::gpu_process::run(&entry, "analyze", &payload.to_string()) {
             Ok(json) => Ok(json),
-            Err(error) => Ok(serde_json::to_string(&AnalyzeParallelOutput::failure(&error))?),
+            Err(error) => Ok(serde_json::to_string(&AnalyzeParallelOutput::failure(
+                &error,
+            ))?),
         };
     }
     let combined_input = build_analyze_all_input_from_parallel(input);

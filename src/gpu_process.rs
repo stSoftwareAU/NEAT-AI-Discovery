@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
 use crate::analysis::gpu::admission::{LifecycleEntry, admit_with};
 use crate::config::GpuMode;
-use crate::ffi_types::{DiscoveryError, AnalyzeParallelOutput};
+use crate::ffi_types::{AnalyzeParallelOutput, DiscoveryError};
+use anyhow::{Context, Result, bail};
 
 struct Process {
     lifecycle_id: u64,
@@ -96,7 +96,9 @@ impl Drop for OwnedProcess {
         loop {
             let pending = {
                 let mut child = self.process.child();
-                child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+                child
+                    .as_mut()
+                    .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
             };
             if !pending {
                 break;
@@ -139,7 +141,9 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
     // tracks the entire process lifetime, not a local driver operation.
     let _permit = admit_with(&GpuMode::Auto, Some(Arc::clone(entry)), "GPU subprocess")
         .map_err(|refusal| refusal.into_discovery_error())?;
-    let executable = entry.process_executable().context("GPU process executable missing")?;
+    let executable = entry
+        .process_executable()
+        .context("GPU process executable missing")?;
     // Register before spawning so a cancellation during spawn cannot miss
     // this request. A child receives no frame until its handle is owned.
     let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -165,7 +169,11 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
         return cancellation_result(reason, id, operation);
     }
     let mut child = Command::new(executable)
-        .args(["gpu-worker-supervised", env!("CARGO_PKG_VERSION"), operation])
+        .args([
+            "gpu-worker-supervised",
+            env!("CARGO_PKG_VERSION"),
+            operation,
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -182,7 +190,10 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
 
     let telemetry = Arc::clone(&process);
     let diagnostics = std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(std::result::Result::ok) {
+        for line in BufReader::new(stderr)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
             if let Some(sample) = line.strip_prefix("DISCOVERY_GPU_MEMORY ")
                 && let Some((allocated, resident)) = sample.split_once(' ')
                 && let Ok(allocated) = allocated.parse::<u64>()
@@ -203,12 +214,7 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
         let mut response = String::new();
         stdout.read_to_string(&mut response)?;
         let status = loop {
-            if let Some(status) = process
-                .child()
-                .as_mut()
-                .expect("owned child")
-                .try_wait()?
-            {
+            if let Some(status) = process.child().as_mut().expect("owned child").try_wait()? {
                 break status;
             }
             std::thread::sleep(Duration::from_millis(10));

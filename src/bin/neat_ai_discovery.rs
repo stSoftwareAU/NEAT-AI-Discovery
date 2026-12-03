@@ -86,10 +86,12 @@ fn main() -> Result<()> {
     neat_ai_discovery::observability::init_tracing();
     if supervised {
         // Separate telemetry stream from stdout's native JSON response.
-        std::thread::spawn(|| loop {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            let bytes = neat_ai_discovery::ffi::discovery_memory_usage_bytes();
-            eprintln!("DISCOVERY_GPU_MEMORY {bytes} {}", resident_bytes(bytes));
+        std::thread::spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let bytes = neat_ai_discovery::ffi::discovery_memory_usage_bytes();
+                eprintln!("DISCOVERY_GPU_MEMORY {bytes} {}", resident_bytes(bytes));
+            }
         });
     }
 
