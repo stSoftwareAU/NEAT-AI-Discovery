@@ -102,8 +102,9 @@ fn late_teardown_at_module_checks(include_synapse: bool, include_neuron: bool) {
     let directory = tempfile::tempdir().expect("temporary fixture directory");
     let parquet = directory.path().join("records.parquet");
     let mut records = Vec::new();
-    for index in 0..32 {
-        let value = index as f32 / 32.0;
+    for index in 0_u16..32 {
+        let value = f32::from(index) / 32.0;
+        let index = u32::from(index);
         records.push(DiscoverRecord::new(
             index,
             "input-0".to_string(),
