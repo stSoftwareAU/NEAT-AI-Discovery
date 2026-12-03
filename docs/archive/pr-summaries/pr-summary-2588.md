@@ -81,6 +81,6 @@ Results on the final head:
 - The consumer-side pin and Deno FFI integration regression are not done here. They belong to stSoftwareAU/NEAT-AI#4204.
 - No independent Spec or Standards reviewer was run, because the issue has no acceptance-criteria heading.
 - The inventory sentence "29 Rust files and 7 WGSL shaders" in `docs/audits/security-sweep-chunk-9-gpu-wgsl.md` was already stale before this PR and is left as is.
-- No CI run has been observed.
+- CI on the previous pushed head (`62133fec`) showed 17 checks passing and 0 failing. CI has not yet run on the final head.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
