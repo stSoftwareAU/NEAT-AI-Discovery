@@ -624,9 +624,14 @@ Teardown result:
 {"success":true,"lifecycleId":7,"drained":true,"inFlightInitialisations":0,"admittedInitialisations":2,"driverInitialisations":1,"refusedAdmissions":0}
 ```
 
-`drained: false` means an admitted initialisation was still in the driver when
-the wait expired. The worker should not unload or terminate until it can
-tolerate that. An unknown or already torn-down id returns:
+`drained: true` is an **initialisation drain only**: no `GpuInitPermit` is held,
+so no *new* native driver initialisation can start for that lifecycle. It does
+**not** prove that outstanding native FFI calls or GPU worker/probe threads have
+exited (a permit is released before the GPU queue begins processing, and an
+already-admitted `analyze_parallel` keeps running after teardown), so it is
+**not** permission to unload the library. `drained: false` means an admitted
+initialisation was still in the driver when the wait expired. An unknown or
+already torn-down id returns:
 
 ```json
 {"success":false,"lifecycleId":7,"error":"...","errorKind":"gpu_lifecycle_closed","retryable":false}
@@ -677,10 +682,22 @@ something other than `auto` or `on`.
 1. On worker start call `open_gpu_lifecycle()` and keep the id.
 2. Pass `gpuLifecycleId` in every `analyze_parallel` input and use
    `check_gpu_available_in_lifecycle(id)` instead of `check_gpu_available()`.
-3. At teardown call `cancel_analysis()` if desired, then
-   `teardown_gpu_lifecycle(id, boundedMs)` **before** terminating the worker or
-   closing the dylib. Treat `gpu_lifecycle_closed` from late in-flight calls as
-   an expected teardown outcome.
+3. To shut down, in order:
+   1. Stop issuing new native calls and close the worker's own admission, so
+      nothing new reaches the library.
+   2. Call `cancel_analysis()` if desired, then
+      `teardown_gpu_lifecycle(id, boundedMs)`. Treat `gpu_lifecycle_closed` from
+      late in-flight calls (including one that passed an earlier availability
+      check) as an expected teardown outcome.
+   3. Wait for every outstanding native FFI call (`analyze_parallel`,
+      `check_gpu_available_in_lifecycle`, ...) to return, and optionally poll
+      `is_analysis_active()` until it returns `0` (see
+      [Analysis Lifecycle Guard](#analysis-lifecycle-guard-issue-1048)).
+   4. Free every returned `char*` with `free_discovery_result` **while the
+      library is still loaded**.
+   5. Only then terminate the worker or close the dylib. `drained: true` alone
+      is not sufficient. If native calls or GPU threads are still unjoined after
+      a bounded timeout, keep the library loaded rather than unloading it.
 4. Open a new lifecycle for the next evolution.
 5. Set `NEAT_AI_DISCOVERY_GPU=off` to run with no native GPU probing at all.
 

@@ -584,16 +584,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
     // Early GPU availability check (Issue #988): fail fast with a structured
     // error before attempting expensive parquet I/O. The per-module checks in
     // synapse/neuron analysis are retained as a defence-in-depth measure.
-    match super::gpu::GpuAnalyzer::gpu_availability_admitted() {
-        Err(refusal) => return Err(refusal.into_discovery_error().into()),
-        Ok(false) => {
-            return Err(crate::ffi_types::DiscoveryError::GpuUnavailable {
-                reason: "No compatible GPU adapter found on this system".to_string(),
-            }
-            .into());
-        }
-        Ok(true) => {}
-    }
+    super::gpu::GpuAnalyzer::require_available()?;
 
     // Issue #1099: Check system memory pressure before expensive parquet I/O.
     // If the system is under CRITICAL pressure (< 5% available), cancel early

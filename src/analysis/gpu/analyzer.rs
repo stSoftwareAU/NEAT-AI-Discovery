@@ -352,6 +352,23 @@ impl GpuAnalyzer {
             .get_or_init(move || Self::check_gpu_availability_with_permit(permit).available))
     }
 
+    /// Fail-fast availability guard for the per-module analyses (Issue #2588).
+    ///
+    /// Unlike [`Self::gpu_is_available`] this keeps a refused admission typed:
+    /// a lifecycle torn down after the caller's initial check surfaces as
+    /// `DiscoveryError::GpuLifecycleClosed` (`gpu_lifecycle_closed`), not as a
+    /// permanent `GpuUnavailable` on a healthy GPU.
+    pub fn require_available() -> anyhow::Result<()> {
+        match Self::gpu_availability_admitted() {
+            Err(refusal) => Err(refusal.into_discovery_error().into()),
+            Ok(false) => Err(crate::ffi_types::DiscoveryError::GpuUnavailable {
+                reason: "No compatible GPU adapter found on this system".to_string(),
+            }
+            .into()),
+            Ok(true) => Ok(()),
+        }
+    }
+
     /// Check GPU availability with detailed diagnostics and error classification.
     ///
     /// The probe itself is bounded by `GPU_INIT_TIMEOUT_SECS` against the

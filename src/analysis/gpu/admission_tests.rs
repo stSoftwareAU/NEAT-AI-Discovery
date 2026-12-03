@@ -219,3 +219,39 @@ fn enter_lifecycle_restores_previous_scope() {
     }
     assert!(current_lifecycle().is_none());
 }
+
+/// Review of PR #2589: a teardown that lands after `analyze_all` passed its
+/// initial availability check, but before a per-module check, must read as
+/// `gpu_lifecycle_closed`, never as a permanent `GpuUnavailable`. The
+/// per-module analyses call `require_available`, so this drives that guard
+/// through a first admitted check, a teardown, then a second check.
+#[test]
+fn per_module_availability_check_after_teardown_is_lifecycle_closed_not_permanent() {
+    let entry = open();
+    let id = entry.id();
+    let worker = thread::spawn(move || {
+        let _scope = enter_lifecycle(Some(entry.clone()));
+        // The caller's initial check is admitted (whatever the host's GPU says).
+        if let Err(err) = GpuAnalyzer::require_available() {
+            assert!(!analyzer_refused_for(&err, id), "{err:#}");
+        }
+        assert!(teardown_lifecycle(id, 1000).unwrap().drained);
+        GpuAnalyzer::require_available()
+    });
+    let err = worker.join().unwrap().expect_err("must be refused");
+    assert!(analyzer_refused_for(&err, id), "unexpected error: {err:#}");
+    assert!(!matches!(
+        err.downcast_ref::<DiscoveryError>(),
+        Some(DiscoveryError::GpuUnavailable { .. })
+    ));
+
+    // The typed error survives the phase contexts added by the orchestration
+    // and classifies as `gpu_lifecycle_closed` at the FFI boundary.
+    let wrapped = err
+        .context("failed during neuron analysis phase")
+        .context("failed during analysis dispatch");
+    assert_eq!(
+        crate::ffi_types::classify_anyhow_error(&wrapped),
+        crate::ffi_types::DiscoveryErrorKind::GpuLifecycleClosed
+    );
+}
