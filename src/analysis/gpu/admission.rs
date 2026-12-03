@@ -101,6 +101,10 @@ pub struct LifecycleEntry {
     drained: Condvar,
     #[cfg(test)]
     park: ParkGate,
+    #[cfg(test)]
+    fake_gpu: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    after_queue: ParkGate,
 }
 
 impl fmt::Debug for LifecycleEntry {
@@ -119,6 +123,10 @@ impl LifecycleEntry {
             drained: Condvar::new(),
             #[cfg(test)]
             park: Mutex::new(None),
+            #[cfg(test)]
+            fake_gpu: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            after_queue: Mutex::new(None),
         }
     }
 
@@ -169,6 +177,40 @@ impl LifecycleEntry {
         let (release_tx, release_rx) = crossbeam_channel::bounded(1);
         *self.park.lock().unwrap_or_else(PoisonError::into_inner) = Some((parked_tx, release_rx));
         (parked_rx, release_tx)
+    }
+
+    /// Substitute only the external GPU boundary for this lifecycle and park
+    /// after the real queue constructor returns, before analysis dispatch.
+    #[cfg(test)]
+    pub(crate) fn park_after_queue_with_fake_gpu(
+        &self,
+    ) -> (
+        crossbeam_channel::Receiver<()>,
+        crossbeam_channel::Sender<()>,
+    ) {
+        self.fake_gpu.store(true, Ordering::Release);
+        let (parked_tx, parked_rx) = crossbeam_channel::bounded(1);
+        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+        *self
+            .after_queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((parked_tx, release_rx));
+        (parked_rx, release_tx)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn honour_after_queue_gate(&self) {
+        let gate = self
+            .after_queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some((parked, release)) = gate {
+            parked.send(()).expect("test is waiting for queue creation");
+            release
+                .recv_timeout(Duration::from_secs(30))
+                .expect("test must release analysis dispatch");
+        }
     }
 
     #[cfg(test)]
@@ -290,6 +332,12 @@ thread_local! {
 /// The lifecycle bound to the current thread, if any.
 pub fn current_lifecycle() -> Option<Arc<LifecycleEntry>> {
     CURRENT.with(|c| c.borrow().clone())
+}
+
+/// A test-only, per-lifecycle substitute for the external GPU driver.
+#[cfg(test)]
+pub(crate) fn uses_fake_gpu() -> bool {
+    current_lifecycle().is_some_and(|entry| entry.fake_gpu.load(Ordering::Acquire))
 }
 
 /// Restores the previous thread-scoped lifecycle on drop.

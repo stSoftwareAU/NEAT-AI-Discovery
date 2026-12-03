@@ -92,3 +92,81 @@ fn torn_down_and_unknown_lifecycles_are_refused() {
     assert_eq!(unknown["success"], false);
     assert_eq!(unknown["errorKind"], "gpu_lifecycle_closed");
 }
+
+// Use real Parquet so the cache loader and queue/dispatch are not bypassed.
+fn late_teardown_at_module_checks(include_synapse: bool, include_neuron: bool) {
+    use crate::parquet_format::write_records_to_parquet;
+    use crate::types::DiscoverRecord;
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().expect("temporary fixture directory");
+    let parquet = directory.path().join("records.parquet");
+    let mut records = Vec::new();
+    for index in 0..32 {
+        let value = index as f32 / 32.0;
+        records.push(DiscoverRecord::new(
+            index,
+            "input-0".to_string(),
+            Some(value),
+            value,
+            vec![0.0],
+        ));
+        records.push(DiscoverRecord::new(
+            index,
+            "output-0".to_string(),
+            Some(value * 0.4),
+            value * 0.4,
+            vec![0.1],
+        ));
+    }
+    write_records_to_parquet(parquet.to_str().unwrap(), &records).expect("write fixture");
+
+    let id = open_gpu_lifecycle();
+    let entry = resolve_lifecycle(id).unwrap();
+    let (parked, release) = entry.park_after_queue_with_fake_gpu();
+    let mut json: serde_json::Value =
+        serde_json::from_str(input_for(id).to_str().unwrap()).unwrap();
+    json["parquetFile"] = serde_json::json!(parquet.to_str().unwrap());
+    json["includeSynapseAnalysis"] = serde_json::json!(include_synapse);
+    json["includeNeuronAnalysis"] = serde_json::json!(include_neuron);
+    let input = CString::new(json.to_string()).unwrap();
+    let worker = std::thread::spawn(move || {
+        // SAFETY: input is a valid NUL-terminated string for this call.
+        take_json(unsafe { crate::ffi::analyze_parallel(input.as_ptr()) })
+    });
+
+    parked
+        .recv_timeout(Duration::from_secs(30))
+        .expect("analysis must pass initial availability, load Parquet and create the queue");
+    let report = take_json(teardown_gpu_lifecycle(id, 1000));
+    assert_eq!(report["success"], true, "{report}");
+    assert_eq!(report["drained"], true, "{report}");
+    assert!(entry.admitted_initialisations() >= 2, "{report}");
+    release.send(()).unwrap();
+
+    let out = worker.join().unwrap();
+    assert_eq!(out["success"], false, "{out}");
+    assert_eq!(out["errorKind"], "gpu_lifecycle_closed", "{out}");
+    assert!(
+        out.get("environmentallyDisabled")
+            .is_none_or(serde_json::Value::is_null),
+        "{out}"
+    );
+    assert_eq!(entry.driver_initialisations(), 0);
+    assert!(entry.refused_admissions() >= u64::from(include_synapse) + u64::from(include_neuron));
+}
+
+#[test]
+fn late_teardown_synapse_ffi_is_lifecycle_closed() {
+    late_teardown_at_module_checks(true, false);
+}
+
+#[test]
+fn late_teardown_neuron_ffi_is_lifecycle_closed() {
+    late_teardown_at_module_checks(false, true);
+}
+
+#[test]
+fn late_teardown_parallel_ffi_is_lifecycle_closed() {
+    late_teardown_at_module_checks(true, true);
+}

@@ -897,6 +897,10 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
     // Issue #1002: Both analyses run concurrently via rayon::join when both are
     // enabled, so randomised ordering is no longer needed — both get the full
     // time budget.
+    #[cfg(test)]
+    if let Some(entry) = super::gpu::admission::current_lifecycle() {
+        entry.honour_after_queue_gate();
+    }
     let dispatch_result = dispatch_analyses(
         synapse_input,
         neuron_input,

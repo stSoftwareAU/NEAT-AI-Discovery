@@ -159,6 +159,38 @@ impl GpuWorkQueue {
             let _lifecycle_scope = crate::analysis::gpu::admission::enter_lifecycle(lifecycle);
             run_guarded_gpu_thread(&drain_rx, thread_breaker, move || {
                 tracing::debug!("GPU thread started — initialising GpuAnalyzer");
+                // Exercise real queue startup and the work loop on GPU-less CI.
+                #[cfg(test)]
+                if crate::analysis::gpu::admission::uses_fake_gpu() {
+                    use super::fake_evaluator::{
+                        FakeEvaluatorFactory, FakeGpuEvaluator, WedgeBehaviour,
+                    };
+                    use crate::analysis::gpu::heartbeat::GpuHeartbeat;
+                    use std::sync::Arc;
+
+                    match crate::analysis::gpu::admission::admit("GpuAnalyzer::new") {
+                        Ok(permit) => {
+                            let heartbeat = Arc::new(GpuHeartbeat::new());
+                            let evaluator = FakeGpuEvaluator::new(
+                                WedgeBehaviour::Completes,
+                                Arc::clone(&heartbeat),
+                            );
+                            drop(permit);
+                            if init_tx.send(Ok(())).is_ok() {
+                                Self::run_work_loop(
+                                    evaluator,
+                                    work_rx,
+                                    &FakeEvaluatorFactory::new(),
+                                    &heartbeat,
+                                );
+                            }
+                        }
+                        Err(refusal) => {
+                            let _ = init_tx.send(Err(refusal.into_discovery_error().into()));
+                        }
+                    }
+                    return;
+                }
                 // Create analyzer on THIS thread to avoid wgpu thread-local state issues
                 match GpuAnalyzer::new() {
                     Ok(analyzer) => {

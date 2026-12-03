@@ -345,6 +345,11 @@ impl GpuAnalyzer {
     /// refusal is never cached.
     pub fn gpu_availability_admitted() -> Result<bool, GpuAdmissionRefusal> {
         let permit = admission::admit("gpu_is_available")?;
+        // Substitute the physical GPU only, after the real admission check.
+        #[cfg(test)]
+        if admission::uses_fake_gpu() {
+            return Ok(true);
+        }
         if let Some(cached) = GPU_AVAILABLE.get() {
             return Ok(*cached);
         }
@@ -417,6 +422,10 @@ impl GpuAnalyzer {
     ///
     /// A refused admission returns `false` without caching (Issue #2588).
     pub fn supports_unified_memory() -> bool {
+        #[cfg(test)]
+        if admission::uses_fake_gpu() {
+            return false;
+        }
         static UNIFIED_MEMORY: OnceLock<bool> = OnceLock::new();
 
         if let Some(cached) = UNIFIED_MEMORY.get() {
@@ -437,6 +446,10 @@ impl GpuAnalyzer {
     ///
     /// A refused admission returns `None` without caching (Issue #2588).
     pub fn get_adapter_info() -> Option<crate::analysis::shared::GpuAdapterInfo> {
+        #[cfg(test)]
+        if admission::uses_fake_gpu() {
+            return None;
+        }
         static ADAPTER_INFO: OnceLock<Option<crate::analysis::shared::GpuAdapterInfo>> =
             OnceLock::new();
 
