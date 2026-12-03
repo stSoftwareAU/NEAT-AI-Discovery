@@ -72,12 +72,12 @@ TDD note: these tests were not run red against the base branch, because the base
 Results on the final head:
 
 - `cargo fmt --all` and `cargo clippy --all-targets -- -D warnings`: clean.
-- `cargo test -q --lib -- admission ffi::lifecycle analysis::orchestration analysis::synapse::orchestration`: 22 passed.
-- `./quality.sh` was not re-run after the review fix; it passed every stage through tests on the previous head (`f8c7487`) before this change.
+- `cargo test -q --lib --tests --bins --all-features --no-fail-fast -- --test-threads=2` (the CI "Run tests" command): every test binary passes. CI had failed on `tests/issue_2113_chunk_09c_device_sweep.rs::every_cited_symbol_still_exists_in_its_cited_file`, because the review fix moved the `GpuUnavailable` construction from `analyze_all` into `GpuAnalyzer::require_available` while the CPU-fallback cross-check table in `docs/audits/security-sweep-chunk-9-gpu-wgsl.md` still cited it in `src/analysis/orchestration.rs`. Hops 2 and 3 of that table (and the matching summary row) now cite `gpu_is_available`, `gpu_availability_admitted` and `require_available` at their current lines.
+- `./quality.sh` was not re-run on this head.
 
 ## Not done or not checked
 
-- `./quality.sh` was not re-run on this head; only the formatter, clippy and the targeted tests above were.
+- `./quality.sh` was not re-run on this head; only the formatter, clippy and the full CI test command above were.
 - The consumer-side pin and Deno FFI integration regression are not done here. They belong to stSoftwareAU/NEAT-AI#4204.
 - No independent Spec or Standards reviewer was run, because the issue has no acceptance-criteria heading.
 - The inventory sentence "29 Rust files and 7 WGSL shaders" in `docs/audits/security-sweep-chunk-9-gpu-wgsl.md` was already stale before this PR and is left as is.
