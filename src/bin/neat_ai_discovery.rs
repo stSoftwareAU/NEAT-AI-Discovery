@@ -1,7 +1,7 @@
 //! One-request GPU subprocess entry point (Issue #2588).
 //!
-//! The supervisor sends input over stdin and closes the pipe only after it
-//! owns the child. No driver work occurs before EOF or version verification.
+//! The supervisor owns the child before sending an explicit length-prefixed
+//! request. EOF is cancellation, never authorisation.
 //! Stdout is exclusively the existing native JSON response; diagnostics go
 //! to stderr. The child has its own allocator, driver and cancellation state.
 
@@ -30,13 +30,24 @@ fn main() -> Result<()> {
         bail!("expected exactly one GPU operation: probe or analyze");
     }
 
-    // The parent owns the process before it releases this request. Reading
-    // through EOF also prevents partially written JSON from reaching native
-    // analysis. The existing native entry point owns JSON validation.
+    // A complete frame is required even for the empty probe request.
+    // Keep the pipe open afterwards so loss of the supervisor terminates
+    // the child even while a driver call is wedged.
+    let mut stdin = io::stdin();
+    let mut length = [0_u8; 8];
+    stdin.read_exact(&mut length).context("read GPU worker request length")?;
+    let length = u64::from_le_bytes(length);
     let mut input = String::new();
-    io::stdin()
-        .read_to_string(&mut input)
+    let received = stdin.by_ref().take(length).read_to_string(&mut input)
         .context("read GPU worker request")?;
+    if received as u64 != length {
+        bail!("incomplete GPU worker request");
+    }
+    std::thread::spawn(move || {
+        let mut signal = [0_u8; 1];
+        let _ = stdin.read(&mut signal);
+        std::process::exit(1);
+    });
     neat_ai_discovery::observability::init_tracing();
 
     let response = match operation.as_deref() {
