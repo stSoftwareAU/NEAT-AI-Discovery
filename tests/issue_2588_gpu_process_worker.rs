@@ -290,3 +290,50 @@ fn process_lifecycle_routes_real_gpu_off_helper() {
     assert_eq!(report["driverInitialisations"], 0, "{report}");
     assert_eq!(report["admittedInitialisations"], 3, "{report}");
 }
+
+
+/// The real supervised executable must import and export cooldown history even
+/// on GPU-less CI. An invalid analysis is not an evaluated pass and must
+/// leave the prior state intact. GPU-on transitions are exercised by the
+/// production-shaped suppression wiring regression.
+#[test]
+fn supervised_worker_round_trips_existing_cooldown_without_gpu() {
+    use neat_ai_discovery::analysis::target_failure_tracker::TargetFailureTracker;
+
+    let mut tracker = TargetFailureTracker::with_thresholds(2, 3);
+    tracker.advance_epoch();
+    tracker.record_failure_now("repeated-target");
+    tracker.advance_epoch();
+    tracker.record_failure_now("repeated-target");
+    assert!(tracker.is_in_cooldown_now("repeated-target"));
+
+    for _ in 0..2 {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_neat_ai_discovery"))
+            .args(["gpu-worker-supervised", env!("CARGO_PKG_VERSION"), "analyze"])
+            .env("NEAT_AI_DISCOVERY_GPU", "off")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start supervised worker");
+        let frame = serde_json::to_string(&("{", &tracker)).unwrap();
+        let mut pipe = child.stdin.take().unwrap();
+        pipe.write_all(&(frame.len() as u64).to_le_bytes()).unwrap();
+        pipe.write_all(frame.as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        drop(pipe);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let (json, updated): (String, TargetFailureTracker) =
+            serde_json::from_slice(&output.stdout).unwrap();
+        let result: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(result["errorKind"], "data_validation");
+        assert_eq!(updated.current_epoch(), 2);
+        assert!(updated.is_in_cooldown_now("repeated-target"));
+        tracker = updated;
+    }
+
+    for _ in 0..3 {
+        tracker.advance_epoch();
+    }
+    assert!(!tracker.is_in_cooldown_now("repeated-target"));
+}
