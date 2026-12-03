@@ -75,7 +75,16 @@ fn gpu_off_and_invalid_are_refused_without_counting() {
 
 #[test]
 fn unscoped_admission_is_allowed() {
-    assert!(admit_with(&GpuMode::Auto, None, "t").is_ok());
+    let permit = admit_with(&GpuMode::Auto, None, "t").expect("unscoped auto admits");
+    assert!(
+        permit.lifecycle.is_none(),
+        "an unscoped admission must not be bound to any lifecycle"
+    );
+    // The mode switch still applies to unscoped callers.
+    assert_eq!(
+        admit_with(&GpuMode::Off, None, "t").unwrap_err(),
+        GpuAdmissionRefusal::GpuOff
+    );
 }
 
 #[test]

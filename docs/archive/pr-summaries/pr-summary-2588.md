@@ -54,7 +54,7 @@ sequenceDiagram
 New tests in `src/analysis/gpu/admission_tests.rs` (12):
 
 - Mode parsing: `parse_gpu_mode_recognised_values`, `parse_gpu_mode_unrecognised_fails_closed`.
-- GPU-off refusal with allowed controls: `gpu_off_and_invalid_are_refused_without_counting`, `unscoped_admission_is_allowed`, `refusal_maps_to_typed_errors`.
+- GPU-off refusal with allowed controls: `gpu_off_and_invalid_are_refused_without_counting`, `unscoped_admission_is_allowed` (asserts the permit is bound to no lifecycle and that `off` still refuses an unscoped call), `refusal_maps_to_typed_errors`.
 - Core regression: `teardown_while_admission_parked_refuses_driver_initialisation` parks the call before the boundary, tears down, releases it, and asserts `GpuLifecycleClosed` with 0 driver initialisations.
 - Positive control: `open_lifecycle_reaches_driver_initialisation` (1 driver initialisation).
 - Bounded teardown: `teardown_is_bounded_and_later_admissions_are_refused`, `teardown_waits_for_a_permit_released_later`.
