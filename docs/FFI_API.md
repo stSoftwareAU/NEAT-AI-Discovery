@@ -634,7 +634,8 @@ so no *new* native driver initialisation can start for that lifecycle. It does
 exited (a permit is released before the GPU queue begins processing, and an
 already-admitted `analyze_parallel` keeps running after teardown), so it is
 **not** permission to unload the library. `drained: false` means an admitted
-initialisation was still in the driver when the wait expired. An unknown or
+permit was still held when the wait expired (it may not yet have entered the
+driver). An unknown or
 already torn-down id returns:
 
 ```json
@@ -657,6 +658,8 @@ sequenceDiagram
     participant D as GPU driver
     W->>N: open_gpu_lifecycle returns id 7
     W->>N: dispatch nonblocking analyze_parallel with gpuLifecycleId 7
+    W->>G: close_gpu_lifecycle(7) synchronously
+    G-->>W: closed
     W->>G: teardown_gpu_lifecycle(7, boundedMs) starts
     N->>G: admit(lifecycle 7)
     G-->>N: refused, gpu_lifecycle_closed
@@ -689,8 +692,9 @@ something other than `auto` or `on`.
 3. To shut down, in order:
    1. Stop issuing new native calls and close the worker's own admission, so
       nothing new reaches the library.
-   2. Call `cancel_analysis()` if desired, then
-      `teardown_gpu_lifecycle(id, boundedMs)`. Treat `gpu_lifecycle_closed` from
+   2. Call `close_gpu_lifecycle(id)` synchronously and check its return value
+      before dispatching `teardown_gpu_lifecycle(id, boundedMs)` asynchronously.
+      Call `cancel_analysis()` if desired. Treat `gpu_lifecycle_closed` from
       late in-flight calls (including one that passed an earlier availability
       check) as an expected teardown outcome.
    3. Wait for every outstanding native FFI call (`analyze_parallel`,
