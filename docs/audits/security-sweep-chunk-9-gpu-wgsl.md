@@ -140,6 +140,8 @@ The on-disk inventory is therefore 29 Rust files and 7 WGSL shaders.
 
 | Path | Lines | Outcome |
 | --- | --- | --- |
+| `src/analysis/gpu/admission.rs` | 393 | added after the sweep by #2588, no finding — the native GPU admission gate; the teardown flag and in-flight count share one `Mutex` with a `Condvar` wait bounded by `MAX_GPU_TEARDOWN_WAIT_MS`, no unsafe, and it reads no environment variables itself (`NEAT_AI_DISCOVERY_GPU` is parsed in `src/config/user_facing.rs`) |
+| `src/analysis/gpu/admission_tests.rs` | 212 | added after the sweep by #2588, test-only — declared under `#[cfg(test)]` in `admission.rs`; drives the admission gate with injected `GpuMode` values, no env writes, no real GPU |
 | `src/analysis/gpu/analyzer.rs` | 498 | finding filed — #2332 (the `check_gpu_availability` probe blocks on `request_adapter` L276 and `request_device` L288 with no deadline, behind the `OnceLock` at L255); the `new()` requests at L361/L391, `Limits::default()` at L291/L394 and the missing device-lost / uncaptured-error handler are refuted |
 | `src/analysis/gpu/budget.rs` | 245 | audited, no finding — `check` (L111–L119) returns a stage-labelled `Err` once the deadline passes, an unbounded budget is never expired and caps waits at `GPU_BUFFER_MAP_TIMEOUT_SECS`, and the file reads no environment variables |
 | `src/analysis/gpu/breaker.rs` | 511 | audited, no finding — a one-way latch whose first `trip` (L149–L172) logs a `warn!` and whose `check` (L187–L198) returns the typed `DiscoveryError::GpuWedged` via `gpu_wedged_error` (L262–L267); the file reads no environment thresholds |
@@ -1769,6 +1771,8 @@ that region; pinned by `tests/issue_2249_chunk9_ledger_complete.rs`.
 - [x] `src/analysis/gpu/helpful_evaluation.rs` — evaluation — finding filed — #2313, #2314
 - [x] `src/analysis/gpu/relu_evaluation.rs` — evaluation — finding filed — #2313, #2314
 - [x] `src/analysis/gpu/sample_limits.rs` — evaluation — audited, no finding (gap, #2249)
+- [x] `src/analysis/gpu/admission.rs` — device — added after the sweep by #2588, no finding
+- [x] `src/analysis/gpu/admission_tests.rs` — device — added after the sweep by #2588, test-only
 - [x] `src/analysis/gpu/analyzer.rs` — device — finding filed — #2332; also the primary site of #2318 (the #2240 CPU-fallback cross-check)
 - [x] `src/analysis/gpu/budget.rs` — device — audited, no finding
 - [x] `src/analysis/gpu/breaker.rs` — device — audited, no finding
