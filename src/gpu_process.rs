@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use crate::analysis::gpu::admission::{LifecycleEntry, admit_with};
+use crate::analysis::gpu::admission::{GpuAdmissionRefusal, LifecycleEntry, admit_with};
 use crate::config::GpuMode;
 use crate::ffi_types::{AnalyzeParallelOutput, DiscoveryError};
 use anyhow::{Context, Result, bail};
@@ -84,6 +84,12 @@ struct OwnedProcess {
     process: Arc<Process>,
 }
 
+// A wait error is not evidence of exit. Keep the ownership and lifecycle
+// permit until the OS confirms that the child has been reaped.
+fn child_exit_confirmed(status: std::io::Result<Option<std::process::ExitStatus>>) -> bool {
+    matches!(status, Ok(Some(_)))
+}
+
 impl Drop for OwnedProcess {
     fn drop(&mut self) {
         // On every early return, including a failed write, kill and reap.
@@ -98,7 +104,7 @@ impl Drop for OwnedProcess {
                 let mut child = self.process.child();
                 child
                     .as_mut()
-                    .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+                    .is_some_and(|child| !child_exit_confirmed(child.try_wait()))
             };
             if !pending {
                 break;
@@ -140,7 +146,7 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
     // The child itself evaluates the operator's GPU mode. The permit here
     // tracks the entire process lifetime, not a local driver operation.
     let _permit = admit_with(&GpuMode::Auto, Some(Arc::clone(entry)), "GPU subprocess")
-        .map_err(|refusal| refusal.into_discovery_error())?;
+        .map_err(GpuAdmissionRefusal::into_discovery_error)?;
     let executable = entry
         .process_executable()
         .context("GPU process executable missing")?;
@@ -162,7 +168,7 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
         .register_process(|| {
             children().insert(ticket, Arc::clone(&process));
         })
-        .map_err(|refusal| refusal.into_discovery_error())?;
+        .map_err(GpuAdmissionRefusal::into_discovery_error)?;
 
     let reason = process.cancelled.load(Ordering::Acquire);
     if reason != 0 {
@@ -236,4 +242,17 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
         return cancellation_result(reason, id, operation);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::child_exit_confirmed;
+
+    #[test]
+    fn wait_error_is_not_confirmation_of_child_exit() {
+        assert!(!child_exit_confirmed(Err(std::io::Error::from(
+            std::io::ErrorKind::Interrupted,
+        ))));
+        assert!(!child_exit_confirmed(Ok(None)));
+    }
 }
