@@ -68,8 +68,7 @@ fn subprocess_refuses_mismatched_supervisor_version_before_dispatch() {
     assert!(!result.status.success());
     assert!(result.stdout.is_empty());
     assert!(
-        String::from_utf8_lossy(&result.stderr)
-            .contains("version does not match its supervisor")
+        String::from_utf8_lossy(&result.stderr).contains("version does not match its supervisor")
     );
 }
 

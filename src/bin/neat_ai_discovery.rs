@@ -35,10 +35,15 @@ fn main() -> Result<()> {
     // the child even while a driver call is wedged.
     let mut stdin = io::stdin();
     let mut length = [0_u8; 8];
-    stdin.read_exact(&mut length).context("read GPU worker request length")?;
+    stdin
+        .read_exact(&mut length)
+        .context("read GPU worker request length")?;
     let length = u64::from_le_bytes(length);
     let mut input = String::new();
-    let received = stdin.by_ref().take(length).read_to_string(&mut input)
+    let received = stdin
+        .by_ref()
+        .take(length)
+        .read_to_string(&mut input)
         .context("read GPU worker request")?;
     if received as u64 != length {
         bail!("incomplete GPU worker request");
