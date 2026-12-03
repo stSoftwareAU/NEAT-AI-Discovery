@@ -291,7 +291,6 @@ fn process_lifecycle_routes_real_gpu_off_helper() {
     assert_eq!(report["admittedInitialisations"], 3, "{report}");
 }
 
-
 /// The real supervised executable must import and export cooldown history even
 /// on GPU-less CI. An invalid analysis is not an evaluated pass and must
 /// leave the prior state intact. GPU-on transitions are exercised by the
@@ -309,7 +308,11 @@ fn supervised_worker_round_trips_existing_cooldown_without_gpu() {
 
     for _ in 0..2 {
         let mut child = Command::new(env!("CARGO_BIN_EXE_neat_ai_discovery"))
-            .args(["gpu-worker-supervised", env!("CARGO_PKG_VERSION"), "analyze"])
+            .args([
+                "gpu-worker-supervised",
+                env!("CARGO_PKG_VERSION"),
+                "analyze",
+            ])
             .env("NEAT_AI_DISCOVERY_GPU", "off")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -322,7 +325,11 @@ fn supervised_worker_round_trips_existing_cooldown_without_gpu() {
         pipe.write_all(frame.as_bytes()).unwrap();
         let output = child.wait_with_output().unwrap();
         drop(pipe);
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let (json, updated): (String, TargetFailureTracker) =
             serde_json::from_slice(&output.stdout).unwrap();
         let result: serde_json::Value = serde_json::from_str(&json).unwrap();

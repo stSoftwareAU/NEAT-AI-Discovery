@@ -104,9 +104,13 @@ fn main() -> Result<()> {
             // it before the real orchestrator advances the epoch, and return
             // the updated state only with a completed response.
             let (request, tracker): (String, TargetFailureTracker) = serde_json::from_str(&input)?;
-            *global_tracker().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = tracker;
+            *global_tracker()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = tracker;
             let response = analyze_parallel_internal(&request)?;
-            let tracker = global_tracker().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let tracker = global_tracker()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             serde_json::to_string(&(response, &*tracker))?
         }
         Some("analyze") => analyze_parallel_internal(&input)?,

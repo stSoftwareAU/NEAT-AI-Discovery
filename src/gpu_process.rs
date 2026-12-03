@@ -175,14 +175,19 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
     // overwrite each other's cooldown epochs. Closure never takes this lock;
     // queued passes are registered and can be cancelled without spawning.
     let mut tracker = (operation == "analyze").then(|| {
-        entry.target_tracker.lock().unwrap_or_else(PoisonError::into_inner)
+        entry
+            .target_tracker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     });
     let reason = process.cancelled.load(Ordering::Acquire);
     if reason != 0 {
         return cancellation_result(reason, id, operation);
     }
     let frame = match tracker.as_deref_mut() {
-        Some(state) => serde_json::to_string(&(input, state.get_or_insert_with(TargetFailureTracker::new)))?,
+        Some(state) => {
+            serde_json::to_string(&(input, state.get_or_insert_with(TargetFailureTracker::new)))?
+        }
         None => input.to_owned(),
     };
     let mut child = Command::new(executable)
