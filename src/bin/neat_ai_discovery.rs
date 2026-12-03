@@ -8,6 +8,7 @@
 use std::io::{self, Read, Write};
 
 use anyhow::{Context, Result, bail};
+use neat_ai_discovery::analysis::target_failure_tracker::{TargetFailureTracker, global_tracker};
 use neat_ai_discovery::{analyze_parallel_internal, check_gpu_available_internal};
 
 // On Linux, use the current resident set. On macOS, the OS high-water mark
@@ -98,6 +99,16 @@ fn main() -> Result<()> {
     let response = match operation.as_deref() {
         Some("probe") if input.is_empty() => check_gpu_available_internal()?,
         Some("probe") => bail!("GPU probe requires empty stdin"),
+        Some("analyze") if supervised => {
+            // The host owns this lifecycle's last completed pass state. Restore
+            // it before the real orchestrator advances the epoch, and return
+            // the updated state only with a completed response.
+            let (request, tracker): (String, TargetFailureTracker) = serde_json::from_str(&input)?;
+            *global_tracker().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = tracker;
+            let response = analyze_parallel_internal(&request)?;
+            let tracker = global_tracker().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            serde_json::to_string(&(response, &*tracker))?
+        }
         Some("analyze") => analyze_parallel_internal(&input)?,
         _ => unreachable!("validated operation"),
     };

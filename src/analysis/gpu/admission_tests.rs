@@ -301,8 +301,13 @@ fn earlier_permit_does_not_authorise_a_start_after_closure() {
 #[test]
 fn unscoped_permit_always_starts() {
     let permit = admit_with(&GpuMode::Auto, None, "t").unwrap();
-    assert!(permit.run_driver_step(DriverStage::Instance, || ()).is_ok());
-    assert!(permit.refusal_slot().take().is_none());
+    let mut calls = 0;
+    let returned = permit.run_driver_step(DriverStage::Instance, || {
+        calls += 1;
+        42
+    }).unwrap();
+    assert_eq!(returned, 42);
+    assert_eq!(calls, 1, "the admitted operation must execute exactly once");
 }
 
 /// A refused driver start is returned typed and never cached as an answer.

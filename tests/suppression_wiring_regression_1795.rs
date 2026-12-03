@@ -392,3 +392,71 @@ fn drought_diagnostic_reports_live_tracker() {
         active_cooldowns()
     );
 }
+
+/// Process isolation must not reset cooldown state on each fresh GPU helper.
+/// Drive the public FFI, using the same rejected-only recording as the
+/// in-process regression above. No GPU means no evaluated target verdicts.
+#[test]
+#[serial]
+fn process_lifecycle_preserves_cooldown_across_passes() {
+    use neat_ai_discovery::ffi::{analyze_parallel, check_gpu_available_in_lifecycle,
+        free_discovery_result, open_gpu_process_lifecycle, teardown_gpu_lifecycle};
+    use std::ffi::{CStr, CString};
+
+    fn json(ptr: *mut std::ffi::c_char) -> serde_json::Value {
+        assert!(!ptr.is_null());
+        // SAFETY: the pointer is an owned native FFI result, freed once below.
+        let bytes = unsafe { CStr::from_ptr(ptr) }.to_bytes().to_vec();
+        // SAFETY: ptr belongs to the same native library.
+        unsafe { free_discovery_result(ptr) };
+        serde_json::from_slice(&bytes).unwrap()
+    }
+    let executable = CString::new(env!("CARGO_BIN_EXE_neat_ai_discovery")).unwrap();
+    // SAFETY: the path is NUL-terminated and valid throughout the call.
+    let id = unsafe { open_gpu_process_lifecycle(executable.as_ptr()) };
+    assert_ne!(id, 0);
+    let probe = json(check_gpu_available_in_lifecycle(id));
+    assert_eq!(probe["success"], true, "{probe}");
+    if probe["gpuAvailable"] != true {
+        assert_eq!(json(teardown_gpu_lifecycle(id, 5000))["drained"], true);
+        eprintln!("Skipping process cooldown regression: no GPU available");
+        return;
+    }
+    let (_temp_dir, parquet_file) = write_fixture_parquet();
+    let request = CString::new(serde_json::json!({
+        "parquetFile": parquet_file,
+        "creature": build_creature(),
+        "focusNeurons": ["hidden-0", "output-0"],
+        "includeSynapseAnalysis": true,
+        "includeNeuronAnalysis": true,
+        "randomSeed": 42,
+        "gpuLifecycleId": id
+    }).to_string()).unwrap();
+    let pass = || {
+        // SAFETY: the request is a live NUL-terminated JSON string.
+        let result = json(unsafe { analyze_parallel(request.as_ptr()) });
+        assert_eq!(result["success"], true, "{result}");
+        ["synapseMetadata", "neuronMetadata"].iter().map(|phase| {
+            result[*phase]["rejectionBreakdown"]["target_cooldown_skipped"].as_u64().unwrap_or(0)
+        }).sum::<u64>()
+    };
+    let tracker = TargetFailureTracker::new();
+    assert_eq!(pass(), 0, "a new lifecycle must not start in cooldown");
+    let mut cooled = false;
+    for _ in 0..tracker.cooldown_consecutive_failures() {
+        if pass() > 0 {
+            cooled = true;
+            break;
+        }
+    }
+    assert!(cooled, "successive isolated GPU passes never entered cooldown");
+    let mut expired = false;
+    for _ in 0..=tracker.cooldown_epochs() {
+        if pass() == 0 {
+            expired = true;
+            break;
+        }
+    }
+    assert!(expired, "cooldown epoch did not advance across isolated passes");
+    assert_eq!(json(teardown_gpu_lifecycle(id, 5000))["drained"], true);
+}

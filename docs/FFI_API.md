@@ -626,7 +626,14 @@ confirmed. In-process closure cannot provide that guarantee.
   or incompatible executable fails the operation without falling back to
   local GPU work. Memory-pressure cancellation stops the children and returns
   the existing cancellation flags. Native allocator telemetry includes active
-  child samples. The following legacy API remains available for Rust-native
+  child samples. The supervisor carries the target-failure tracker (including
+  its epoch and drought-reset tombstone) between completed analysis passes in
+  the same lifecycle. Passes in one lifecycle are serialised independently of
+  the admission lock; another lifecycle can run or close independently. A
+  cancelled or failed child cannot overwrite the last returned tracker. Unlike
+  the legacy process-global tracker, this state is worker-local and discarded
+  when its lifecycle ends; callers needing cross-pass cooldown must reuse the
+  same lifecycle. The following legacy API remains available for Rust-native
   and existing in-process callers, but does not provide process isolation.
 - `open_gpu_lifecycle() -> u64` — returns a fresh lifecycle id (never 0, never
   reused). `0` means the call itself failed. Open one per worker (or per

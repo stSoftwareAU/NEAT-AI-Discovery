@@ -128,6 +128,8 @@ pub struct LifecycleEntry {
     id: u64,
     process_executable: Option<std::path::PathBuf>,
     state: Mutex<LifecycleState>,
+    // Analysis state is independent of the short admission/closure lock.
+    pub(crate) target_tracker: Mutex<Option<crate::analysis::target_failure_tracker::TargetFailureTracker>>,
     drained: Condvar,
     #[cfg(test)]
     park: ParkGate,
@@ -155,6 +157,7 @@ impl LifecycleEntry {
             id,
             process_executable,
             state: Mutex::new(LifecycleState::default()),
+            target_tracker: Mutex::new(None),
             drained: Condvar::new(),
             #[cfg(test)]
             park: Mutex::new(None),

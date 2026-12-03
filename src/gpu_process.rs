@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use crate::analysis::gpu::admission::{GpuAdmissionRefusal, LifecycleEntry, admit_with};
+use crate::analysis::target_failure_tracker::TargetFailureTracker;
 use crate::config::GpuMode;
 use crate::ffi_types::{AnalyzeParallelOutput, DiscoveryError};
 use anyhow::{Context, Result, bail};
@@ -170,10 +171,20 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
         })
         .map_err(GpuAdmissionRefusal::into_discovery_error)?;
 
+    // Serialize passes only within this lifecycle, so two children cannot
+    // overwrite each other's cooldown epochs. Closure never takes this lock;
+    // queued passes are registered and can be cancelled without spawning.
+    let mut tracker = (operation == "analyze").then(|| {
+        entry.target_tracker.lock().unwrap_or_else(PoisonError::into_inner)
+    });
     let reason = process.cancelled.load(Ordering::Acquire);
     if reason != 0 {
         return cancellation_result(reason, id, operation);
     }
+    let frame = match tracker.as_deref_mut() {
+        Some(state) => serde_json::to_string(&(input, state.get_or_insert_with(TargetFailureTracker::new)))?,
+        None => input.to_owned(),
+    };
     let mut child = Command::new(executable)
         .args([
             "gpu-worker-supervised",
@@ -214,8 +225,8 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
     });
 
     let result = (|| -> Result<String> {
-        stdin.write_all(&u64::try_from(input.len())?.to_le_bytes())?;
-        stdin.write_all(input.as_bytes())?;
+        stdin.write_all(&u64::try_from(frame.len())?.to_le_bytes())?;
+        stdin.write_all(frame.as_bytes())?;
         stdin.flush()?;
         let mut response = String::new();
         stdout.read_to_string(&mut response)?;
@@ -241,7 +252,16 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
     if reason != 0 {
         return cancellation_result(reason, id, operation);
     }
-    result
+    let response = result?;
+    if let Some(state) = tracker.as_deref_mut() {
+        let (json, updated): (String, TargetFailureTracker) = serde_json::from_str(&response)?;
+        // The private transport must not alter the public FFI response.
+        let _: serde_json::Value = serde_json::from_str(&json)?;
+        *state = Some(updated);
+        Ok(json)
+    } else {
+        Ok(response)
+    }
 }
 
 #[cfg(test)]

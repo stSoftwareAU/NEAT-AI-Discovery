@@ -58,7 +58,7 @@ use crate::analysis::discovery_mode::{DEFAULT_CONSERVATIVE_MODE_MAX_EPOCHS, Disc
 use crate::config::{target_cooldown_consecutive_failures_env, target_cooldown_epochs_env};
 
 /// Per-target failure state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TargetState {
     /// Number of consecutive failures since the last success (or ever).
     pub consecutive_failures: u32,
@@ -69,7 +69,7 @@ pub struct TargetState {
 }
 
 /// Tracks per-target failure streaks to enable cooldown skipping.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct TargetFailureTracker {
     states: HashMap<String, TargetState>,
     /// Cooldown trigger — enter cooldown after this many consecutive failures.

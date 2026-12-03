@@ -266,9 +266,27 @@ fn process_lifecycle_routes_real_gpu_off_helper() {
     assert_eq!(probe["success"], true, "{probe}");
     assert_eq!(probe["gpuAvailable"], false, "{probe}");
     assert_eq!(probe["errorKind"], "gpu_permanent", "{probe}");
+    // The real supervised analysis protocol must unwrap its private tracker
+    // envelope and preserve the public GPU-off response on repeated passes.
+    for _ in 0..2 {
+        let input = CString::new(serde_json::json!({
+            "parquetFile": "/nonexistent/issue_2588.parquet",
+            "creature": {
+                "neurons": [{"uuid": "output-0", "type": "output", "squash": "IDENTITY", "bias": 0.0}],
+                "synapses": [{"from_uuid": "input-0", "to_uuid": "output-0", "weight": 0.4}],
+                "input": 1, "output": 1
+            },
+            "focusNeurons": ["output-0"],
+            "gpuLifecycleId": id
+        }).to_string()).unwrap();
+        // SAFETY: input is valid NUL-terminated JSON.
+        let result = take_json(unsafe { neat_ai_discovery::ffi::analyze_parallel(input.as_ptr()) });
+        assert_eq!(result["success"], false, "{result}");
+        assert_eq!(result["errorKind"], "gpu_permanent", "{result}");
+    }
     assert_eq!(close_gpu_lifecycle(id), 1);
     let report = take_json(teardown_gpu_lifecycle(id, 5000));
     assert_eq!(report["drained"], true, "{report}");
     assert_eq!(report["driverInitialisations"], 0, "{report}");
-    assert_eq!(report["admittedInitialisations"], 1, "{report}");
+    assert_eq!(report["admittedInitialisations"], 3, "{report}");
 }
