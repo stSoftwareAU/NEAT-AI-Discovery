@@ -111,7 +111,7 @@ The library exposes a Deno FFI-friendly symbol set. The authoritative list lives
 | Category | Entry Points |
 |----------|-------------|
 | **GPU probe** | `check_gpu_available()` |
-| **GPU lifecycle** | `open_gpu_lifecycle`, `check_gpu_available_in_lifecycle`, `teardown_gpu_lifecycle` (see [FFI_API.md](docs/FFI_API.md#gpu-lifecycle-contract-issue-2588)) |
+| **GPU lifecycle** | `open_gpu_process_lifecycle`, `open_gpu_lifecycle`, `close_gpu_lifecycle`, `check_gpu_available_in_lifecycle`, `teardown_gpu_lifecycle` (see [FFI_API.md](docs/FFI_API.md#gpu-lifecycle-contract-issue-2588)) |
 | **Version probe** | `get_library_version()` |
 | **Recording (streaming)** | `start_discovery_session`, `append_discovery_records`, `finish_discovery_session`, `cancel_discovery_session` |
 | **Recording (single-call)** | `record_discovery` (avoid for large runs) |

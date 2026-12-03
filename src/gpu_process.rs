@@ -78,10 +78,15 @@ impl Drop for OwnedProcess {
     fn drop(&mut self) {
         // On every early return, including a failed write, kill and reap.
         // Never hold the registry lock while waiting for exit.
-        {
-            let mut child = self.process.child();
-            let _ = child.kill();
-            let _ = child.wait();
+        let _ = self.process.child().kill();
+        // Never wait with the child mutex held: closure must be able to
+        // signal another kill even if the OS has not reaped this child.
+        loop {
+            match self.process.child().try_wait() {
+                Ok(None) => {}
+                Ok(Some(_)) | Err(_) => break,
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
         children().remove(&self.ticket);
     }
@@ -172,8 +177,8 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
 
     // Keep stdin open until the child has returned. EOF is cancellation.
     drop(stdin);
-    let reason = process.cancelled.load(Ordering::Acquire);
     drop(owned);
+    let reason = process.cancelled.load(Ordering::Acquire);
     let _ = diagnostics.join();
     if reason != 0 {
         return cancellation_result(reason, id, operation);

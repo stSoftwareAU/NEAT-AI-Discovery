@@ -615,6 +615,19 @@ confirmed. In-process closure cannot provide that guarantee.
 
 ### Entry points
 
+- `open_gpu_process_lifecycle(executable: const char*) -> u64` — opens a
+  process-owned lifecycle using an absolute path to the matching installed
+  `neat_ai_discovery` executable. The host is trusted to select its installed
+  executable. Each probe or analysis runs in an owned, version-checked child.
+  The supervisor registers the child before sending a complete request frame,
+  closes admission synchronously, signals termination of every owned child,
+  and reports drain only after the child has exited and been reaped.
+  The evolution process never enters a GPU driver on this path. A missing
+  or incompatible executable fails the operation without falling back to
+  local GPU work. Memory-pressure cancellation stops the children and returns
+  the existing cancellation flags. Native allocator telemetry includes active
+  child samples. The following legacy API remains available for Rust-native
+  and existing in-process callers, but does not provide process isolation.
 - `open_gpu_lifecycle() -> u64` — returns a fresh lifecycle id (never 0, never
   reused). `0` means the call itself failed. Open one per worker (or per
   evolution run).
@@ -709,7 +722,7 @@ something other than `auto` or `on`.
 
 ### Consumer migration (NEAT-AI, stSoftwareAU/NEAT-AI#4204)
 
-1. On worker start call `open_gpu_lifecycle()` and keep the id.
+1. On worker start call `open_gpu_process_lifecycle(executable)` with the installed, version-matched executable and keep the id. Do not use the legacy in-process lifecycle for the evolution worker.
 2. Pass `gpuLifecycleId` in every `analyze_parallel` input and use
    `check_gpu_available_in_lifecycle(id)` instead of `check_gpu_available()`.
 3. To shut down, in order:

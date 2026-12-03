@@ -90,3 +90,60 @@ fn subprocess_eof_without_explicit_request_never_dispatches_probe() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
 }
+
+/// Exercise the real parent-side FFI process lifecycle without a physical GPU.
+/// The external fixture parks before dispatch and never performs GPU work.
+#[cfg(unix)]
+#[test]
+fn closing_process_lifecycle_kills_stalled_child_and_refuses_later_dispatch() {
+    use neat_ai_discovery::ffi::{
+        check_gpu_available_in_lifecycle, close_gpu_lifecycle, free_discovery_result,
+        open_gpu_process_lifecycle, teardown_gpu_lifecycle,
+    };
+    use std::ffi::{CStr, CString};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    fn take_json(ptr: *mut std::ffi::c_char) -> serde_json::Value {
+        assert!(!ptr.is_null());
+        // SAFETY: this pointer is a result returned by the native FFI.
+        let bytes = unsafe { CStr::from_ptr(ptr) }.to_bytes().to_vec();
+        // SAFETY: the returned result is freed exactly once.
+        unsafe { free_discovery_result(ptr) };
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let executable = temp.path().join("neat_ai_discovery");
+    // All commands are shell builtins. The child has no descendants that
+    // could inherit its pipes and keep the parent blocked after it dies.
+    std::fs::write(
+        &executable,
+        "#!/bin/sh\nprintf parked > \"$0.parked\"\nIFS= read -r unused\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let executable_path = CString::new(executable.to_str().unwrap()).unwrap();
+    // SAFETY: the executable path is a live NUL-terminated UTF-8 string.
+    let id = unsafe { open_gpu_process_lifecycle(executable_path.as_ptr()) };
+    assert_ne!(id, 0);
+
+    let worker = std::thread::spawn(move || take_json(check_gpu_available_in_lifecycle(id)));
+    let marker = executable.with_extension("parked");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !marker.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(marker.exists(), "the owned child reached its parked boundary");
+
+    let status = close_gpu_lifecycle(id);
+    assert_eq!(status, 2, "the child is still registered until reaped");
+    let report = take_json(teardown_gpu_lifecycle(id, 5000));
+    assert_eq!(report["drained"], true, "{report}");
+    assert_eq!(report["driverInitialisations"], 0, "{report}");
+    assert_eq!(worker.join().unwrap()["errorKind"], "gpu_lifecycle_closed");
+    assert_eq!(
+        take_json(check_gpu_available_in_lifecycle(id))["errorKind"],
+        "gpu_lifecycle_closed"
+    );
+}
