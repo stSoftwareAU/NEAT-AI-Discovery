@@ -296,6 +296,13 @@ pub extern "C" fn discovery_memory_usage_bytes() -> u64 {
     .unwrap_or(0)
 }
 
+/// Returns the estimated resident bytes of active isolated GPU processes.
+/// Unlike total allocator usage, these bytes are outside the host's RSS.
+#[unsafe(no_mangle)]
+pub extern "C" fn discovery_gpu_child_memory_usage_bytes() -> u64 {
+    std::panic::catch_unwind(crate::gpu_process::resident_bytes).unwrap_or(0)
+}
+
 // ============================================================================
 // Library cleanup (Issue #994)
 // ============================================================================

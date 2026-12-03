@@ -10,6 +10,35 @@ use std::io::{self, Read, Write};
 use anyhow::{Context, Result, bail};
 use neat_ai_discovery::{analyze_parallel_internal, check_gpu_available_internal};
 
+// On Linux, use the current resident set. On macOS, the OS high-water mark
+// is a conservative fallback. Allocator usage is the cross-platform floor.
+fn resident_bytes(allocated: u64) -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status")
+            && let Some(line) = status.lines().find(|line| line.starts_with("VmRSS:"))
+            && let Some(kib) = line.split_whitespace().nth(1)
+            && let Ok(kib) = kib.parse::<u64>()
+        {
+            return allocated.max(kib.saturating_mul(1024));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+        // SAFETY: getrusage writes a valid rusage to the supplied writable pointer
+        // on success. No fields are read on failure.
+        if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0 {
+            // SAFETY: getrusage returned success and initialised the structure.
+            let usage = unsafe { usage.assume_init() };
+            if let Ok(bytes) = u64::try_from(usage.ru_maxrss) {
+                return allocated.max(bytes);
+            }
+        }
+    }
+    allocated
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let command = args.next();
@@ -60,7 +89,7 @@ fn main() -> Result<()> {
         std::thread::spawn(|| loop {
             std::thread::sleep(std::time::Duration::from_millis(250));
             let bytes = neat_ai_discovery::ffi::discovery_memory_usage_bytes();
-            eprintln!("DISCOVERY_GPU_ALLOCATED {bytes}");
+            eprintln!("DISCOVERY_GPU_MEMORY {bytes} {}", resident_bytes(bytes));
         });
     }
 

@@ -21,6 +21,7 @@ struct Process {
     child: Mutex<Option<Child>>,
     cancelled: AtomicU8,
     allocated: AtomicU64,
+    resident: AtomicU64,
 }
 
 static CHILDREN: OnceLock<Mutex<HashMap<u64, Arc<Process>>>> = OnceLock::new();
@@ -71,6 +72,13 @@ pub(crate) fn allocated_bytes() -> u64 {
     })
 }
 
+/// Sum the last resident-memory samples for owned children.
+pub(crate) fn resident_bytes() -> u64 {
+    children().values().fold(0_u64, |total, process| {
+        total.saturating_add(process.resident.load(Ordering::Relaxed))
+    })
+}
+
 struct OwnedProcess {
     ticket: u64,
     process: Arc<Process>,
@@ -109,6 +117,13 @@ fn cancellation_result(reason: u8, id: u64, operation: &str) -> Result<String> {
     }
     if operation == "analyze" {
         let mut output = AnalyzeParallelOutput::failure(&DiscoveryError::Cancelled.into());
+        // A forcibly cancelled child cannot return partial candidates. Match
+        // the normal cancellation verdict instead of treating it as a driver
+        // failure or counting it as a successful search with no candidates.
+        output.success = true;
+        output.error = None;
+        output.error_kind = None;
+        output.retryable = None;
         output.cancelled = Some(true);
         output.memory_pressure_cancelled = (reason == 2).then_some(true);
         return Ok(serde_json::to_string(&output)?);
@@ -133,6 +148,7 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
         child: Mutex::new(None),
         cancelled: AtomicU8::new(0),
         allocated: AtomicU64::new(0),
+        resident: AtomicU64::new(0),
     });
     let owned = OwnedProcess {
         ticket,
@@ -167,10 +183,13 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
     let telemetry = Arc::clone(&process);
     let diagnostics = std::thread::spawn(move || {
         for line in BufReader::new(stderr).lines().map_while(std::result::Result::ok) {
-            if let Some(bytes) = line.strip_prefix("DISCOVERY_GPU_ALLOCATED ")
-                && let Ok(bytes) = bytes.parse::<u64>()
+            if let Some(sample) = line.strip_prefix("DISCOVERY_GPU_MEMORY ")
+                && let Some((allocated, resident)) = sample.split_once(' ')
+                && let Ok(allocated) = allocated.parse::<u64>()
+                && let Ok(resident) = resident.parse::<u64>()
             {
-                telemetry.allocated.store(bytes, Ordering::Relaxed);
+                telemetry.allocated.store(allocated, Ordering::Relaxed);
+                telemetry.resident.store(resident, Ordering::Relaxed);
             } else {
                 eprintln!("{line}");
             }
