@@ -576,7 +576,7 @@ impl GpuAnalyzer {
                 }))
             })
             .map_err(|r| anyhow::Error::from(r.into_discovery_error()))?;
-        let (device, queue) = match device_result {{
+        let (device, queue) = match device_result {
             Ok(result) => result,
             Err(e) => {
                 // GPU is required - return an error instead of a CPU-only analyzer.
@@ -584,7 +584,7 @@ impl GpuAnalyzer {
                 // could become unavailable due to race conditions or resource exhaustion.
                 anyhow::bail!(
                     "GPU device creation failed: {e}. Discovery requires GPU acceleration. \
-                 This may indicate a transient GPU resource issue - consider retrying."
+                     This may indicate a transient GPU resource issue - consider retrying."
                 );
             }
         };
