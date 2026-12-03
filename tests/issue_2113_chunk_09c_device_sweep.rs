@@ -113,6 +113,13 @@ const POST_BASELINE_TEST_FILES: [&str; 3] = [
     "src/analysis/gpu/issue_2332_probe_timeout_test.rs",
 ];
 
+/// Files added to the device region after the sweep (Issue #2588: the native
+/// GPU admission gate and its tests). Each row must still open with `audited`.
+const POST_SWEEP_ADDED_FILES: [&str; 2] = [
+    "src/analysis/gpu/admission.rs",
+    "src/analysis/gpu/admission_tests.rs",
+];
+
 /// The #2242 subsections the device audit region must carry.
 const SWEEP_HEADINGS: [&str; 3] = [
     "#### Init timeout — every `pollster::block_on` site (Issue #2242)",
@@ -750,9 +757,18 @@ fn no_device_files_swept_row_is_still_pending() {
         if SWEPT_FILES.contains(&path) {
             continue;
         }
+        if POST_SWEEP_ADDED_FILES.contains(&path) {
+            let outcome = row.last().expect("outcome cell");
+            assert!(
+                outcome.starts_with("audited, no finding")
+                    || outcome.starts_with("audited, test-only"),
+                "{path}: post-sweep row must open with `audited, no finding` or `audited, test-only`: {outcome}"
+            );
+            continue;
+        }
         assert!(
             POST_BASELINE_TEST_FILES.contains(&path),
-            "{path}: unexpected device row — not a #2242 swept file nor a #2249 post-baseline test file"
+            "{path}: unexpected device row — not a #2242 swept file, a #2249 post-baseline test file nor a #2588 post-sweep file"
         );
         let outcome = row.last().expect("outcome cell");
         assert!(
