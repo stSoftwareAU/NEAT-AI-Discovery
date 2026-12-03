@@ -60,6 +60,32 @@ fn teardown_during_parked_analyze_parallel_refuses_driver_initialisation() {
 }
 
 #[test]
+fn synchronous_close_refuses_ffi_calls_before_drain_is_dispatched() {
+    use crate::analysis::gpu::admission::{admit, enter_lifecycle};
+
+    let id = open_gpu_lifecycle();
+    let entry = resolve_lifecycle(id).unwrap();
+    let scope = enter_lifecycle(Some(entry.clone()));
+    let permit = admit("test synchronous closure").unwrap();
+    drop(scope);
+
+    assert_eq!(close_gpu_lifecycle(id), 1);
+    assert_eq!(close_gpu_lifecycle(id), 1);
+    let out = run_analyze(id);
+    assert_eq!(out["errorKind"], "gpu_lifecycle_closed", "{out}");
+    let check = take_json(check_gpu_available_in_lifecycle(id));
+    assert_eq!(check["errorKind"], "gpu_lifecycle_closed", "{check}");
+
+    let report = take_json(teardown_gpu_lifecycle(id, 0));
+    assert_eq!(report["success"], true, "{report}");
+    assert_eq!(report["drained"], false, "{report}");
+    assert_eq!(report["inFlightInitialisations"], 1, "{report}");
+    drop(permit);
+    assert_eq!(entry.in_flight_initialisations(), 0);
+    assert_eq!(close_gpu_lifecycle(id), 0);
+}
+
+#[test]
 fn analyze_parallel_without_teardown_is_admitted() {
     let id = open_gpu_lifecycle();
     let entry = resolve_lifecycle(id).unwrap();

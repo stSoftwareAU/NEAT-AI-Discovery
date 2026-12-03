@@ -6,9 +6,9 @@
 //! lifecycle has been torn down. A driver abort cannot be caught, so the only
 //! safe option is to never start initialisation after teardown begins.
 //!
-//! The teardown flag and the in-flight counter share one mutex, so there is no
-//! check-to-use race: an admission either happens before teardown (and
-//! teardown waits for it) or is refused.
+//! The teardown flag and the in-flight counter share one mutex. New permits
+//! are refused after closure. A permit granted before closure may still be
+//! held when the bounded drain expires; this is not a driver-start barrier.
 //!
 //! Contract: a host opens one lifecycle per worker, passes it as
 //! `gpuLifecycleId` to `analyze_parallel`, and tears it down before
@@ -246,10 +246,26 @@ pub fn open_lifecycle() -> u64 {
 
 /// Look up an open lifecycle; unknown or torn-down ids are refused.
 pub fn resolve_lifecycle(id: u64) -> Result<Arc<LifecycleEntry>, GpuAdmissionRefusal> {
-    registry()
+    let entries = registry();
+    let entry = entries
         .get(&id)
-        .cloned()
-        .ok_or(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id })
+        .ok_or(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id })?;
+    if entry.lock().torn_down {
+        return Err(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id });
+    }
+    Ok(Arc::clone(entry))
+}
+
+/// Close admission synchronously without waiting for outstanding permits.
+/// The entry remains available to the subsequent bounded teardown.
+/// Repeated closure before teardown consumes the entry is harmless.
+pub fn close_lifecycle(id: u64) -> Result<(), GpuAdmissionRefusal> {
+    let entries = registry();
+    let entry = entries
+        .get(&id)
+        .ok_or(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id })?;
+    entry.lock().torn_down = true;
+    Ok(())
 }
 
 /// Outcome of [`teardown_lifecycle`].
@@ -272,16 +288,20 @@ pub struct TeardownReport {
 /// Tear a lifecycle down: refuse every later admission, then wait (bounded by
 /// `min(timeout_ms, MAX_GPU_TEARDOWN_WAIT_MS)`) for admitted ones to finish.
 pub fn teardown_lifecycle(id: u64, timeout_ms: u32) -> Result<TeardownReport, GpuAdmissionRefusal> {
-    let entry = registry()
-        .remove(&id)
-        .ok_or(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id })?;
+    let entry = {
+        let mut entries = registry();
+        let entry = entries
+            .remove(&id)
+            .ok_or(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id })?;
+        entry.lock().torn_down = true;
+        entry
+    };
 
     let wait = Duration::from_millis(u64::from(timeout_ms.min(MAX_GPU_TEARDOWN_WAIT_MS)));
     let deadline = Instant::now() + wait;
 
-    // Same mutex as admission: no check-to-use race.
+    // Closure is already visible to every holder of the lifecycle entry.
     let mut state = entry.lock();
-    state.torn_down = true;
     while state.in_flight > 0 {
         let now = Instant::now();
         if now >= deadline {

@@ -15,7 +15,7 @@ symbols lives under `src/ffi/` (`mod.rs`, `analysis.rs`, `gpu.rs`, `recording.rs
 The most commonly used entry points are:
 
 - **GPU probe**: `check_gpu_available()` (returns JSON)
-- **GPU lifecycle** (Issue #2588): `open_gpu_lifecycle`, `check_gpu_available_in_lifecycle`, `teardown_gpu_lifecycle` — see [GPU lifecycle contract](#gpu-lifecycle-contract-issue-2588)
+- **GPU lifecycle** (Issue #2588): `open_gpu_lifecycle`, `check_gpu_available_in_lifecycle`, `close_gpu_lifecycle`, `teardown_gpu_lifecycle` — see [GPU lifecycle contract](#gpu-lifecycle-contract-issue-2588)
 - **Version probe**: `get_library_version()` (returns JSON)
 - **Recording**:
   - Streaming: `start_discovery_session`, `append_discovery_records`, `finish_discovery_session`, `cancel_discovery_session`
@@ -605,12 +605,16 @@ the permit as a parameter, so the compiler enforces this.
   evolution run).
 - `check_gpu_available_in_lifecycle(lifecycle_id: u64) -> char*` — the
   `check_gpu_available` probe scoped to a lifecycle. Same JSON shape.
-- `teardown_gpu_lifecycle(lifecycle_id: u64, timeout_ms: u32) -> char*` — marks
-  the lifecycle torn down under the same lock admission takes, so there is no
-  check-to-use race: an initialisation was either admitted before teardown (and
-  teardown waits for it) or is refused after. It then waits at most
-  `min(timeoutMs, 60000)` ms for admitted initialisations to finish and never
-  blocks indefinitely.
+- `close_gpu_lifecycle(lifecycle_id: u64) -> u8` — synchronously closes
+  admission under the short state lock used to grant permits. Returns 1
+  on success (including repeated closure before drain) or 0 for an unknown or
+  consumed id. Does not wait for any driver or permit. Call this before
+  dispatching the drain.
+- `teardown_gpu_lifecycle(lifecycle_id: u64, timeout_ms: u32) -> char*` — closes
+  admission if not already closed, consumes the registry entry, and waits at
+  most `min(timeoutMs, 60000)` ms for admitted permits to be released. An
+  outstanding permit can outlive that timeout; closure and bounded drain
+  alone do not establish a physical driver-start or unload barrier.
 - `analyze_parallel` accepts optional `"gpuLifecycleId": <u64>`. Every GPU
   initialisation the call reaches, on any thread (FFI thread, rayon branches,
   GPU queue thread, recovery), is admitted against that lifecycle. An unknown or

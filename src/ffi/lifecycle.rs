@@ -23,11 +23,22 @@ pub extern "C" fn open_gpu_lifecycle() -> u64 {
     .unwrap_or(0)
 }
 
+/// Close admission synchronously, without waiting for outstanding permits.
+/// Returns 1 on success or 0 for an unknown/consumed lifecycle or panic.
+/// Call teardown_gpu_lifecycle afterwards to consume the entry and drain.
+#[unsafe(no_mangle)]
+pub extern "C" fn close_gpu_lifecycle(lifecycle_id: u64) -> u8 {
+    std::panic::catch_unwind(|| {
+        u8::from(crate::analysis::gpu::admission::close_lifecycle(lifecycle_id).is_ok())
+    })
+    .unwrap_or(0)
+}
+
 /// Tears down a GPU lifecycle and returns a JSON report.
 ///
-/// Every later GPU initialisation for this lifecycle is refused, and teardown
-/// waits at most `min(timeout_ms, 60000)` ms for admitted initialisations to
-/// finish. The result must be freed with `free_discovery_result`.
+/// New permits for this lifecycle are refused, and teardown waits at most
+/// `min(timeout_ms, 60000)` ms for admitted permits to be released.
+/// The result must be freed with `free_discovery_result`.
 #[unsafe(no_mangle)]
 pub extern "C" fn teardown_gpu_lifecycle(
     lifecycle_id: u64,

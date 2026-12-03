@@ -5,7 +5,8 @@
 //! to the corresponding `*_internal` function in the crate root.
 //!
 //! `lifecycle` holds the GPU lifecycle entry points (`open_gpu_lifecycle`,
-//! `teardown_gpu_lifecycle`, `check_gpu_available_in_lifecycle`, Issue #2588).
+//! `close_gpu_lifecycle`, `teardown_gpu_lifecycle`, and
+//! `check_gpu_available_in_lifecycle`, Issue #2588).
 
 // Sub-modules are public so that `#[no_mangle]` symbols are visible in the
 // compiled cdylib. The functions themselves are only called via FFI, not from
