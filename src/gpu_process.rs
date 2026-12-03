@@ -18,7 +18,7 @@ use crate::ffi_types::{DiscoveryError, AnalyzeParallelOutput};
 
 struct Process {
     lifecycle_id: u64,
-    child: Mutex<Child>,
+    child: Mutex<Option<Child>>,
     cancelled: AtomicU8,
     allocated: AtomicU64,
 }
@@ -34,7 +34,7 @@ fn children() -> MutexGuard<'static, HashMap<u64, Arc<Process>>> {
 }
 
 impl Process {
-    fn child(&self) -> MutexGuard<'_, Child> {
+    fn child(&self) -> MutexGuard<'_, Option<Child>> {
         self.child.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -42,7 +42,9 @@ impl Process {
         // Memory pressure and lifecycle closure take precedence over a normal
         // cancellation. The process is owned until the caller reaps it.
         self.cancelled.fetch_max(reason, Ordering::AcqRel);
-        let _ = self.child().kill();
+        if let Some(child) = self.child().as_mut() {
+            let _ = child.kill();
+        }
     }
 }
 
@@ -78,13 +80,18 @@ impl Drop for OwnedProcess {
     fn drop(&mut self) {
         // On every early return, including a failed write, kill and reap.
         // Never hold the registry lock while waiting for exit.
-        let _ = self.process.child().kill();
+        if let Some(child) = self.process.child().as_mut() {
+            let _ = child.kill();
+        }
         // Never wait with the child mutex held: closure must be able to
         // signal another kill even if the OS has not reaped this child.
         loop {
-            match self.process.child().try_wait() {
-                Ok(None) => {}
-                Ok(Some(_)) | Err(_) => break,
+            let pending = {
+                let mut child = self.process.child();
+                child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+            };
+            if !pending {
+                break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -118,6 +125,29 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
     let _permit = admit_with(&GpuMode::Auto, Some(Arc::clone(entry)), "GPU subprocess")
         .map_err(|refusal| refusal.into_discovery_error())?;
     let executable = entry.process_executable().context("GPU process executable missing")?;
+    // Register before spawning so a cancellation during spawn cannot miss
+    // this request. A child receives no frame until its handle is owned.
+    let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
+    let process = Arc::new(Process {
+        lifecycle_id: id,
+        child: Mutex::new(None),
+        cancelled: AtomicU8::new(0),
+        allocated: AtomicU64::new(0),
+    });
+    let owned = OwnedProcess {
+        ticket,
+        process: Arc::clone(&process),
+    };
+    entry
+        .register_process(|| {
+            children().insert(ticket, Arc::clone(&process));
+        })
+        .map_err(|refusal| refusal.into_discovery_error())?;
+
+    let reason = process.cancelled.load(Ordering::Acquire);
+    if reason != 0 {
+        return cancellation_result(reason, id, operation);
+    }
     let mut child = Command::new(executable)
         .args(["gpu-worker-supervised", env!("CARGO_PKG_VERSION"), operation])
         .stdin(Stdio::piped())
@@ -128,19 +158,11 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
     let mut stdin = child.stdin.take().expect("piped child stdin");
     let mut stdout = child.stdout.take().expect("piped child stdout");
     let stderr = child.stderr.take().expect("piped child stderr");
-    let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
-    let process = Arc::new(Process {
-        lifecycle_id: id,
-        child: Mutex::new(child),
-        cancelled: AtomicU8::new(0),
-        allocated: AtomicU64::new(0),
-    });
-    let owned = OwnedProcess { ticket, process: Arc::clone(&process) };
-    // Closure and registration share the lifecycle lock. A child spawned
-    // during closure receives no authorisation and is killed by the guard.
-    entry.register_process(|| {
-        children().insert(ticket, Arc::clone(&process));
-    }).map_err(|refusal| refusal.into_discovery_error())?;
+    *process.child() = Some(child);
+    let reason = process.cancelled.load(Ordering::Acquire);
+    if reason != 0 {
+        return cancellation_result(reason, id, operation);
+    }
 
     let telemetry = Arc::clone(&process);
     let diagnostics = std::thread::spawn(move || {
@@ -162,7 +184,12 @@ pub(crate) fn run(entry: &Arc<LifecycleEntry>, operation: &str, input: &str) -> 
         let mut response = String::new();
         stdout.read_to_string(&mut response)?;
         let status = loop {
-            if let Some(status) = process.child().try_wait()? {
+            if let Some(status) = process
+                .child()
+                .as_mut()
+                .expect("owned child")
+                .try_wait()?
+            {
                 break status;
             }
             std::thread::sleep(Duration::from_millis(10));
