@@ -8,10 +8,10 @@
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use anyhow::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::analysis::gpu::admission::{self, GpuAdmissionRefusal, GpuInitPermit};
+use crate::analysis::gpu::admission::{self, DriverStage, GpuAdmissionRefusal, GpuInitPermit};
 use crate::analysis::gpu::breaker::{GpuCircuitBreaker, global_gpu_breaker};
 use crate::analysis::gpu::device::{
     BoundedProbe, GpuAvailabilityResult, GpuPerformanceTier, create_wgpu_instance_safely,
@@ -176,8 +176,13 @@ fn check_minimum_system_requirements() -> Option<GpuAvailabilityResult> {
 fn check_gpu_availability_probe(permit: &GpuInitPermit) -> GpuAvailabilityResult {
     // Use safe instance creation to avoid panics from EGL/GL backend probing on Linux
     let Some(instance) = create_wgpu_instance_safely(permit) else {
+        // A refusal after admission is recorded in the permit's slot, which the
+        // caller reads so the refusal stays typed and uncached (Issue #2588).
         return no_gpu_result("wgpu instance creation failed (GPU backend unavailable)");
     };
+    if let Err(refusal) = permit.begin_driver_start(DriverStage::Adapter) {
+        return no_gpu_result(&refusal.to_string());
+    }
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
@@ -192,6 +197,9 @@ fn check_gpu_availability_probe(permit: &GpuInitPermit) -> GpuAvailabilityResult
 
     let device_type: crate::analysis::shared::GpuDeviceType = adapter.get_info().device_type.into();
 
+    if let Err(refusal) = permit.begin_driver_start(DriverStage::Device) {
+        return no_gpu_result(&refusal.to_string());
+    }
     let device_result = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("NEAT-AI Discovery GPU probe device"),
         required_features: wgpu::Features::empty(),
@@ -328,6 +336,7 @@ fn log_gpu_info_once(
 
 /// Shared by `gpu_availability_admitted` (Issue #2588).
 static GPU_AVAILABLE: OnceLock<bool> = OnceLock::new();
+static GPU_AVAILABLE_SERIAL: Mutex<()> = Mutex::new(());
 
 impl GpuAnalyzer {
     /// Cached probe for whether a usable GPU device is available.
@@ -350,11 +359,21 @@ impl GpuAnalyzer {
         if admission::uses_fake_gpu() {
             return Ok(true);
         }
+        // Test-only: probe the real driver-start path whatever is cached.
+        #[cfg(test)]
+        if admission::bypasses_availability_cache() {
+            let slot = permit.refusal_slot();
+            let available = Self::check_gpu_availability_with_permit(permit).available;
+            return slot.take().map_or(Ok(available), Err);
+        }
         if let Some(cached) = GPU_AVAILABLE.get() {
             return Ok(*cached);
         }
-        Ok(*GPU_AVAILABLE
-            .get_or_init(move || Self::check_gpu_availability_with_permit(permit).available))
+        // A driver start refused after admission is returned typed and is never
+        // cached as "GPU unavailable" (Issue #2588).
+        admission::cache_unless_refused(&GPU_AVAILABLE, &GPU_AVAILABLE_SERIAL, permit, |permit| {
+            Self::check_gpu_availability_with_permit(permit).available
+        })
     }
 
     /// Fail-fast availability guard for the per-module analyses (Issue #2588).
@@ -394,7 +413,10 @@ impl GpuAnalyzer {
     /// Admission-gated form of [`Self::check_gpu_availability`] (Issue #2588).
     pub fn check_gpu_availability_admitted() -> Result<GpuAvailabilityResult, GpuAdmissionRefusal> {
         let permit = admission::admit("check_gpu_availability")?;
-        Ok(Self::check_gpu_availability_with_permit(permit))
+        let slot = permit.refusal_slot();
+        let result = Self::check_gpu_availability_with_permit(permit);
+        // A driver start refused after admission stays typed, not "no GPU".
+        slot.take().map_or(Ok(result), Err)
     }
 
     fn check_gpu_availability_with_permit(permit: GpuInitPermit) -> GpuAvailabilityResult {
@@ -431,15 +453,18 @@ impl GpuAnalyzer {
         if let Some(cached) = UNIFIED_MEMORY.get() {
             return *cached;
         }
+        static SERIAL: Mutex<()> = Mutex::new(());
         let Ok(permit) = admission::admit("supports_unified_memory") else {
             return false;
         };
-        *UNIFIED_MEMORY.get_or_init(move || {
+        // A refused driver start reads as `false` and is not cached.
+        admission::cache_unless_refused(&UNIFIED_MEMORY, &SERIAL, permit, |permit| {
             let Some(info) = get_adapter_info_internal(permit) else {
                 return false;
             };
             detect_unified_memory(&info)
         })
+        .unwrap_or(false)
     }
 
     /// Get GPU adapter info, or `None` if no GPU is available.
@@ -456,22 +481,24 @@ impl GpuAnalyzer {
         if let Some(cached) = ADAPTER_INFO.get() {
             return cached.clone();
         }
+        static SERIAL: Mutex<()> = Mutex::new(());
         let permit = admission::admit("get_adapter_info").ok()?;
-        ADAPTER_INFO
-            .get_or_init(move || {
-                let raw_info = get_adapter_info_internal(permit)?;
-                let has_unified_memory = detect_unified_memory(&raw_info);
-                let config = crate::analysis::shared::ZeroCopyBufferConfig::from_env();
-                let zero_copy_enabled = config.enabled_with_hardware(has_unified_memory);
+        // A refused driver start reads as `None` and is not cached.
+        admission::cache_unless_refused(&ADAPTER_INFO, &SERIAL, permit, |permit| {
+            let raw_info = get_adapter_info_internal(permit)?;
+            let has_unified_memory = detect_unified_memory(&raw_info);
+            let config = crate::analysis::shared::ZeroCopyBufferConfig::from_env();
+            let zero_copy_enabled = config.enabled_with_hardware(has_unified_memory);
 
-                Some(crate::analysis::shared::GpuAdapterInfo {
-                    name: raw_info.name,
-                    device_type: raw_info.device_type.into(),
-                    has_unified_memory,
-                    zero_copy_enabled,
-                })
+            Some(crate::analysis::shared::GpuAdapterInfo {
+                name: raw_info.name,
+                device_type: raw_info.device_type.into(),
+                has_unified_memory,
+                zero_copy_enabled,
             })
-            .clone()
+        })
+        .ok()
+        .flatten()
     }
 
     /// Check if this `GpuAnalyzer` has a valid GPU device (always `true` after `new()`).
@@ -494,11 +521,17 @@ impl GpuAnalyzer {
 
         // Use safe instance creation to avoid panics from EGL/GL backend probing on Linux
         let instance = create_wgpu_instance_safely(&permit).ok_or_else(|| {
-            anyhow::anyhow!(
-                "wgpu instance creation failed (GPU backend unavailable). \
-                 Discovery requires GPU acceleration."
-            )
+            match permit.refusal_slot().take() {
+                Some(refusal) => anyhow::Error::from(refusal.into_discovery_error()),
+                None => anyhow::anyhow!(
+                    "wgpu instance creation failed (GPU backend unavailable). \
+                     Discovery requires GPU acceleration."
+                ),
+            }
         })?;
+        permit
+            .begin_driver_start(DriverStage::Adapter)
+            .map_err(|r| anyhow::Error::from(r.into_discovery_error()))?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: None,
@@ -528,6 +561,9 @@ impl GpuAnalyzer {
         // Log GPU info once per process (helps diagnose performance issues)
         log_gpu_info_once(&adapter_info, gpu_tier, batch_size);
 
+        permit
+            .begin_driver_start(DriverStage::Device)
+            .map_err(|r| anyhow::Error::from(r.into_discovery_error()))?;
         let (device, queue) =
             match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("NEAT-AI Discovery GPU device"),

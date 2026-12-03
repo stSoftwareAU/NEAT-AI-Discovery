@@ -131,7 +131,7 @@ fn open_lifecycle_reaches_driver_initialisation() {
     if let Err(err) = &result {
         assert!(!analyzer_refused_for(err, entry.id()), "{err:#}");
     }
-    assert_eq!(entry.driver_initialisations(), 1);
+    assert!(entry.driver_initialisations() >= 1);
     teardown_lifecycle(entry.id(), 1000).unwrap();
 }
 
@@ -174,7 +174,7 @@ fn concurrent_lifecycles_are_independent() {
     if let Err(err) = &result_b {
         assert!(!analyzer_refused_for(err, b.id()), "{err:#}");
     }
-    assert_eq!(b.driver_initialisations(), 1);
+    assert!(b.driver_initialisations() >= 1);
 
     assert!(teardown_lifecycle(a.id(), 1000).unwrap().drained);
     release.send(()).unwrap();
@@ -254,4 +254,78 @@ fn per_module_availability_check_after_teardown_is_lifecycle_closed_not_permanen
         crate::ffi_types::classify_anyhow_error(&wrapped),
         crate::ffi_types::DiscoveryErrorKind::GpuLifecycleClosed
     );
+}
+
+/// A permit reserved before closure must not authorise a later driver start,
+/// at any stage (Issue #2588).
+#[test]
+fn earlier_permit_does_not_authorise_a_start_after_closure() {
+    for stage in [
+        DriverStage::Instance,
+        DriverStage::Adapter,
+        DriverStage::Device,
+    ] {
+        let entry = open();
+        let permit = admit_with(&GpuMode::Auto, Some(entry.clone()), "t").unwrap();
+        permit
+            .begin_driver_start(stage)
+            .expect("start before closure is admitted");
+        assert_eq!(entry.driver_initialisations(), 1);
+
+        close_lifecycle(entry.id()).unwrap();
+        let slot = permit.refusal_slot();
+        assert!(matches!(
+            permit.begin_driver_start(stage),
+            Err(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id }) if lifecycle_id == entry.id()
+        ));
+        assert!(matches!(
+            slot.take(),
+            Some(GpuAdmissionRefusal::LifecycleClosed { .. })
+        ));
+        assert_eq!(
+            entry.driver_initialisations(),
+            1,
+            "refused start not counted"
+        );
+        assert_eq!(entry.refused_admissions(), 1);
+        assert_eq!(
+            entry.in_flight_initialisations(),
+            1,
+            "permit still outstanding"
+        );
+        drop(permit);
+        teardown_lifecycle(entry.id(), 0).unwrap();
+    }
+}
+
+#[test]
+fn unscoped_permit_always_starts() {
+    let permit = admit_with(&GpuMode::Auto, None, "t").unwrap();
+    assert!(permit.begin_driver_start(DriverStage::Instance).is_ok());
+    assert!(permit.refusal_slot().take().is_none());
+}
+
+/// A refused driver start is returned typed and never cached as an answer.
+#[test]
+fn refused_driver_start_is_not_cached() {
+    let cell = OnceLock::new();
+    let serial = Mutex::new(());
+    let entry = open();
+    let permit = admit_with(&GpuMode::Auto, Some(entry.clone()), "t").unwrap();
+    close_lifecycle(entry.id()).unwrap();
+    let refused = cache_unless_refused(&cell, &serial, permit, |permit| {
+        permit.begin_driver_start(DriverStage::Instance).is_ok()
+    });
+    assert!(matches!(
+        refused,
+        Err(GpuAdmissionRefusal::LifecycleClosed { .. })
+    ));
+    assert!(cell.get().is_none(), "refusal must not be cached");
+
+    let permit = admit_with(&GpuMode::Auto, None, "t").unwrap();
+    assert_eq!(
+        cache_unless_refused(&cell, &serial, permit, |_| false),
+        Ok(false)
+    );
+    assert_eq!(cell.get(), Some(&false));
 }

@@ -27,7 +27,7 @@ use anyhow::{Result, anyhow};
 use std::thread;
 use std::time::Duration;
 
-use crate::analysis::gpu::admission::GpuInitPermit;
+use crate::analysis::gpu::admission::{DriverStage, GpuInitPermit};
 use crate::analysis::gpu::breaker::{GpuCircuitBreaker, GpuTripReason};
 use crate::analysis::gpu::heartbeat::{beat_buffer_mapped, beat_device_idle};
 use crate::analysis::utils::setup_gpu_environment;
@@ -185,11 +185,15 @@ pub fn detect_gpu_tier(adapter_info: &wgpu::AdapterInfo) -> GpuPerformanceTier {
 /// the failure gracefully (e.g., treating missing GPU as discovery-disabled on Linux).
 ///
 /// Callers must hold a [`GpuInitPermit`] from `admission::admit` (Issue #2588),
-/// which makes the native admission gate compile-time mandatory.
+/// which makes the native admission gate compile-time mandatory. The permit is
+/// only a reservation: the closure check is repeated here, immediately before
+/// `wgpu::Instance::new`, so a lifecycle closed after admission refuses the
+/// start. That refusal also returns `None`; the caller reads the typed reason
+/// from `permit.refusal_slot()`.
 pub fn create_wgpu_instance_safely(permit: &GpuInitPermit) -> Option<wgpu::Instance> {
     use std::panic;
 
-    permit.record_driver_initialisation();
+    permit.begin_driver_start(DriverStage::Instance).ok()?;
 
     // On Linux, avoid GL/GLES backend which can panic on EGL initialisation
     // when /dev/dri devices are missing or inaccessible.
@@ -660,6 +664,7 @@ pub fn get_adapter_info_internal(permit: GpuInitPermit) -> Option<wgpu::AdapterI
         breaker,
         move || {
             let instance = create_wgpu_instance_safely(&permit)?;
+            permit.begin_driver_start(DriverStage::Adapter).ok()?;
             let adapter =
                 pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: wgpu::PowerPreference::HighPerformance,

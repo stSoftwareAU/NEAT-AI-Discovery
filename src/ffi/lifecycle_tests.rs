@@ -59,6 +59,53 @@ fn teardown_during_parked_analyze_parallel_refuses_driver_initialisation() {
     assert_eq!(entry.driver_initialisations(), 0);
 }
 
+/// The review's regression: park *after* admission but *before* the driver
+/// start, close, let the bounded drain time out with `drained: false`, release,
+/// then expect a typed refusal and no new driver initialisation.
+#[test]
+fn closure_after_admission_before_driver_start_refuses_the_start() {
+    use std::time::Duration;
+
+    let id = open_gpu_lifecycle();
+    let entry = resolve_lifecycle(id).unwrap();
+    let (parked, release) = entry.park_next_driver_start_uncached();
+
+    let worker = std::thread::spawn(move || run_analyze(id));
+    parked
+        .recv_timeout(Duration::from_secs(30))
+        .expect("analysis was admitted and reached the driver-start boundary");
+    assert_eq!(entry.admitted_initialisations(), 1);
+    assert_eq!(entry.driver_initialisations(), 0);
+
+    assert_eq!(close_gpu_lifecycle(id), 1);
+    let report = take_json(teardown_gpu_lifecycle(id, 20));
+    assert_eq!(report["success"], true, "{report}");
+    assert_eq!(report["drained"], false, "{report}");
+    assert_eq!(report["inFlightInitialisations"], 1, "{report}");
+    assert_eq!(report["driverInitialisations"], 0, "{report}");
+    release.send(()).unwrap();
+
+    let out = worker.join().unwrap();
+    assert_eq!(out["success"], false, "{out}");
+    assert_eq!(out["errorKind"], "gpu_lifecycle_closed", "{out}");
+    assert!(
+        out.get("environmentallyDisabled")
+            .is_none_or(serde_json::Value::is_null),
+        "{out}"
+    );
+    assert_eq!(
+        entry.driver_initialisations(),
+        0,
+        "no driver start after closure"
+    );
+    assert_eq!(entry.refused_admissions(), 1);
+    assert_eq!(
+        entry.in_flight_initialisations(),
+        0,
+        "probe permit released"
+    );
+}
+
 #[test]
 fn synchronous_close_refuses_ffi_calls_before_drain_is_dispatched() {
     use crate::analysis::gpu::admission::{admit, enter_lifecycle};

@@ -7,8 +7,17 @@
 //! safe option is to never start initialisation after teardown begins.
 //!
 //! The teardown flag and the in-flight counter share one mutex. New permits
-//! are refused after closure. A permit granted before closure may still be
-//! held when the bounded drain expires; this is not a driver-start barrier.
+//! are refused after closure.
+//!
+//! A permit is only a reservation. Immediately before each native driver step
+//! (instance, adapter and device creation) the holder must call
+//! [`GpuInitPermit::begin_driver_start`], which re-checks closure and counts
+//! the start under the same mutex that [`close_lifecycle`] takes. A start is
+//! therefore either ordered before closure (and counted), or refused with the
+//! typed [`GpuAdmissionRefusal::LifecycleClosed`]: an earlier permit never
+//! authorises a later start. The mutex is released before the foreign call, so
+//! a driver call that started before closure cannot be aborted in-process; it
+//! stays visible as an outstanding permit until it returns.
 //!
 //! Contract: a host opens one lifecycle per worker, passes it as
 //! `gpuLifecycleId` to `analyze_parallel`, and tears it down before
@@ -77,6 +86,29 @@ impl GpuAdmissionRefusal {
     }
 }
 
+/// A native driver step that must be admitted by
+/// [`GpuInitPermit::begin_driver_start`] immediately before it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriverStage {
+    /// `wgpu::Instance::new`.
+    Instance,
+    /// `Instance::request_adapter`.
+    Adapter,
+    /// `Adapter::request_device`.
+    Device,
+}
+
+impl DriverStage {
+    /// Stable name used in logs.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Instance => "instance",
+            Self::Adapter => "adapter",
+            Self::Device => "device",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct LifecycleState {
     torn_down: bool,
@@ -105,6 +137,10 @@ pub struct LifecycleEntry {
     fake_gpu: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     after_queue: ParkGate,
+    #[cfg(test)]
+    before_driver_start: ParkGate,
+    #[cfg(test)]
+    bypass_availability_cache: std::sync::atomic::AtomicBool,
 }
 
 impl fmt::Debug for LifecycleEntry {
@@ -127,6 +163,10 @@ impl LifecycleEntry {
             fake_gpu: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             after_queue: Mutex::new(None),
+            #[cfg(test)]
+            before_driver_start: Mutex::new(None),
+            #[cfg(test)]
+            bypass_availability_cache: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -145,7 +185,7 @@ impl LifecycleEntry {
         self.lock().admitted
     }
 
-    /// Native driver initialisations actually started under this lifecycle.  Test accessor.
+    /// Native driver steps actually started under this lifecycle. Test accessor.
     #[cfg(test)]
     pub(crate) fn driver_initialisations(&self) -> u64 {
         self.lock().driver_initialisations
@@ -196,6 +236,43 @@ impl LifecycleEntry {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some((parked_tx, release_rx));
         (parked_rx, release_tx)
+    }
+
+    /// Park the next native driver start of this lifecycle (after its permit
+    /// is granted, before the closure check) until released (tests only), and
+    /// make the availability probe bypass the process-wide cache so the real
+    /// driver-start path is reached whatever other tests have cached.
+    #[cfg(test)]
+    pub(crate) fn park_next_driver_start_uncached(
+        &self,
+    ) -> (
+        crossbeam_channel::Receiver<()>,
+        crossbeam_channel::Sender<()>,
+    ) {
+        self.bypass_availability_cache
+            .store(true, Ordering::Release);
+        let (parked_tx, parked_rx) = crossbeam_channel::bounded(1);
+        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+        *self
+            .before_driver_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((parked_tx, release_rx));
+        (parked_rx, release_tx)
+    }
+
+    #[cfg(test)]
+    fn honour_before_driver_start_gate(&self) {
+        let gate = self
+            .before_driver_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some((parked, release)) = gate {
+            let _ = parked.send(());
+            release
+                .recv_timeout(Duration::from_secs(30))
+                .expect("test must release the parked driver start");
+        }
     }
 
     #[cfg(test)]
@@ -279,7 +356,7 @@ pub struct TeardownReport {
     pub in_flight_initialisations: usize,
     /// Admissions granted over the lifecycle's life.
     pub admitted_initialisations: u64,
-    /// Native driver initialisations started over the lifecycle's life.
+    /// Native driver steps (instance, adapter, device) started over the lifecycle's life.
     pub driver_initialisations: u64,
     /// Admissions refused after teardown began.
     pub refused_admissions: u64,
@@ -345,6 +422,31 @@ pub fn teardown_lifecycle(id: u64, timeout_ms: u32) -> Result<TeardownReport, Gp
     Ok(report)
 }
 
+/// Compute-once cache for a driver-derived answer that never caches a
+/// lifecycle refusal.
+///
+/// A probe whose driver start was refused after admission reports "no GPU", but
+/// that says nothing about the machine, so it is returned as an error and the
+/// process-wide `cell` stays empty for the next, unrefused caller. Concurrent
+/// callers are serialised by `serial`, as `OnceLock::get_or_init` would.
+pub(crate) fn cache_unless_refused<T: Clone>(
+    cell: &OnceLock<T>,
+    serial: &Mutex<()>,
+    permit: GpuInitPermit,
+    compute: impl FnOnce(GpuInitPermit) -> T,
+) -> Result<T, GpuAdmissionRefusal> {
+    let _serial = serial.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(cached) = cell.get() {
+        return Ok(cached.clone());
+    }
+    let slot = permit.refusal_slot();
+    let value = compute(permit);
+    if let Some(refusal) = slot.take() {
+        return Err(refusal);
+    }
+    Ok(cell.get_or_init(|| value).clone())
+}
+
 thread_local! {
     static CURRENT: RefCell<Option<Arc<LifecycleEntry>>> = const { RefCell::new(None) };
 }
@@ -358,6 +460,13 @@ pub fn current_lifecycle() -> Option<Arc<LifecycleEntry>> {
 #[cfg(test)]
 pub(crate) fn uses_fake_gpu() -> bool {
     current_lifecycle().is_some_and(|entry| entry.fake_gpu.load(Ordering::Acquire))
+}
+
+/// Test-only: the current lifecycle asks the availability probe to bypass the
+/// process-wide cache.
+#[cfg(test)]
+pub(crate) fn bypasses_availability_cache() -> bool {
+    current_lifecycle().is_some_and(|entry| entry.bypass_availability_cache.load(Ordering::Acquire))
 }
 
 /// Restores the previous thread-scoped lifecycle on drop.
@@ -379,18 +488,70 @@ impl Drop for LifecycleScopeGuard {
     }
 }
 
+/// Where a refusal raised at a driver start is recorded for the permit's
+/// owner, so a caller that only sees "no GPU" can still tell a lifecycle
+/// refusal from a real failure and decline to cache it.
+#[derive(Debug, Clone, Default)]
+pub struct RefusalSlot(Arc<Mutex<Option<GpuAdmissionRefusal>>>);
+
+impl RefusalSlot {
+    fn record(&self, refusal: GpuAdmissionRefusal) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(refusal);
+    }
+
+    /// Take the recorded refusal, if any.
+    pub fn take(&self) -> Option<GpuAdmissionRefusal> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
 /// Proof of admission; hold it until native initialisation has finished.
+///
+/// It reserves the right to *attempt* initialisation. Each native driver step
+/// must still call [`Self::begin_driver_start`] immediately before it runs.
 #[derive(Debug)]
 pub struct GpuInitPermit {
     lifecycle: Option<Arc<LifecycleEntry>>,
+    refusal: RefusalSlot,
 }
 
 impl GpuInitPermit {
-    /// Count a native driver initialisation (no-op when unscoped).
-    pub(crate) fn record_driver_initialisation(&self) {
-        if let Some(entry) = &self.lifecycle {
-            entry.lock().driver_initialisations += 1;
+    /// Handle to the refusal recorded by [`Self::begin_driver_start`]; clone it
+    /// before the permit moves into a probe thread.
+    pub fn refusal_slot(&self) -> RefusalSlot {
+        self.refusal.clone()
+    }
+
+    /// Order a native driver step against lifecycle closure (Issue #2588).
+    ///
+    /// Re-checks closure and counts the start under the lifecycle mutex. On
+    /// refusal nothing is counted, the typed refusal is recorded in
+    /// [`Self::refusal_slot`], and the caller must not touch the driver.
+    /// Unscoped permits (no lifecycle) were already judged against the GPU
+    /// mode by [`admit`] and always start.
+    pub(crate) fn begin_driver_start(&self, stage: DriverStage) -> Result<(), GpuAdmissionRefusal> {
+        let Some(entry) = &self.lifecycle else {
+            return Ok(());
+        };
+        #[cfg(test)]
+        entry.honour_before_driver_start_gate();
+
+        let mut state = entry.lock();
+        if state.torn_down {
+            state.refused += 1;
+            let lifecycle_id = entry.id;
+            drop(state);
+            tracing::warn!(
+                lifecycle_id,
+                stage = stage.as_str(),
+                "GPU driver start refused: lifecycle closed after admission (Issue #2588)"
+            );
+            let refusal = GpuAdmissionRefusal::LifecycleClosed { lifecycle_id };
+            self.refusal.record(refusal.clone());
+            return Err(refusal);
         }
+        state.driver_initialisations += 1;
+        Ok(())
     }
 }
 
@@ -430,7 +591,10 @@ pub(crate) fn admit_with(
     }
 
     let Some(entry) = lifecycle else {
-        return Ok(GpuInitPermit { lifecycle: None });
+        return Ok(GpuInitPermit {
+            lifecycle: None,
+            refusal: RefusalSlot::default(),
+        });
     };
 
     #[cfg(test)]
@@ -453,6 +617,7 @@ pub(crate) fn admit_with(
     drop(state);
     Ok(GpuInitPermit {
         lifecycle: Some(entry),
+        refusal: RefusalSlot::default(),
     })
 }
 

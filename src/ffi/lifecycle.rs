@@ -24,6 +24,8 @@ pub extern "C" fn open_gpu_lifecycle() -> u64 {
 }
 
 /// Close admission synchronously, without waiting for outstanding permits.
+/// Once it returns, no driver step (instance, adapter, device) begins for the
+/// lifecycle, even under a permit granted before closure.
 /// Returns 1 on success or 0 for an unknown/consumed lifecycle or panic.
 /// Call `teardown_gpu_lifecycle` afterwards to consume the entry and drain.
 #[unsafe(no_mangle)]

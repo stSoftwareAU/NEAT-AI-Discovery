@@ -598,6 +598,23 @@ thread including device-lost recovery) first obtains a permit from
 `src/analysis/gpu/admission.rs` (`admit`). `create_wgpu_instance_safely` takes
 the permit as a parameter, so the compiler enforces this.
 
+A permit is only a **reservation**. Immediately before each native driver step
+(`wgpu::Instance::new`, `request_adapter`, `request_device`) the holder calls
+`GpuInitPermit::begin_driver_start`, which re-checks closure and counts the
+start under the same mutex `close_gpu_lifecycle` takes. A start is therefore
+either ordered before closure, or refused with `gpu_lifecycle_closed`: a permit
+granted earlier never authorises a later start. A refusal at that boundary is
+typed, is never cached as "GPU unavailable" in the process-wide availability or
+adapter-info caches, and does not poison later lifecycles.
+
+The mutex is released before the foreign call, so a driver call that began
+*before* closure cannot be aborted in-process. It stays counted as an
+outstanding permit (`inFlightInitialisations`) until it returns, which is why
+`drained: false` is reported and why the library must not be unloaded until it
+does. If a consumer needs a hard guarantee that a wedged driver call can be
+terminated, the GPU work must run in a killable process; this library does not
+claim that guarantee in-process.
+
 ### Entry points
 
 - `open_gpu_lifecycle() -> u64` — returns a fresh lifecycle id (never 0, never
@@ -613,8 +630,10 @@ the permit as a parameter, so the compiler enforces this.
 - `teardown_gpu_lifecycle(lifecycle_id: u64, timeout_ms: u32) -> char*` — closes
   admission if not already closed, consumes the registry entry, and waits at
   most `min(timeoutMs, 60000)` ms for admitted permits to be released. An
-  outstanding permit can outlive that timeout; closure and bounded drain
-  alone do not establish a physical driver-start or unload barrier.
+  outstanding permit can outlive that timeout, but once closure is visible no
+  driver step *begins* for the lifecycle, even under a permit granted earlier.
+  The drain does not abort a step that already began, so it is not an unload
+  barrier.
 - `analyze_parallel` accepts optional `"gpuLifecycleId": <u64>`. Every GPU
   initialisation the call reaches, on any thread (FFI thread, rayon branches,
   GPU queue thread, recovery), is admitted against that lifecycle. An unknown or
@@ -628,14 +647,19 @@ Teardown result:
 {"success":true,"lifecycleId":7,"drained":true,"inFlightInitialisations":0,"admittedInitialisations":2,"driverInitialisations":1,"refusedAdmissions":0}
 ```
 
+`driverInitialisations` counts native driver steps (instance, adapter and
+device creation) that began under the lifecycle; `refusedAdmissions` counts
+both refused permits and refused driver starts.
+
 `drained: true` is an **initialisation drain only**: no `GpuInitPermit` is held,
 so no *new* native driver initialisation can start for that lifecycle. It does
 **not** prove that outstanding native FFI calls or GPU worker/probe threads have
 exited (a permit is released before the GPU queue begins processing, and an
 already-admitted `analyze_parallel` keeps running after teardown), so it is
 **not** permission to unload the library. `drained: false` means an admitted
-permit was still held when the wait expired (it may not yet have entered the
-driver). An unknown or
+permit was still held when the wait expired. Such a permit may be parked before
+its driver step or inside one that already began; if it was parked, its step is
+refused when it resumes (`driverInitialisations` does not grow). An unknown or
 already torn-down id returns:
 
 ```json
@@ -663,6 +687,7 @@ sequenceDiagram
     W->>G: teardown_gpu_lifecycle(7, boundedMs) starts
     N->>G: admit(lifecycle 7)
     G-->>N: refused, gpu_lifecycle_closed
+    Note over N,D: an earlier permit parked before the driver step is refused at begin_driver_start
     Note over N,D: no driver initialisation
     G-->>W: drained true
 ```
