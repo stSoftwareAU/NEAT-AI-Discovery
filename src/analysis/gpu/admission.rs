@@ -131,23 +131,27 @@ impl LifecycleEntry {
         self.id
     }
 
-    /// Admissions granted so far.
-    pub fn admitted_initialisations(&self) -> u64 {
+    /// Admissions granted so far (test accessor).
+    #[cfg(test)]
+    pub(crate) fn admitted_initialisations(&self) -> u64 {
         self.lock().admitted
     }
 
-    /// Native driver initialisations actually started under this lifecycle.
-    pub fn driver_initialisations(&self) -> u64 {
+    /// Native driver initialisations actually started under this lifecycle.  Test accessor.
+    #[cfg(test)]
+    pub(crate) fn driver_initialisations(&self) -> u64 {
         self.lock().driver_initialisations
     }
 
-    /// Admissions refused after teardown.
-    pub fn refused_admissions(&self) -> u64 {
+    /// Admissions refused after teardown (test accessor).
+    #[cfg(test)]
+    pub(crate) fn refused_admissions(&self) -> u64 {
         self.lock().refused
     }
 
-    /// Permits currently held.
-    pub fn in_flight_initialisations(&self) -> usize {
+    /// Permits currently held (test accessor).
+    #[cfg(test)]
+    pub(crate) fn in_flight_initialisations(&self) -> usize {
         self.lock().in_flight
     }
 

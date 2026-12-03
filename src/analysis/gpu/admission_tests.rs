@@ -145,7 +145,7 @@ fn teardown_is_bounded_and_later_admissions_are_refused() {
 fn teardown_waits_for_a_permit_released_later() {
     let entry = open();
     let id = entry.id();
-    let permit = admit_with(&GpuMode::Auto, Some(entry.clone()), "t").unwrap();
+    let permit = admit_with(&GpuMode::Auto, Some(entry), "t").unwrap();
     let waiter = thread::spawn(move || teardown_lifecycle(id, 60_000).unwrap());
     drop(permit);
     let report = waiter.join().unwrap();
@@ -182,7 +182,7 @@ fn later_lifecycles_are_unaffected_by_earlier_teardown() {
     teardown_lifecycle(a_id, 0).unwrap();
     let c = open();
     assert_ne!(c.id(), a_id);
-    assert!(admit_with(&GpuMode::Auto, Some(c.clone()), "t").is_ok());
+    assert!(admit_with(&GpuMode::Auto, Some(c), "t").is_ok());
     assert_eq!(
         resolve_lifecycle(a_id).unwrap_err(),
         GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: a_id }
