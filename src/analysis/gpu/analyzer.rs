@@ -180,15 +180,17 @@ fn check_gpu_availability_probe(permit: &GpuInitPermit) -> GpuAvailabilityResult
         // caller reads so the refusal stays typed and uncached (Issue #2588).
         return no_gpu_result("wgpu instance creation failed (GPU backend unavailable)");
     };
-    if let Err(refusal) = permit.begin_driver_start(DriverStage::Adapter) {
-        return no_gpu_result(&refusal.to_string());
-    }
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }));
+    let adapter = match permit.run_driver_step(DriverStage::Adapter, || {
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+    }) {
+        Ok(result) => result,
+        Err(refusal) => return no_gpu_result(&refusal.to_string()),
+    };
 
     let adapter = match adapter {
         Ok(adapter) => adapter,
@@ -197,15 +199,17 @@ fn check_gpu_availability_probe(permit: &GpuInitPermit) -> GpuAvailabilityResult
 
     let device_type: crate::analysis::shared::GpuDeviceType = adapter.get_info().device_type.into();
 
-    if let Err(refusal) = permit.begin_driver_start(DriverStage::Device) {
-        return no_gpu_result(&refusal.to_string());
-    }
-    let device_result = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("NEAT-AI Discovery GPU probe device"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        ..Default::default()
-    }));
+    let device_result = match permit.run_driver_step(DriverStage::Device, || {
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("NEAT-AI Discovery GPU probe device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        }))
+    }) {
+        Ok(result) => result,
+        Err(refusal) => return no_gpu_result(&refusal.to_string()),
+    };
 
     match device_result {
         Ok(_) => GpuAvailabilityResult {
@@ -529,15 +533,16 @@ impl GpuAnalyzer {
                 ),
             }
         })?;
-        permit
-            .begin_driver_start(DriverStage::Adapter)
+        let adapter = permit
+            .run_driver_step(DriverStage::Adapter, || {
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    compatible_surface: None,
+                    force_fallback_adapter: false,
+                    apply_limit_buckets: false,
+                }))
+            })
             .map_err(|r| anyhow::Error::from(r.into_discovery_error()))?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }));
 
         let adapter = match adapter {
             Ok(adapter) => adapter,
@@ -561,27 +566,28 @@ impl GpuAnalyzer {
         // Log GPU info once per process (helps diagnose performance issues)
         log_gpu_info_once(&adapter_info, gpu_tier, batch_size);
 
-        permit
-            .begin_driver_start(DriverStage::Device)
+        let device_result = permit
+            .run_driver_step(DriverStage::Device, || {
+                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                    label: Some("NEAT-AI Discovery GPU device"),
+                    required_features: wgpu::Features::empty(),
+                    required_limits: wgpu::Limits::default(),
+                    ..Default::default()
+                }))
+            })
             .map_err(|r| anyhow::Error::from(r.into_discovery_error()))?;
-        let (device, queue) =
-            match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some("NEAT-AI Discovery GPU device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                ..Default::default()
-            })) {
-                Ok(result) => result,
-                Err(e) => {
-                    // GPU is required - return an error instead of a CPU-only analyzer.
-                    // TypeScript calls check_gpu_available() before discovery, but the GPU
-                    // could become unavailable due to race conditions or resource exhaustion.
-                    anyhow::bail!(
-                        "GPU device creation failed: {e}. Discovery requires GPU acceleration. \
-                     This may indicate a transient GPU resource issue - consider retrying."
-                    );
-                }
-            };
+        let (device, queue) = match device_result {{
+            Ok(result) => result,
+            Err(e) => {
+                // GPU is required - return an error instead of a CPU-only analyzer.
+                // TypeScript calls check_gpu_available() before discovery, but the GPU
+                // could become unavailable due to race conditions or resource exhaustion.
+                anyhow::bail!(
+                    "GPU device creation failed: {e}. Discovery requires GPU acceleration. \
+                 This may indicate a transient GPU resource issue - consider retrying."
+                );
+            }
+        };
 
         // Issue #2363: record a lost device as a flag. The callback fires for every
         // loss reason; wgpu 30 defines only `Unknown` and `Destroyed` today.

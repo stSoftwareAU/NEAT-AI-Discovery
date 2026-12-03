@@ -244,3 +244,38 @@ fn late_teardown_neuron_ffi_is_lifecycle_closed() {
 fn late_teardown_parallel_ffi_is_lifecycle_closed() {
     late_teardown_at_module_checks(true, true);
 }
+
+/// Park after the final admission, inside the registered operation. Closure
+/// must report pending rather than falsely certify the driver cannot run.
+#[test]
+fn close_reports_pending_during_registered_driver_step() {
+    use crate::analysis::gpu::admission::{DriverStage, admit, enter_lifecycle};
+    use std::time::Duration;
+
+    let id = open_gpu_lifecycle();
+    let entry = resolve_lifecycle(id).unwrap();
+    let (parked_tx, parked_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    let scope_entry = entry.clone();
+    let worker = std::thread::spawn(move || {
+        let _scope = enter_lifecycle(Some(scope_entry));
+        let permit = admit("test registered driver step").unwrap();
+        permit
+            .run_driver_step(DriverStage::Instance, || {
+                parked_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            })
+            .unwrap();
+        assert!(permit.run_driver_step(DriverStage::Adapter, || ()).is_err());
+    });
+
+    parked_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(close_gpu_lifecycle(id), 2);
+    let report = take_json(teardown_gpu_lifecycle(id, 20));
+    assert_eq!(report["drained"], false, "{report}");
+    assert_eq!(report["inFlightInitialisations"], 1, "{report}");
+    release_tx.send(()).unwrap();
+    worker.join().unwrap();
+    assert_eq!(entry.driver_initialisations(), 1);
+    assert_eq!(entry.in_flight_initialisations(), 0);
+}

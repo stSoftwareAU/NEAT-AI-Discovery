@@ -846,4 +846,4 @@ or otherwise. Its properties, for anyone benchmarking it:
 
 ## GPU lifecycle and opting out (Issue #2588)
 
-Callers can scope native GPU initialisation to a per-worker lifecycle and tear it down so no new native GPU initialisation starts after teardown (this is an initialisation drain, not permission to unload: wait for outstanding native calls to return before unloading the library), or disable native GPU use entirely with `NEAT_AI_DISCOVERY_GPU=off`. See the [GPU lifecycle contract](FFI_API.md#gpu-lifecycle-contract-issue-2588) and [CONFIGURATION.md](CONFIGURATION.md#gpu).
+Callers can scope native GPU initialisation to a per-worker lifecycle and request closure to refuse new driver-step registrations and drain outstanding work (this is an initialisation drain, not permission to unload: wait for outstanding native calls to return before unloading the library), or disable native GPU use entirely with `NEAT_AI_DISCOVERY_GPU=off`. See the [GPU lifecycle contract](FFI_API.md#gpu-lifecycle-contract-issue-2588) and [CONFIGURATION.md](CONFIGURATION.md#gpu).

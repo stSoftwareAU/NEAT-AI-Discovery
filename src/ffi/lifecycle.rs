@@ -24,14 +24,19 @@ pub extern "C" fn open_gpu_lifecycle() -> u64 {
 }
 
 /// Close admission synchronously, without waiting for outstanding permits.
-/// Once it returns, no driver step (instance, adapter, device) begins for the
-/// lifecycle, even under a permit granted before closure.
-/// Returns 1 on success or 0 for an unknown/consumed lifecycle or panic.
+/// New driver steps are refused immediately. Returns 1 for confirmed closure
+/// (no registered driver step remains), 2 for pending closure (a step may
+/// still enter or be executing the driver), or 0 for an unknown/consumed
+/// lifecycle or panic. Only 1 confirms physical closure.
 /// Call `teardown_gpu_lifecycle` afterwards to consume the entry and drain.
 #[unsafe(no_mangle)]
 pub extern "C" fn close_gpu_lifecycle(lifecycle_id: u64) -> u8 {
     std::panic::catch_unwind(|| {
-        u8::from(crate::analysis::gpu::admission::close_lifecycle(lifecycle_id).is_ok())
+        match crate::analysis::gpu::admission::close_lifecycle(lifecycle_id) {
+            Ok(true) => 1,
+            Ok(false) => 2,
+            Err(_) => 0,
+        }
     })
     .unwrap_or(0)
 }

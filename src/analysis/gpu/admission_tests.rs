@@ -268,14 +268,14 @@ fn earlier_permit_does_not_authorise_a_start_after_closure() {
         let entry = open();
         let permit = admit_with(&GpuMode::Auto, Some(entry.clone()), "t").unwrap();
         permit
-            .begin_driver_start(stage)
+            .run_driver_step(stage, || ())
             .expect("start before closure is admitted");
         assert_eq!(entry.driver_initialisations(), 1);
 
         close_lifecycle(entry.id()).unwrap();
         let slot = permit.refusal_slot();
         assert!(matches!(
-            permit.begin_driver_start(stage),
+            permit.run_driver_step(stage, || ()),
             Err(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id }) if lifecycle_id == entry.id()
         ));
         assert!(matches!(
@@ -301,7 +301,7 @@ fn earlier_permit_does_not_authorise_a_start_after_closure() {
 #[test]
 fn unscoped_permit_always_starts() {
     let permit = admit_with(&GpuMode::Auto, None, "t").unwrap();
-    assert!(permit.begin_driver_start(DriverStage::Instance).is_ok());
+    assert!(permit.run_driver_step(DriverStage::Instance, || ()).is_ok());
     assert!(permit.refusal_slot().take().is_none());
 }
 
@@ -314,7 +314,7 @@ fn refused_driver_start_is_not_cached() {
     let permit = admit_with(&GpuMode::Auto, Some(entry.clone()), "t").unwrap();
     close_lifecycle(entry.id()).unwrap();
     let refused = cache_unless_refused(&cell, &serial, permit, |permit| {
-        permit.begin_driver_start(DriverStage::Instance).is_ok()
+        permit.run_driver_step(DriverStage::Instance, || ()).is_ok()
     });
     assert!(matches!(
         refused,

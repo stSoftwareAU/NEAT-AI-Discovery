@@ -193,8 +193,6 @@ pub fn detect_gpu_tier(adapter_info: &wgpu::AdapterInfo) -> GpuPerformanceTier {
 pub fn create_wgpu_instance_safely(permit: &GpuInitPermit) -> Option<wgpu::Instance> {
     use std::panic;
 
-    permit.begin_driver_start(DriverStage::Instance).ok()?;
-
     // On Linux, avoid GL/GLES backend which can panic on EGL initialisation
     // when /dev/dri devices are missing or inaccessible.
     #[cfg(target_os = "linux")]
@@ -209,12 +207,16 @@ pub fn create_wgpu_instance_safely(permit: &GpuInitPermit) -> Option<wgpu::Insta
     let backends = wgpu::Backends::all();
 
     // Wrap in catch_unwind to handle any remaining panics from backend probing
-    let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
+    let result = permit
+        .run_driver_step(DriverStage::Instance, || {
+            panic::catch_unwind(panic::AssertUnwindSafe(|| {
+                wgpu::Instance::new(wgpu::InstanceDescriptor {
+                    backends,
+                    ..wgpu::InstanceDescriptor::new_without_display_handle()
+                })
+            }))
         })
-    }));
+        .ok()?;
 
     match result {
         Ok(instance) => Some(instance),
@@ -664,14 +666,16 @@ pub fn get_adapter_info_internal(permit: GpuInitPermit) -> Option<wgpu::AdapterI
         breaker,
         move || {
             let instance = create_wgpu_instance_safely(&permit)?;
-            permit.begin_driver_start(DriverStage::Adapter).ok()?;
-            let adapter =
-                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::HighPerformance,
-                    compatible_surface: None,
-                    force_fallback_adapter: false,
-                    apply_limit_buckets: false,
-                }))
+            let adapter = permit
+                .run_driver_step(DriverStage::Adapter, || {
+                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::HighPerformance,
+                        compatible_surface: None,
+                        force_fallback_adapter: false,
+                        apply_limit_buckets: false,
+                    }))
+                })
+                .ok()?
                 .ok()?;
 
             Some(adapter.get_info())

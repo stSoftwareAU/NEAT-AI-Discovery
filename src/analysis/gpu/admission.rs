@@ -9,15 +9,11 @@
 //! The teardown flag and the in-flight counter share one mutex. New permits
 //! are refused after closure.
 //!
-//! A permit is only a reservation. Immediately before each native driver step
-//! (instance, adapter and device creation) the holder must call
-//! [`GpuInitPermit::begin_driver_start`], which re-checks closure and counts
-//! the start under the same mutex that [`close_lifecycle`] takes. A start is
-//! therefore either ordered before closure (and counted), or refused with the
-//! typed [`GpuAdmissionRefusal::LifecycleClosed`]: an earlier permit never
-//! authorises a later start. The mutex is released before the foreign call, so
-//! a driver call that started before closure cannot be aborted in-process; it
-//! stays visible as an outstanding permit until it returns.
+//! A permit is only a reservation. Each driver step runs inside
+//! [`GpuInitPermit::run_driver_step`], which registers the entire operation
+//! under the same short mutex as closure. New registrations are refused
+//! after closure is requested. Closure is confirmed only when no registered
+//! step remains active. An in-process driver operation cannot be aborted.
 //!
 //! Contract: a host opens one lifecycle per worker, passes it as
 //! `gpuLifecycleId` to `analyze_parallel`, and tears it down before
@@ -87,7 +83,7 @@ impl GpuAdmissionRefusal {
 }
 
 /// A native driver step that must be admitted by
-/// [`GpuInitPermit::begin_driver_start`] immediately before it runs.
+/// [`GpuInitPermit::run_driver_step`] immediately before it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriverStage {
     /// `wgpu::Instance::new`.
@@ -115,6 +111,7 @@ struct LifecycleState {
     in_flight: usize,
     admitted: u64,
     driver_initialisations: u64,
+    active_driver_steps: usize,
     refused: u64,
 }
 
@@ -333,16 +330,18 @@ pub fn resolve_lifecycle(id: u64) -> Result<Arc<LifecycleEntry>, GpuAdmissionRef
     Ok(Arc::clone(entry))
 }
 
-/// Close admission synchronously without waiting for outstanding permits.
-/// The entry remains available to the subsequent bounded teardown.
-/// Repeated closure before teardown consumes the entry is harmless.
-pub fn close_lifecycle(id: u64) -> Result<(), GpuAdmissionRefusal> {
+/// Request closure without waiting for outstanding native work.
+/// Returns true only if no driver step is active, confirming closure.
+/// False means closure is pending, although new steps are refused.
+/// The entry remains available for the subsequent bounded drain.
+pub fn close_lifecycle(id: u64) -> Result<bool, GpuAdmissionRefusal> {
     let entries = registry();
     let entry = entries
         .get(&id)
         .ok_or(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id })?;
-    entry.lock().torn_down = true;
-    Ok(())
+    let mut state = entry.lock();
+    state.torn_down = true;
+    Ok(state.active_driver_steps == 0)
 }
 
 /// Outcome of [`teardown_lifecycle`].
@@ -508,7 +507,7 @@ impl RefusalSlot {
 /// Proof of admission; hold it until native initialisation has finished.
 ///
 /// It reserves the right to *attempt* initialisation. Each native driver step
-/// must still call [`Self::begin_driver_start`] immediately before it runs.
+/// must still call [`Self::run_driver_step`] immediately before it runs.
 #[derive(Debug)]
 pub struct GpuInitPermit {
     lifecycle: Option<Arc<LifecycleEntry>>,
@@ -516,22 +515,24 @@ pub struct GpuInitPermit {
 }
 
 impl GpuInitPermit {
-    /// Handle to the refusal recorded by [`Self::begin_driver_start`]; clone it
+    /// Handle to the refusal recorded by [`Self::run_driver_step`]; clone it
     /// before the permit moves into a probe thread.
     pub fn refusal_slot(&self) -> RefusalSlot {
         self.refusal.clone()
     }
 
-    /// Order a native driver step against lifecycle closure (Issue #2588).
+    /// Register and execute an entire driver step (Issue #2588).
     ///
-    /// Re-checks closure and counts the start under the lifecycle mutex. On
-    /// refusal nothing is counted, the typed refusal is recorded in
-    /// [`Self::refusal_slot`], and the caller must not touch the driver.
-    /// Unscoped permits (no lifecycle) were already judged against the GPU
-    /// mode by [`admit`] and always start.
-    pub(crate) fn begin_driver_start(&self, stage: DriverStage) -> Result<(), GpuAdmissionRefusal> {
+    /// The guard covers dispatch and the foreign operation, even on unwind.
+    /// Closure never waits on this operation and never reports confirmed
+    /// closure while the guard exists.
+    pub(crate) fn run_driver_step<T>(
+        &self,
+        stage: DriverStage,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, GpuAdmissionRefusal> {
         let Some(entry) = &self.lifecycle else {
-            return Ok(());
+            return Ok(operation());
         };
         #[cfg(test)]
         entry.honour_before_driver_start_gate();
@@ -551,7 +552,22 @@ impl GpuInitPermit {
             return Err(refusal);
         }
         state.driver_initialisations += 1;
-        Ok(())
+        state.active_driver_steps += 1;
+        drop(state);
+
+        let _active = ActiveDriverStep(entry);
+        Ok(operation())
+    }
+}
+
+/// Covers the whole operation, including scheduling before the driver call.
+struct ActiveDriverStep<'a>(&'a LifecycleEntry);
+
+impl Drop for ActiveDriverStep<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.active_driver_steps -= 1;
+        self.0.drained.notify_all();
     }
 }
 
