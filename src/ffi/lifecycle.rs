@@ -25,7 +25,7 @@ pub extern "C" fn open_gpu_lifecycle() -> u64 {
 
 /// Close admission synchronously, without waiting for outstanding permits.
 /// Returns 1 on success or 0 for an unknown/consumed lifecycle or panic.
-/// Call teardown_gpu_lifecycle afterwards to consume the entry and drain.
+/// Call `teardown_gpu_lifecycle` afterwards to consume the entry and drain.
 #[unsafe(no_mangle)]
 pub extern "C" fn close_gpu_lifecycle(lifecycle_id: u64) -> u8 {
     std::panic::catch_unwind(|| {
