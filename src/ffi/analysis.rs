@@ -28,6 +28,7 @@ pub extern "C" fn cancel_analysis() {
     // subscriber — so the wrapper stays, as on every other entry point.
     let _ = std::panic::catch_unwind(|| {
         crate::cancellation::request_cancellation();
+        crate::gpu_process::cancel_all(false);
     });
 }
 
@@ -48,6 +49,7 @@ pub extern "C" fn cancel_analysis_memory_pressure() {
     // Issue #2089: see `cancel_analysis` — no unwind may cross this boundary.
     let _ = std::panic::catch_unwind(|| {
         crate::cancellation::request_cancellation_memory_pressure();
+        crate::gpu_process::cancel_all(true);
     });
 }
 

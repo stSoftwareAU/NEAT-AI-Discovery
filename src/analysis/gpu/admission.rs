@@ -126,6 +126,7 @@ type ParkGate = Mutex<
 /// One host-owned GPU lifecycle (typically one per worker).
 pub struct LifecycleEntry {
     id: u64,
+    process_executable: Option<std::path::PathBuf>,
     state: Mutex<LifecycleState>,
     drained: Condvar,
     #[cfg(test)]
@@ -149,9 +150,10 @@ impl fmt::Debug for LifecycleEntry {
 }
 
 impl LifecycleEntry {
-    fn new(id: u64) -> Self {
+    fn new(id: u64, process_executable: Option<std::path::PathBuf>) -> Self {
         Self {
             id,
+            process_executable,
             state: Mutex::new(LifecycleState::default()),
             drained: Condvar::new(),
             #[cfg(test)]
@@ -169,6 +171,25 @@ impl LifecycleEntry {
 
     fn lock(&self) -> MutexGuard<'_, LifecycleState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Executable for a process-owned lifecycle; legacy callers have none.
+    pub(crate) fn process_executable(&self) -> Option<&std::path::Path> {
+        self.process_executable.as_deref()
+    }
+
+    /// Register a child before authorising it to dispatch GPU work.
+    pub(crate) fn register_process<T>(
+        &self,
+        register: impl FnOnce() -> T,
+    ) -> Result<T, GpuAdmissionRefusal> {
+        let state = self.lock();
+        if state.torn_down {
+            return Err(GpuAdmissionRefusal::LifecycleClosed {
+                lifecycle_id: self.id,
+            });
+        }
+        Ok(register())
     }
 
     /// The lifecycle id.
@@ -313,8 +334,13 @@ fn registry() -> MutexGuard<'static, HashMap<u64, Arc<LifecycleEntry>>> {
 
 /// Register a new lifecycle and return its id (never 0, never reused).
 pub fn open_lifecycle() -> u64 {
+    open_lifecycle_with_process(None)
+}
+
+/// Open a lifecycle that exclusively dispatches GPU work to an owned process.
+pub(crate) fn open_lifecycle_with_process(executable: Option<std::path::PathBuf>) -> u64 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    registry().insert(id, Arc::new(LifecycleEntry::new(id)));
+    registry().insert(id, Arc::new(LifecycleEntry::new(id, executable)));
     id
 }
 
@@ -341,7 +367,14 @@ pub fn close_lifecycle(id: u64) -> Result<bool, GpuAdmissionRefusal> {
         .ok_or(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id })?;
     let mut state = entry.lock();
     state.torn_down = true;
-    Ok(state.active_driver_steps == 0)
+    let confirmed = state.active_driver_steps == 0 && state.in_flight == 0;
+    drop(state);
+    if entry.process_executable().is_some() {
+        crate::gpu_process::stop_lifecycle(id);
+        Ok(confirmed)
+    } else {
+        Ok(entry.lock().active_driver_steps == 0)
+    }
 }
 
 /// Outcome of [`teardown_lifecycle`].
@@ -372,6 +405,10 @@ pub fn teardown_lifecycle(id: u64, timeout_ms: u32) -> Result<TeardownReport, Gp
         entry.lock().torn_down = true;
         entry
     };
+
+    if entry.process_executable().is_some() {
+        crate::gpu_process::stop_lifecycle(id);
+    }
 
     let wait = Duration::from_millis(u64::from(timeout_ms.min(MAX_GPU_TEARDOWN_WAIT_MS)));
     let deadline = Instant::now() + wait;

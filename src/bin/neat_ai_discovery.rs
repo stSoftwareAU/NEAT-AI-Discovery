@@ -19,7 +19,8 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    if command.as_deref() != Some("gpu-worker") {
+    let supervised = command.as_deref() == Some("gpu-worker-supervised");
+    if command.as_deref() != Some("gpu-worker") && !supervised {
         bail!("expected gpu-worker <library-version> <probe|analyze>");
     }
     if args.next().as_deref() != Some(version) {
@@ -54,6 +55,14 @@ fn main() -> Result<()> {
         std::process::exit(1);
     });
     neat_ai_discovery::observability::init_tracing();
+    if supervised {
+        // Separate telemetry stream from stdout's native JSON response.
+        std::thread::spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let bytes = neat_ai_discovery::ffi::discovery_memory_usage_bytes();
+            eprintln!("DISCOVERY_GPU_ALLOCATED {bytes}");
+        });
+    }
 
     let response = match operation.as_deref() {
         Some("probe") if input.is_empty() => check_gpu_available_internal()?,

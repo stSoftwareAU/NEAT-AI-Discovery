@@ -23,6 +23,32 @@ pub extern "C" fn open_gpu_lifecycle() -> u64 {
     .unwrap_or(0)
 }
 
+/// Open a process-owned lifecycle using the absolute path to the matching
+/// installed Discovery executable. Returns zero on invalid input or failure.
+///
+/// # Safety
+/// The path must be a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn open_gpu_process_lifecycle(
+    executable: *const std::ffi::c_char,
+) -> u64 {
+    std::panic::catch_unwind(|| {
+        if executable.is_null() {
+            return 0;
+        }
+        // SAFETY: caller supplies the valid NUL-terminated path described above.
+        let Ok(path) = unsafe { std::ffi::CStr::from_ptr(executable) }.to_str() else {
+            return 0;
+        };
+        let path = std::path::PathBuf::from(path);
+        if !path.is_absolute() || !path.is_file() {
+            return 0;
+        }
+        crate::analysis::gpu::admission::open_lifecycle_with_process(Some(path))
+    })
+    .unwrap_or(0)
+}
+
 /// Close admission synchronously, without waiting for outstanding permits.
 /// New driver steps are refused immediately. Returns 1 for confirmed closure
 /// (no registered driver step remains), 2 for pending closure (a step may

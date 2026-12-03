@@ -36,6 +36,24 @@ pub fn check_gpu_available_internal() -> Result<String> {
 pub fn check_gpu_available_in_lifecycle_internal(lifecycle_id: u64) -> Result<String> {
     match analysis::gpu::admission::resolve_lifecycle(lifecycle_id) {
         Ok(entry) => {
+            if entry.process_executable().is_some() {
+                return match crate::gpu_process::run(&entry, "probe", "") {
+                    Ok(json) => Ok(json),
+                    Err(error) => {
+                        let (message, kind, retryable) = error_fields_from_anyhow(&error);
+                        Ok(serde_json::to_string(&CheckGpuOutput {
+                            success: false,
+                            gpu_available: false,
+                            reason: None,
+                            error: Some(message),
+                            error_kind: kind,
+                            retryable,
+                            device_type: None,
+                            software_adapter: None,
+                        })?)
+                    }
+                };
+            }
             let _scope = analysis::gpu::admission::enter_lifecycle(Some(entry));
             check_gpu_available_internal()
         }

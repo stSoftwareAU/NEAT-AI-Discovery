@@ -31,6 +31,7 @@ pub mod streaming;
 pub mod tracking_alloc;
 pub mod types;
 mod watchdog;
+mod gpu_process;
 
 // Re-export the FFI boundary types so that `crate::TypeName` and
 // `neat_ai_discovery::TypeName` continue to work for existing callers
