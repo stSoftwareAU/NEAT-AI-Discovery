@@ -109,6 +109,31 @@ pub struct CheckGpuOutput {
     pub software_adapter: Option<bool>,
 }
 
+/// FFI response payload returned by `teardown_gpu_lifecycle` (Issue #2588).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeardownGpuLifecycleOutput {
+    pub success: bool,
+    pub lifecycle_id: u64,
+    /// Whether every admitted initialisation finished within the wait.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drained: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_flight_initialisations: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admitted_initialisations: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver_initialisations: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused_admissions: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<DiscoveryErrorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
+}
+
 // ============================================================================
 // Conversion helpers
 // ============================================================================

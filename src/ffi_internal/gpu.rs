@@ -22,9 +22,101 @@ use crate::ffi_types::*;
 ///
 /// Returns JSON output for easy integration with TypeScript/DenoJS.
 pub fn check_gpu_available_internal() -> Result<String> {
-    let result = analysis::GpuAnalyzer::check_gpu_availability();
-    let output = build_check_gpu_output(result);
+    let output = match analysis::GpuAnalyzer::check_gpu_availability_admitted() {
+        Ok(result) => build_check_gpu_output(result),
+        Err(refusal) => refusal_check_gpu_output(refusal),
+    };
     Ok(serde_json::to_string(&output)?)
+}
+
+/// Probes GPU availability under a GPU lifecycle (Issue #2588).
+///
+/// A torn-down or unknown `lifecycle_id` is refused with `success: false` and
+/// `errorKind: "gpu_lifecycle_closed"` before any native GPU work starts.
+pub fn check_gpu_available_in_lifecycle_internal(lifecycle_id: u64) -> Result<String> {
+    match analysis::gpu::admission::resolve_lifecycle(lifecycle_id) {
+        Ok(entry) => {
+            let _scope = analysis::gpu::admission::enter_lifecycle(Some(entry));
+            check_gpu_available_internal()
+        }
+        Err(refusal) => Ok(serde_json::to_string(&refusal_check_gpu_output(refusal))?),
+    }
+}
+
+/// Opens a GPU lifecycle and returns its id (never 0) (Issue #2588).
+pub fn open_gpu_lifecycle_internal() -> u64 {
+    analysis::gpu::admission::open_lifecycle()
+}
+
+/// Tears down a GPU lifecycle (Issue #2588).
+///
+/// Refuses every later GPU initialisation for that lifecycle, then waits at
+/// most `min(timeout_ms, 60000)` ms for admitted initialisations to finish.
+/// An unknown or already torn-down id yields `success: false` with
+/// `errorKind: "gpu_lifecycle_closed"`.
+pub fn teardown_gpu_lifecycle_internal(lifecycle_id: u64, timeout_ms: u32) -> Result<String> {
+    let output = match analysis::gpu::admission::teardown_lifecycle(lifecycle_id, timeout_ms) {
+        Ok(report) => TeardownGpuLifecycleOutput {
+            success: true,
+            lifecycle_id: report.lifecycle_id,
+            drained: Some(report.drained),
+            in_flight_initialisations: Some(report.in_flight_initialisations),
+            admitted_initialisations: Some(report.admitted_initialisations),
+            driver_initialisations: Some(report.driver_initialisations),
+            refused_admissions: Some(report.refused_admissions),
+            error: None,
+            error_kind: None,
+            retryable: None,
+        },
+        Err(refusal) => {
+            let typed = refusal.into_discovery_error();
+            let kind = typed.error_kind();
+            TeardownGpuLifecycleOutput {
+                success: false,
+                lifecycle_id,
+                drained: None,
+                in_flight_initialisations: None,
+                admitted_initialisations: None,
+                driver_initialisations: None,
+                refused_admissions: None,
+                error: Some(typed.to_string()),
+                error_kind: Some(kind),
+                retryable: Some(false),
+            }
+        }
+    };
+    Ok(serde_json::to_string(&output)?)
+}
+
+/// Build the capability verdict for a refused GPU admission (Issue #2588).
+fn refusal_check_gpu_output(
+    refusal: analysis::gpu::admission::GpuAdmissionRefusal,
+) -> CheckGpuOutput {
+    use analysis::gpu::admission::GpuAdmissionRefusal;
+    if matches!(refusal, GpuAdmissionRefusal::GpuOff) {
+        // Operator choice: a permanent skip, not a probe failure.
+        return CheckGpuOutput {
+            success: true,
+            gpu_available: false,
+            reason: Some(refusal.to_string()),
+            error: None,
+            error_kind: Some(DiscoveryErrorKind::GpuPermanent),
+            retryable: Some(false),
+            device_type: None,
+            software_adapter: None,
+        };
+    }
+    let typed = refusal.into_discovery_error();
+    CheckGpuOutput {
+        success: false,
+        gpu_available: false,
+        reason: None,
+        error: Some(typed.to_string()),
+        error_kind: Some(typed.error_kind()),
+        retryable: Some(false),
+        device_type: None,
+        software_adapter: None,
+    }
 }
 
 /// Build the FFI capability verdict from a GPU availability probe result.

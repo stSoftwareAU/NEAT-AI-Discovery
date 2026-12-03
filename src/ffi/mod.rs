@@ -3,6 +3,9 @@
 //! Every symbol exposed to the Deno FFI layer lives here. Each function
 //! catches panics, converts between C strings and Rust strings, and delegates
 //! to the corresponding `*_internal` function in the crate root.
+//!
+//! `lifecycle` holds the GPU lifecycle entry points (`open_gpu_lifecycle`,
+//! `teardown_gpu_lifecycle`, `check_gpu_available_in_lifecycle`, Issue #2588).
 
 // Sub-modules are public so that `#[no_mangle]` symbols are visible in the
 // compiled cdylib. The functions themselves are only called via FFI, not from
@@ -12,6 +15,8 @@ pub use analysis::*;
 #[allow(unused_imports)]
 pub use gpu::*;
 #[allow(unused_imports)]
+pub use lifecycle::*;
+#[allow(unused_imports)]
 pub use recording::*;
 #[allow(unused_imports)]
 pub use utilities::*;
@@ -19,6 +24,7 @@ pub use utilities::*;
 mod analysis;
 mod gpu;
 pub(crate) mod helpers;
+mod lifecycle;
 mod recording;
 mod utilities;
 

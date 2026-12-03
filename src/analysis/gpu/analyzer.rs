@@ -7,10 +7,11 @@
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use anyhow::Result;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use crate::analysis::gpu::admission::{self, GpuAdmissionRefusal, GpuInitPermit};
 use crate::analysis::gpu::breaker::{GpuCircuitBreaker, global_gpu_breaker};
 use crate::analysis::gpu::device::{
     BoundedProbe, GpuAvailabilityResult, GpuPerformanceTier, create_wgpu_instance_safely,
@@ -172,9 +173,9 @@ fn check_minimum_system_requirements() -> Option<GpuAvailabilityResult> {
 /// `check_gpu_availability` so it can be spawned onto a dedicated thread —
 /// wgpu's instance and adapter are created and consumed entirely within the
 /// closure (Issue #2332).
-fn check_gpu_availability_probe() -> GpuAvailabilityResult {
+fn check_gpu_availability_probe(permit: &GpuInitPermit) -> GpuAvailabilityResult {
     // Use safe instance creation to avoid panics from EGL/GL backend probing on Linux
-    let Some(instance) = create_wgpu_instance_safely() else {
+    let Some(instance) = create_wgpu_instance_safely(permit) else {
         return no_gpu_result("wgpu instance creation failed (GPU backend unavailable)");
     };
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -325,19 +326,56 @@ fn log_gpu_info_once(
     });
 }
 
+/// Shared by `gpu_availability_admitted` (Issue #2588).
+static GPU_AVAILABLE: OnceLock<bool> = OnceLock::new();
+
 impl GpuAnalyzer {
     /// Cached probe for whether a usable GPU device is available.
+    ///
+    /// A refused admission (GPU off, torn-down lifecycle) reads as `false`.
     pub fn gpu_is_available() -> bool {
-        use std::sync::OnceLock;
-        static GPU_AVAILABLE: OnceLock<bool> = OnceLock::new();
-        *GPU_AVAILABLE.get_or_init(|| Self::check_gpu_availability().available)
+        Self::gpu_availability_admitted().unwrap_or(false)
+    }
+
+    /// Like [`Self::gpu_is_available`], but surfaces the admission refusal
+    /// (Issue #2588).
+    ///
+    /// Admission is always requested first, even when the answer is cached, so
+    /// GPU-off and lifecycle teardown are honoured deterministically. A
+    /// refusal is never cached.
+    pub fn gpu_availability_admitted() -> Result<bool, GpuAdmissionRefusal> {
+        let permit = admission::admit("gpu_is_available")?;
+        if let Some(cached) = GPU_AVAILABLE.get() {
+            return Ok(*cached);
+        }
+        Ok(*GPU_AVAILABLE
+            .get_or_init(move || Self::check_gpu_availability_with_permit(permit).available))
     }
 
     /// Check GPU availability with detailed diagnostics and error classification.
     ///
     /// The probe itself is bounded by `GPU_INIT_TIMEOUT_SECS` against the
     /// process-wide breaker (Issue #2332) — see `check_gpu_availability_with`.
+    /// A refused admission is reported as unavailable (Issue #2588).
     pub fn check_gpu_availability() -> GpuAvailabilityResult {
+        match Self::check_gpu_availability_admitted() {
+            Ok(result) => result,
+            Err(refusal) => GpuAvailabilityResult {
+                available: false,
+                reason: Some(refusal.to_string()),
+                is_error: !matches!(refusal, GpuAdmissionRefusal::GpuOff),
+                device_type: None,
+            },
+        }
+    }
+
+    /// Admission-gated form of [`Self::check_gpu_availability`] (Issue #2588).
+    pub fn check_gpu_availability_admitted() -> Result<GpuAvailabilityResult, GpuAdmissionRefusal> {
+        let permit = admission::admit("check_gpu_availability")?;
+        Ok(Self::check_gpu_availability_with_permit(permit))
+    }
+
+    fn check_gpu_availability_with_permit(permit: GpuInitPermit) -> GpuAvailabilityResult {
         // Check minimum system requirements FIRST before any GPU operations.
         // This prevents hangs on very old/constrained machines by disabling discovery early.
         if let Some(result) = check_minimum_system_requirements() {
@@ -350,20 +388,28 @@ impl GpuAnalyzer {
         // logged rather than racing a concurrent getenv (Issue #1873).
         setup_gpu_environment();
 
+        // The permit moves into the probe thread (Issue #2588).
         check_gpu_availability_with(
             Duration::from_secs(GPU_INIT_TIMEOUT_SECS),
             global_gpu_breaker(),
-            check_gpu_availability_probe,
+            move || check_gpu_availability_probe(&permit),
         )
     }
 
     /// Check if the GPU supports unified memory (Apple Silicon / integrated GPU).
+    ///
+    /// A refused admission returns `false` without caching (Issue #2588).
     pub fn supports_unified_memory() -> bool {
-        use std::sync::OnceLock;
         static UNIFIED_MEMORY: OnceLock<bool> = OnceLock::new();
 
-        *UNIFIED_MEMORY.get_or_init(|| {
-            let Some(info) = get_adapter_info_internal() else {
+        if let Some(cached) = UNIFIED_MEMORY.get() {
+            return *cached;
+        }
+        let Ok(permit) = admission::admit("supports_unified_memory") else {
+            return false;
+        };
+        *UNIFIED_MEMORY.get_or_init(move || {
+            let Some(info) = get_adapter_info_internal(permit) else {
                 return false;
             };
             detect_unified_memory(&info)
@@ -371,14 +417,19 @@ impl GpuAnalyzer {
     }
 
     /// Get GPU adapter info, or `None` if no GPU is available.
+    ///
+    /// A refused admission returns `None` without caching (Issue #2588).
     pub fn get_adapter_info() -> Option<crate::analysis::shared::GpuAdapterInfo> {
-        use std::sync::OnceLock;
         static ADAPTER_INFO: OnceLock<Option<crate::analysis::shared::GpuAdapterInfo>> =
             OnceLock::new();
 
+        if let Some(cached) = ADAPTER_INFO.get() {
+            return cached.clone();
+        }
+        let permit = admission::admit("get_adapter_info").ok()?;
         ADAPTER_INFO
-            .get_or_init(|| {
-                let raw_info = get_adapter_info_internal()?;
+            .get_or_init(move || {
+                let raw_info = get_adapter_info_internal(permit)?;
                 let has_unified_memory = detect_unified_memory(&raw_info);
                 let config = crate::analysis::shared::ZeroCopyBufferConfig::from_env();
                 let zero_copy_enabled = config.enabled_with_hardware(has_unified_memory);
@@ -400,6 +451,11 @@ impl GpuAnalyzer {
 
     /// Create a new `GpuAnalyzer` with all pipelines initialised (~100ms; reuse the instance).
     pub fn new() -> Result<Self> {
+        // Issue #2588: admission gate before any native GPU work. The permit
+        // lives until the end of this function, covering device creation.
+        let permit = admission::admit("GpuAnalyzer::new")
+            .map_err(|r| anyhow::Error::from(r.into_discovery_error()))?;
+
         // Suppress Mesa/libEGL warnings if requested and set XDG_RUNTIME_DIR
         // (required by wgpu on Linux/Wayland). The writes only happen while the
         // process is observably single-threaded; otherwise they are skipped and
@@ -407,7 +463,7 @@ impl GpuAnalyzer {
         setup_gpu_environment();
 
         // Use safe instance creation to avoid panics from EGL/GL backend probing on Linux
-        let instance = create_wgpu_instance_safely().ok_or_else(|| {
+        let instance = create_wgpu_instance_safely(&permit).ok_or_else(|| {
             anyhow::anyhow!(
                 "wgpu instance creation failed (GPU backend unavailable). \
                  Discovery requires GPU acceleration."

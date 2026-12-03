@@ -1,0 +1,389 @@
+//! Native GPU admission gate (Issue #2588).
+//!
+//! Every path that creates a wgpu instance, adapter or device must hold a
+//! [`GpuInitPermit`] from [`admit`]. A permit is refused when
+//! `NEAT_AI_DISCOVERY_GPU` is `off` (or unrecognised), or when the caller's GPU
+//! lifecycle has been torn down. A driver abort cannot be caught, so the only
+//! safe option is to never start initialisation after teardown begins.
+//!
+//! The teardown flag and the in-flight counter share one mutex, so there is no
+//! check-to-use race: an admission either happens before teardown (and
+//! teardown waits for it) or is refused.
+//!
+//! Contract: a host opens one lifecycle per worker, passes it as
+//! `gpuLifecycleId` to `analyze_parallel`, and tears it down before
+//! terminating the worker. Callers that never open a lifecycle are unscoped
+//! and keep the legacy behaviour.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::config::GpuMode;
+use crate::ffi_types::DiscoveryError;
+
+/// Upper bound on how long teardown waits for admitted initialisations.
+pub const MAX_GPU_TEARDOWN_WAIT_MS: u32 = 60_000;
+
+/// Why a GPU admission was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GpuAdmissionRefusal {
+    /// `NEAT_AI_DISCOVERY_GPU=off`.
+    GpuOff,
+    /// `NEAT_AI_DISCOVERY_GPU` holds an unrecognised value (fail closed).
+    InvalidMode {
+        /// The offending value.
+        value: String,
+    },
+    /// The lifecycle was torn down, or never existed.
+    LifecycleClosed {
+        /// The lifecycle id that was refused.
+        lifecycle_id: u64,
+    },
+}
+
+impl fmt::Display for GpuAdmissionRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::GpuOff => write!(f, "GPU disabled by NEAT_AI_DISCOVERY_GPU=off"),
+            Self::InvalidMode { value } => write!(
+                f,
+                "unrecognised NEAT_AI_DISCOVERY_GPU value \"{value}\" (expected auto, on or off) — GPU refused (fail closed)"
+            ),
+            Self::LifecycleClosed { lifecycle_id } => write!(
+                f,
+                "GPU lifecycle {lifecycle_id} is torn down or unknown — GPU initialisation refused"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for GpuAdmissionRefusal {}
+
+impl GpuAdmissionRefusal {
+    /// Convert into the typed domain error used at the FFI boundary.
+    pub fn into_discovery_error(self) -> DiscoveryError {
+        let reason = self.to_string();
+        match self {
+            Self::GpuOff => DiscoveryError::GpuUnavailable { reason },
+            Self::InvalidMode { .. } => DiscoveryError::InvalidInput { detail: reason },
+            Self::LifecycleClosed { lifecycle_id } => {
+                DiscoveryError::GpuLifecycleClosed { lifecycle_id }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct LifecycleState {
+    torn_down: bool,
+    in_flight: usize,
+    admitted: u64,
+    driver_initialisations: u64,
+    refused: u64,
+}
+
+#[cfg(test)]
+type ParkGate = Mutex<
+    Option<(
+        crossbeam_channel::Sender<()>,
+        crossbeam_channel::Receiver<()>,
+    )>,
+>;
+
+/// One host-owned GPU lifecycle (typically one per worker).
+pub struct LifecycleEntry {
+    id: u64,
+    state: Mutex<LifecycleState>,
+    drained: Condvar,
+    #[cfg(test)]
+    park: ParkGate,
+}
+
+impl fmt::Debug for LifecycleEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LifecycleEntry")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LifecycleEntry {
+    fn new(id: u64) -> Self {
+        Self {
+            id,
+            state: Mutex::new(LifecycleState::default()),
+            drained: Condvar::new(),
+            #[cfg(test)]
+            park: Mutex::new(None),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, LifecycleState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The lifecycle id.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Admissions granted so far.
+    pub fn admitted_initialisations(&self) -> u64 {
+        self.lock().admitted
+    }
+
+    /// Native driver initialisations actually started under this lifecycle.
+    pub fn driver_initialisations(&self) -> u64 {
+        self.lock().driver_initialisations
+    }
+
+    /// Admissions refused after teardown.
+    pub fn refused_admissions(&self) -> u64 {
+        self.lock().refused
+    }
+
+    /// Permits currently held.
+    pub fn in_flight_initialisations(&self) -> usize {
+        self.lock().in_flight
+    }
+
+    /// Park the next admission on this entry until released (tests only).
+    ///
+    /// Returns `(parked_signal, release)`.
+    #[cfg(test)]
+    pub(crate) fn park_next_admission(
+        &self,
+    ) -> (
+        crossbeam_channel::Receiver<()>,
+        crossbeam_channel::Sender<()>,
+    ) {
+        let (parked_tx, parked_rx) = crossbeam_channel::bounded(1);
+        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+        *self.park.lock().unwrap_or_else(PoisonError::into_inner) = Some((parked_tx, release_rx));
+        (parked_rx, release_tx)
+    }
+
+    #[cfg(test)]
+    fn honour_park_gate(&self) {
+        let gate = self
+            .park
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some((parked, release)) = gate {
+            let _ = parked.send(());
+            let _ = release.recv();
+        }
+    }
+}
+
+static REGISTRY: OnceLock<Mutex<HashMap<u64, Arc<LifecycleEntry>>>> = OnceLock::new();
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn registry() -> MutexGuard<'static, HashMap<u64, Arc<LifecycleEntry>>> {
+    REGISTRY
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Register a new lifecycle and return its id (never 0, never reused).
+pub fn open_lifecycle() -> u64 {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    registry().insert(id, Arc::new(LifecycleEntry::new(id)));
+    id
+}
+
+/// Look up an open lifecycle; unknown or torn-down ids are refused.
+pub fn resolve_lifecycle(id: u64) -> Result<Arc<LifecycleEntry>, GpuAdmissionRefusal> {
+    registry()
+        .get(&id)
+        .cloned()
+        .ok_or(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id })
+}
+
+/// Outcome of [`teardown_lifecycle`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeardownReport {
+    /// The lifecycle that was torn down.
+    pub lifecycle_id: u64,
+    /// Whether every admitted initialisation finished within the wait.
+    pub drained: bool,
+    /// Initialisations still running when teardown returned.
+    pub in_flight_initialisations: usize,
+    /// Admissions granted over the lifecycle's life.
+    pub admitted_initialisations: u64,
+    /// Native driver initialisations started over the lifecycle's life.
+    pub driver_initialisations: u64,
+    /// Admissions refused after teardown began.
+    pub refused_admissions: u64,
+}
+
+/// Tear a lifecycle down: refuse every later admission, then wait (bounded by
+/// `min(timeout_ms, MAX_GPU_TEARDOWN_WAIT_MS)`) for admitted ones to finish.
+pub fn teardown_lifecycle(id: u64, timeout_ms: u32) -> Result<TeardownReport, GpuAdmissionRefusal> {
+    let entry = registry()
+        .remove(&id)
+        .ok_or(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id: id })?;
+
+    let wait = Duration::from_millis(u64::from(timeout_ms.min(MAX_GPU_TEARDOWN_WAIT_MS)));
+    let deadline = Instant::now() + wait;
+
+    // Same mutex as admission: no check-to-use race.
+    let mut state = entry.lock();
+    state.torn_down = true;
+    while state.in_flight > 0 {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        state = entry
+            .drained
+            .wait_timeout(state, deadline - now)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+    }
+
+    let report = TeardownReport {
+        lifecycle_id: id,
+        drained: state.in_flight == 0,
+        in_flight_initialisations: state.in_flight,
+        admitted_initialisations: state.admitted,
+        driver_initialisations: state.driver_initialisations,
+        refused_admissions: state.refused,
+    };
+    drop(state);
+
+    if report.drained {
+        tracing::info!(
+            lifecycle_id = report.lifecycle_id,
+            admitted = report.admitted_initialisations,
+            driver_initialisations = report.driver_initialisations,
+            refused = report.refused_admissions,
+            "GPU lifecycle torn down (Issue #2588)"
+        );
+    } else {
+        tracing::warn!(
+            lifecycle_id = report.lifecycle_id,
+            in_flight = report.in_flight_initialisations,
+            admitted = report.admitted_initialisations,
+            driver_initialisations = report.driver_initialisations,
+            refused = report.refused_admissions,
+            "GPU lifecycle torn down with initialisations still in flight (Issue #2588)"
+        );
+    }
+    Ok(report)
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<LifecycleEntry>>> = const { RefCell::new(None) };
+}
+
+/// The lifecycle bound to the current thread, if any.
+pub fn current_lifecycle() -> Option<Arc<LifecycleEntry>> {
+    CURRENT.with(|c| c.borrow().clone())
+}
+
+/// Restores the previous thread-scoped lifecycle on drop.
+#[must_use = "the scope ends when the guard is dropped"]
+pub struct LifecycleScopeGuard {
+    previous: Option<Arc<LifecycleEntry>>,
+}
+
+/// Bind `entry` to the current thread until the guard drops.
+pub fn enter_lifecycle(entry: Option<Arc<LifecycleEntry>>) -> LifecycleScopeGuard {
+    let previous = CURRENT.with(|c| c.replace(entry));
+    LifecycleScopeGuard { previous }
+}
+
+impl Drop for LifecycleScopeGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        CURRENT.with(|c| *c.borrow_mut() = previous);
+    }
+}
+
+/// Proof of admission; hold it until native initialisation has finished.
+#[derive(Debug)]
+pub struct GpuInitPermit {
+    lifecycle: Option<Arc<LifecycleEntry>>,
+}
+
+impl GpuInitPermit {
+    /// Count a native driver initialisation (no-op when unscoped).
+    pub(crate) fn record_driver_initialisation(&self) {
+        if let Some(entry) = &self.lifecycle {
+            entry.lock().driver_initialisations += 1;
+        }
+    }
+}
+
+impl Drop for GpuInitPermit {
+    fn drop(&mut self) {
+        if let Some(entry) = &self.lifecycle {
+            let mut state = entry.lock();
+            state.in_flight = state.in_flight.saturating_sub(1);
+            entry.drained.notify_all();
+        }
+    }
+}
+
+/// Request admission for native GPU initialisation at `site`, judged against
+/// the current thread's lifecycle and the `NEAT_AI_DISCOVERY_GPU` mode.
+pub fn admit(site: &'static str) -> Result<GpuInitPermit, GpuAdmissionRefusal> {
+    admit_with(crate::config::gpu_mode(), current_lifecycle(), site)
+}
+
+pub(crate) fn admit_with(
+    mode: &GpuMode,
+    lifecycle: Option<Arc<LifecycleEntry>>,
+    site: &'static str,
+) -> Result<GpuInitPermit, GpuAdmissionRefusal> {
+    match mode {
+        GpuMode::Off => {
+            tracing::debug!(site, "GPU admission refused: NEAT_AI_DISCOVERY_GPU=off");
+            return Err(GpuAdmissionRefusal::GpuOff);
+        }
+        GpuMode::Invalid(value) => {
+            tracing::warn!(site, value = %value, "GPU admission refused: invalid NEAT_AI_DISCOVERY_GPU");
+            return Err(GpuAdmissionRefusal::InvalidMode {
+                value: value.clone(),
+            });
+        }
+        GpuMode::Auto | GpuMode::On => {}
+    }
+
+    let Some(entry) = lifecycle else {
+        return Ok(GpuInitPermit { lifecycle: None });
+    };
+
+    #[cfg(test)]
+    entry.honour_park_gate();
+
+    let mut state = entry.lock();
+    if state.torn_down {
+        state.refused += 1;
+        let lifecycle_id = entry.id;
+        drop(state);
+        tracing::warn!(
+            lifecycle_id,
+            site,
+            "GPU admission refused: lifecycle torn down (Issue #2588)"
+        );
+        return Err(GpuAdmissionRefusal::LifecycleClosed { lifecycle_id });
+    }
+    state.in_flight += 1;
+    state.admitted += 1;
+    drop(state);
+    Ok(GpuInitPermit {
+        lifecycle: Some(entry),
+    })
+}
+
+#[cfg(test)]
+#[path = "admission_tests.rs"]
+mod admission_tests;

@@ -152,7 +152,11 @@ impl GpuWorkQueue {
         // Spawn dedicated GPU thread - analyzer is created INSIDE this thread
         let drain_rx = work_rx.clone();
         let thread_breaker = breaker;
+        // Issue #2588: the GPU thread (and device-lost recovery on it) is
+        // judged against the caller's lifecycle.
+        let lifecycle = crate::analysis::gpu::admission::current_lifecycle();
         let thread_handle = thread::spawn(move || {
+            let _lifecycle_scope = crate::analysis::gpu::admission::enter_lifecycle(lifecycle);
             run_guarded_gpu_thread(&drain_rx, thread_breaker, move || {
                 tracing::debug!("GPU thread started — initialising GpuAnalyzer");
                 // Create analyzer on THIS thread to avoid wgpu thread-local state issues

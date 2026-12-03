@@ -27,6 +27,7 @@ use anyhow::{Result, anyhow};
 use std::thread;
 use std::time::Duration;
 
+use crate::analysis::gpu::admission::GpuInitPermit;
 use crate::analysis::gpu::breaker::{GpuCircuitBreaker, GpuTripReason};
 use crate::analysis::gpu::heartbeat::{beat_buffer_mapped, beat_device_idle};
 use crate::analysis::utils::setup_gpu_environment;
@@ -182,8 +183,13 @@ pub fn detect_gpu_tier(adapter_info: &wgpu::AdapterInfo) -> GpuPerformanceTier {
 ///
 /// Returns `None` if instance creation fails or panics, allowing callers to handle
 /// the failure gracefully (e.g., treating missing GPU as discovery-disabled on Linux).
-pub fn create_wgpu_instance_safely() -> Option<wgpu::Instance> {
+///
+/// Callers must hold a [`GpuInitPermit`] from `admission::admit` (Issue #2588),
+/// which makes the native admission gate compile-time mandatory.
+pub fn create_wgpu_instance_safely(permit: &GpuInitPermit) -> Option<wgpu::Instance> {
     use std::panic;
+
+    permit.record_driver_initialisation();
 
     // On Linux, avoid GL/GLES backend which can panic on EGL initialisation
     // when /dev/dri devices are missing or inaccessible.
@@ -637,7 +643,10 @@ pub fn no_gpu_result(reason: &str) -> GpuAvailabilityResult {
 /// returns `None`, matching the existing "no GPU" contract. Environment setup
 /// stays on the caller thread, before the bounded thread is spawned (Issue
 /// #1873).
-pub fn get_adapter_info_internal() -> Option<wgpu::AdapterInfo> {
+///
+/// The `permit` moves into the probe thread, so it is released only when the
+/// probe really finishes, even if this call timed out (Issue #2588).
+pub fn get_adapter_info_internal(permit: GpuInitPermit) -> Option<wgpu::AdapterInfo> {
     // Suppress Mesa/libEGL warnings and set XDG_RUNTIME_DIR, but only while
     // the process is observably single-threaded; otherwise the writes are
     // skipped and logged rather than racing a concurrent getenv (Issue
@@ -650,7 +659,7 @@ pub fn get_adapter_info_internal() -> Option<wgpu::AdapterInfo> {
         Duration::from_secs(GPU_INIT_TIMEOUT_SECS),
         breaker,
         move || {
-            let instance = create_wgpu_instance_safely()?;
+            let instance = create_wgpu_instance_safely(&permit)?;
             let adapter =
                 pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: wgpu::PowerPreference::HighPerformance,

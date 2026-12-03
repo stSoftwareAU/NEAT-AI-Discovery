@@ -9,6 +9,7 @@
 //! src/analysis/gpu/
 //! ├── mod.rs                    <- This file: module router and re-exports
 //! ├── shaders.rs                <- GPU shader constants and references (Issue #277)
+//! ├── admission.rs              <- Native GPU admission gate (Issue #2588)
 //! ├── device.rs                 <- GPU device management (Issue #272)
 //! ├── analyzer.rs               <- Core GpuAnalyzer struct, initialisation, shared logic
 //! ├── helpful_evaluation.rs     <- Helpful synapse GPU evaluation (Issue #520)
@@ -34,6 +35,7 @@
 //! - [x] Per-evaluation modules split from analyzer.rs (Issue #520)
 
 pub mod activation_evaluation;
+pub mod admission;
 pub mod analyzer;
 pub mod breaker;
 pub mod budget;

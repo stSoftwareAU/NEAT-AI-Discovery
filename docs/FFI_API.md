@@ -15,6 +15,7 @@ symbols lives under `src/ffi/` (`mod.rs`, `analysis.rs`, `gpu.rs`, `recording.rs
 The most commonly used entry points are:
 
 - **GPU probe**: `check_gpu_available()` (returns JSON)
+- **GPU lifecycle** (Issue #2588): `open_gpu_lifecycle`, `check_gpu_available_in_lifecycle`, `teardown_gpu_lifecycle` — see [GPU lifecycle contract](#gpu-lifecycle-contract-issue-2588)
 - **Version probe**: `get_library_version()` (returns JSON)
 - **Recording**:
   - Streaming: `start_discovery_session`, `append_discovery_records`, `finish_discovery_session`, `cancel_discovery_session`
@@ -114,6 +115,13 @@ const totalBytes = rustBytes + BigInt(v8Bytes);
 
 The `analyze_parallel` input accepts additional parameters to control resource
 usage and candidate selection behaviour:
+
+### GPU Lifecycle Scope (`gpuLifecycleId`, Issue #2588)
+
+- **Field**: `gpuLifecycleId` (optional `u64`) — an id from `open_gpu_lifecycle()`.
+  Absent means legacy, unscoped behaviour. Present scopes every GPU initialisation
+  the call reaches to that lifecycle. See the
+  [GPU lifecycle contract](#gpu-lifecycle-contract-issue-2588).
 
 ### Memory Budget (`maxAnalysisMemoryMb`)
 
@@ -562,6 +570,7 @@ Kinds this does **not** change:
 | `gpu_permanent` | `false` | No usable GPU on this host — skip discovery entirely |
 | `gpu_transient` | `true` | Device lost / driver reset — a fresh attempt may succeed |
 | `gpu_wedged` | `false` | Device present but wedged for this process — restart the worker |
+| `gpu_lifecycle_closed` | `false` | The caller's GPU lifecycle was torn down (or is unknown) — expected at teardown, open a new lifecycle for a later evolution |
 | `timeout` | `true` | A genuine deadline overrun — a longer deadline may succeed |
 
 ```mermaid
@@ -571,7 +580,114 @@ flowchart TD
     K -- timeout --> D[Extend the deadline and retry]
     K -- gpu_permanent --> S[Skip discovery on this host]
     K -- gpu_wedged --> X[Stop this process's discovery<br/>restart the worker externally]
+    K -- gpu_lifecycle_closed --> L[Expected at teardown, stop this lifecycle<br/>open a new one for the next evolution]
 ```
+
+---
+
+## 🔒 GPU lifecycle contract (Issue #2588)
+
+Native GPU initialisation (wgpu instance, adapter, device) must never start
+after the caller has torn its worker down. A caller scopes GPU work to a
+*lifecycle* and tears it down before terminating the worker or closing the
+library.
+
+Every wgpu creation path (the `check_gpu_available` probe, the cached
+availability probe, adapter-info probes, `GpuAnalyzer::new` on the GPU queue
+thread including device-lost recovery) first obtains a permit from
+`src/analysis/gpu/admission.rs` (`admit`). `create_wgpu_instance_safely` takes
+the permit as a parameter, so the compiler enforces this.
+
+### Entry points
+
+- `open_gpu_lifecycle() -> u64` — returns a fresh lifecycle id (never 0, never
+  reused). `0` means the call itself failed. Open one per worker (or per
+  evolution run).
+- `check_gpu_available_in_lifecycle(lifecycle_id: u64) -> char*` — the
+  `check_gpu_available` probe scoped to a lifecycle. Same JSON shape.
+- `teardown_gpu_lifecycle(lifecycle_id: u64, timeout_ms: u32) -> char*` — marks
+  the lifecycle torn down under the same lock admission takes, so there is no
+  check-to-use race: an initialisation was either admitted before teardown (and
+  teardown waits for it) or is refused after. It then waits at most
+  `min(timeoutMs, 60000)` ms for admitted initialisations to finish and never
+  blocks indefinitely.
+- `analyze_parallel` accepts optional `"gpuLifecycleId": <u64>`. Every GPU
+  initialisation the call reaches, on any thread (FFI thread, rayon branches,
+  GPU queue thread, recovery), is admitted against that lifecycle. An unknown or
+  already torn-down id is refused immediately.
+
+Free every returned `char*` with `free_discovery_result`.
+
+Teardown result:
+
+```json
+{"success":true,"lifecycleId":7,"drained":true,"inFlightInitialisations":0,"admittedInitialisations":2,"driverInitialisations":1,"refusedAdmissions":0}
+```
+
+`drained: false` means an admitted initialisation was still in the driver when
+the wait expired. The worker should not unload or terminate until it can
+tolerate that. An unknown or already torn-down id returns:
+
+```json
+{"success":false,"lifecycleId":7,"error":"...","errorKind":"gpu_lifecycle_closed","retryable":false}
+```
+
+### Refusal after teardown
+
+An in-flight call that reaches the admission gate after teardown returns
+`success: false`, `errorKind: "gpu_lifecycle_closed"`, `retryable: false` and
+performs no new driver initialisation. Only that lifecycle is affected: other
+workers' lifecycles, and any lifecycle opened later, are admitted normally (there
+is no process-global disable).
+
+```mermaid
+sequenceDiagram
+    participant W as Worker
+    participant N as Native analyze_parallel
+    participant G as Admission gate
+    participant D as GPU driver
+    W->>N: open_gpu_lifecycle returns id 7
+    W->>N: dispatch nonblocking analyze_parallel with gpuLifecycleId 7
+    W->>G: teardown_gpu_lifecycle(7, boundedMs) starts
+    N->>G: admit(lifecycle 7)
+    G-->>N: refused, gpu_lifecycle_closed
+    Note over N,D: no driver initialisation
+    G-->>W: drained true
+```
+
+### Environment switch
+
+`NEAT_AI_DISCOVERY_GPU=off` makes the library perform no native GPU probing or
+analysis at all. See [CONFIGURATION.md](CONFIGURATION.md#gpu). In that mode
+`check_gpu_available` returns `success: true`, `gpuAvailable: false`, a `reason`
+containing `NEAT_AI_DISCOVERY_GPU=off`, `errorKind: "gpu_permanent"`,
+`retryable: false`; `analyze_parallel` returns `success: false`,
+`errorKind: "gpu_permanent"` with `environmentallyDisabled` set. An unrecognised
+value fails closed with `errorKind: "data_validation"`.
+
+### Compatibility
+
+All existing entry points and JSON shapes are unchanged and `gpuLifecycleId` is
+optional. Without it, calls are unscoped and never refused by teardown. Existing
+callers behave exactly as before unless `NEAT_AI_DISCOVERY_GPU` is set to
+something other than `auto` or `on`.
+
+### Consumer migration (NEAT-AI, stSoftwareAU/NEAT-AI#4204)
+
+1. On worker start call `open_gpu_lifecycle()` and keep the id.
+2. Pass `gpuLifecycleId` in every `analyze_parallel` input and use
+   `check_gpu_available_in_lifecycle(id)` instead of `check_gpu_available()`.
+3. At teardown call `cancel_analysis()` if desired, then
+   `teardown_gpu_lifecycle(id, boundedMs)` **before** terminating the worker or
+   closing the dylib. Treat `gpu_lifecycle_closed` from late in-flight calls as
+   an expected teardown outcome.
+4. Open a new lifecycle for the next evolution.
+5. Set `NEAT_AI_DISCOVERY_GPU=off` to run with no native GPU probing at all.
+
+The consumer must pin an immutable revision of this library and add its own
+integration regression at its FFI boundary (tracked in
+stSoftwareAU/NEAT-AI#4204). The native gap is only closed end-to-end once that
+lands.
 
 ---
 

@@ -843,3 +843,7 @@ or otherwise. Its properties, for anyone benchmarking it:
 - Discovery records contain repetitive floating-point data that compresses well
 - Typical compression ratios are 2-4x
 - LZ4 decompression is fast (~4 GB/s on modern hardware)
+
+## GPU lifecycle and opting out (Issue #2588)
+
+Callers can scope native GPU initialisation to a per-worker lifecycle and tear it down safely before unloading the library, or disable native GPU use entirely with `NEAT_AI_DISCOVERY_GPU=off`. See the [GPU lifecycle contract](FFI_API.md#gpu-lifecycle-contract-issue-2588) and [CONFIGURATION.md](CONFIGURATION.md#gpu).
