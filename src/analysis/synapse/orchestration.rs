@@ -77,12 +77,7 @@ pub(crate) fn analyze_synapses_with_cache_impl(
 
     // GPU is required for analysis. Return a structured error instead of panicking
     // so the TypeScript layer receives a JSON response it can handle gracefully.
-    if !GpuAnalyzer::gpu_is_available() {
-        return Err(crate::ffi_types::DiscoveryError::GpuUnavailable {
-            reason: "No compatible GPU adapter found on this system".to_string(),
-        }
-        .into());
-    }
+    GpuAnalyzer::require_available()?;
 
     // Phase 3: Shared atomic state for parallel processing (lock-free)
     let metadata = Arc::new(AtomicMetadata::new());

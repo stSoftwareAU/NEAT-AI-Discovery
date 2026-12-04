@@ -291,9 +291,16 @@ pub extern "C" fn discovery_memory_usage_bytes() -> u64 {
     panic::catch_unwind(panic::AssertUnwindSafe(|| {
         #[allow(clippy::cast_possible_truncation)]
         let bytes = crate::ALLOCATOR.allocated() as u64;
-        bytes
+        bytes.saturating_add(crate::gpu_process::allocated_bytes())
     }))
     .unwrap_or(0)
+}
+
+/// Returns the estimated resident bytes of active isolated GPU processes.
+/// Unlike total allocator usage, these bytes are outside the host's RSS.
+#[unsafe(no_mangle)]
+pub extern "C" fn discovery_gpu_child_memory_usage_bytes() -> u64 {
+    std::panic::catch_unwind(crate::gpu_process::resident_bytes).unwrap_or(0)
 }
 
 // ============================================================================

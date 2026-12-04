@@ -219,12 +219,16 @@ fn dispatch_analyses(
         let cache_for_neu = Arc::clone(shared_cache);
         let gpu_for_syn = Arc::clone(shared_gpu_queue);
         let gpu_for_neu = Arc::clone(shared_gpu_queue);
+        // Issue #2588: rayon workers inherit the caller's GPU lifecycle.
+        let lifecycle = super::gpu::admission::current_lifecycle();
+        let lifecycle_for_syn = lifecycle.clone();
 
         // Issue #1087: Wrap each rayon::join branch with catch_unwind so a
         // panic in one analysis does not corrupt results from the other.
         // Issue #1409: Each branch also returns its wall-clock duration.
         let ((syn_result, syn_ms), (neu_result, neu_ms)) = rayon::join(
             || {
+                let _scope = super::gpu::admission::enter_lifecycle(lifecycle_for_syn.clone());
                 let started = Instant::now();
                 let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
                     run_optional_analysis(
@@ -254,6 +258,7 @@ fn dispatch_analyses(
                 (result, started.elapsed().as_millis() as u64)
             },
             || {
+                let _scope = super::gpu::admission::enter_lifecycle(lifecycle.clone());
                 let started = Instant::now();
                 let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
                     run_optional_analysis(
@@ -579,12 +584,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
     // Early GPU availability check (Issue #988): fail fast with a structured
     // error before attempting expensive parquet I/O. The per-module checks in
     // synapse/neuron analysis are retained as a defence-in-depth measure.
-    if !super::gpu::GpuAnalyzer::gpu_is_available() {
-        return Err(crate::ffi_types::DiscoveryError::GpuUnavailable {
-            reason: "No compatible GPU adapter found on this system".to_string(),
-        }
-        .into());
-    }
+    super::gpu::GpuAnalyzer::require_available()?;
 
     // Issue #1099: Check system memory pressure before expensive parquet I/O.
     // If the system is under CRITICAL pressure (< 5% available), cancel early
@@ -897,6 +897,10 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
     // Issue #1002: Both analyses run concurrently via rayon::join when both are
     // enabled, so randomised ordering is no longer needed — both get the full
     // time budget.
+    #[cfg(test)]
+    if let Some(entry) = super::gpu::admission::current_lifecycle() {
+        entry.honour_after_queue_gate();
+    }
     let dispatch_result = dispatch_analyses(
         synapse_input,
         neuron_input,

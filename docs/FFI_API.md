@@ -15,6 +15,7 @@ symbols lives under `src/ffi/` (`mod.rs`, `analysis.rs`, `gpu.rs`, `recording.rs
 The most commonly used entry points are:
 
 - **GPU probe**: `check_gpu_available()` (returns JSON)
+- **GPU lifecycle** (Issue #2588): `open_gpu_lifecycle`, `check_gpu_available_in_lifecycle`, `close_gpu_lifecycle`, `teardown_gpu_lifecycle` — see [GPU lifecycle contract](#gpu-lifecycle-contract-issue-2588)
 - **Version probe**: `get_library_version()` (returns JSON)
 - **Recording**:
   - Streaming: `start_discovery_session`, `append_discovery_records`, `finish_discovery_session`, `cancel_discovery_session`
@@ -114,6 +115,13 @@ const totalBytes = rustBytes + BigInt(v8Bytes);
 
 The `analyze_parallel` input accepts additional parameters to control resource
 usage and candidate selection behaviour:
+
+### GPU Lifecycle Scope (`gpuLifecycleId`, Issue #2588)
+
+- **Field**: `gpuLifecycleId` (optional `u64`) — an id from `open_gpu_lifecycle()`.
+  Absent means legacy, unscoped behaviour. Present scopes every GPU initialisation
+  the call reaches to that lifecycle. See the
+  [GPU lifecycle contract](#gpu-lifecycle-contract-issue-2588).
 
 ### Memory Budget (`maxAnalysisMemoryMb`)
 
@@ -562,6 +570,7 @@ Kinds this does **not** change:
 | `gpu_permanent` | `false` | No usable GPU on this host — skip discovery entirely |
 | `gpu_transient` | `true` | Device lost / driver reset — a fresh attempt may succeed |
 | `gpu_wedged` | `false` | Device present but wedged for this process — restart the worker |
+| `gpu_lifecycle_closed` | `false` | The caller's GPU lifecycle was torn down (or is unknown) — expected at teardown, open a new lifecycle for a later evolution |
 | `timeout` | `true` | A genuine deadline overrun — a longer deadline may succeed |
 
 ```mermaid
@@ -571,7 +580,182 @@ flowchart TD
     K -- timeout --> D[Extend the deadline and retry]
     K -- gpu_permanent --> S[Skip discovery on this host]
     K -- gpu_wedged --> X[Stop this process's discovery<br/>restart the worker externally]
+    K -- gpu_lifecycle_closed --> L[Expected at teardown, stop this lifecycle<br/>open a new one for the next evolution]
 ```
+
+---
+
+## 🔒 GPU lifecycle contract (Issue #2588)
+
+Native GPU initialisation (wgpu instance, adapter, device) must never start
+after the caller has torn its worker down. A caller scopes GPU work to a
+*lifecycle* and tears it down before terminating the worker or closing the
+library.
+
+Every wgpu creation path (the `check_gpu_available` probe, the cached
+availability probe, adapter-info probes, `GpuAnalyzer::new` on the GPU queue
+thread including device-lost recovery) first obtains a permit from
+`src/analysis/gpu/admission.rs` (`admit`). `create_wgpu_instance_safely` takes
+the permit as a parameter, so the compiler enforces this.
+
+A permit is only a **reservation**. Each native driver step
+(`wgpu::Instance::new`, `request_adapter`, `request_device`) executes inside
+`GpuInitPermit::run_driver_step`. The gate rechecks closure and registers
+the entire operation under the same short state mutex as closure. Its guard
+remains active until the foreign operation returns or unwinds. A refusal
+is typed and never cached as GPU unavailability.
+
+Closure refuses all subsequent registrations. It is confirmed only when no
+registered driver step remains. A thread could be suspended after registration
+but before entering the driver; a pending closure must not be mistaken for
+a physical barrier. The state mutex is never held across a potentially wedged
+driver call. If a hard stop is required even when the bounded drain times out,
+the GPU work must be isolated in a killable process and that process's exit
+confirmed. In-process closure cannot provide that guarantee.
+
+### Entry points
+
+- `open_gpu_process_lifecycle(executable: const char*) -> u64` — opens a
+  process-owned lifecycle using an absolute path to the matching installed
+  `neat_ai_discovery` executable. The host is trusted to select its installed
+  executable. Each probe or analysis runs in an owned, version-checked child.
+  The supervisor registers the child before sending a complete request frame,
+  closes admission synchronously, signals termination of every owned child,
+  and reports drain only after the child has exited and been reaped.
+  The evolution process never enters a GPU driver on this path. A missing
+  or incompatible executable fails the operation without falling back to
+  local GPU work. Memory-pressure cancellation stops the children and returns
+  the existing cancellation flags. Native allocator telemetry includes active
+  child samples. The supervisor carries the target-failure tracker (including
+  its epoch and drought-reset tombstone) between completed analysis passes in
+  the same lifecycle. Passes in one lifecycle are serialised independently of
+  the admission lock; another lifecycle can run or close independently. A
+  cancelled or failed child cannot overwrite the last returned tracker. Unlike
+  the legacy process-global tracker, this state is worker-local and discarded
+  when its lifecycle ends; callers needing cross-pass cooldown must reuse the
+  same lifecycle. The following legacy API remains available for Rust-native
+  and existing in-process callers, but does not provide process isolation.
+- `open_gpu_lifecycle() -> u64` — returns a fresh lifecycle id (never 0, never
+  reused). `0` means the call itself failed. Open one per worker (or per
+  evolution run).
+- `check_gpu_available_in_lifecycle(lifecycle_id: u64) -> char*` — the
+  `check_gpu_available` probe scoped to a lifecycle. Same JSON shape.
+- `close_gpu_lifecycle(lifecycle_id: u64) -> u8` — synchronously closes
+  admission under the short state lock used to grant permits. Returns 1
+  for confirmed closure, 2 if a driver step is still registered (pending
+  closure), or 0 for an unknown or consumed id. Does not wait for a driver or
+  permit. Call this before dispatching the drain.
+- `teardown_gpu_lifecycle(lifecycle_id: u64, timeout_ms: u32) -> char*` — closes
+  admission if not already closed, consumes the registry entry, and waits at
+  most `min(timeoutMs, 60000)` ms for admitted permits to be released. An
+  outstanding permit can outlive that timeout. New driver steps cannot be
+  registered after closure, but an already registered step may still enter
+  or be executing the driver. The drain does not abort it and is not an
+  unload barrier.
+- `analyze_parallel` accepts optional `"gpuLifecycleId": <u64>`. Every GPU
+  initialisation the call reaches, on any thread (FFI thread, rayon branches,
+  GPU queue thread, recovery), is admitted against that lifecycle. An unknown or
+  already torn-down id is refused immediately.
+
+Free every returned `char*` with `free_discovery_result`.
+
+Teardown result:
+
+```json
+{"success":true,"lifecycleId":7,"drained":true,"inFlightInitialisations":0,"admittedInitialisations":2,"driverInitialisations":1,"refusedAdmissions":0}
+```
+
+`driverInitialisations` counts native driver steps (instance, adapter and
+device creation) that began under the lifecycle; `refusedAdmissions` counts
+both refused permits and refused driver starts.
+
+`drained: true` is an **initialisation drain only**: no `GpuInitPermit` is held,
+so no *new* native driver initialisation can start for that lifecycle. It does
+**not** prove that outstanding native FFI calls or GPU worker/probe threads have
+exited (a permit is released before the GPU queue begins processing, and an
+already-admitted `analyze_parallel` keeps running after teardown), so it is
+**not** permission to unload the library. `drained: false` means an admitted
+permit was still held when the wait expired. If a step had not yet registered,
+it is refused when it resumes. An already registered step can remain active
+after the timeout, including before actual entry into the foreign function. An unknown or
+already torn-down id returns:
+
+```json
+{"success":false,"lifecycleId":7,"error":"...","errorKind":"gpu_lifecycle_closed","retryable":false}
+```
+
+### Refusal after teardown
+
+An in-flight call that reaches the admission gate after teardown returns
+`success: false`, `errorKind: "gpu_lifecycle_closed"`, `retryable: false` and
+performs no new driver initialisation. Only that lifecycle is affected: other
+workers' lifecycles, and any lifecycle opened later, are admitted normally (there
+is no process-global disable).
+
+```mermaid
+sequenceDiagram
+    participant W as Worker
+    participant N as Native analyze_parallel
+    participant G as Admission gate
+    participant D as GPU driver
+    W->>N: open_gpu_lifecycle returns id 7
+    W->>N: dispatch nonblocking analyze_parallel with gpuLifecycleId 7
+    W->>G: close_gpu_lifecycle(7) synchronously
+    G-->>W: closed
+    W->>G: teardown_gpu_lifecycle(7, boundedMs) starts
+    N->>G: admit(lifecycle 7)
+    G-->>N: refused, gpu_lifecycle_closed
+    Note over N,D: an earlier permit parked before the driver step is refused at run_driver_step
+    Note over N,D: no driver initialisation
+    G-->>W: drained true
+```
+
+### Environment switch
+
+`NEAT_AI_DISCOVERY_GPU=off` makes the library perform no native GPU probing or
+analysis at all. See [CONFIGURATION.md](CONFIGURATION.md#gpu). In that mode
+`check_gpu_available` returns `success: true`, `gpuAvailable: false`, a `reason`
+containing `NEAT_AI_DISCOVERY_GPU=off`, `errorKind: "gpu_permanent"`,
+`retryable: false`; `analyze_parallel` returns `success: false`,
+`errorKind: "gpu_permanent"` with `environmentallyDisabled` set. An unrecognised
+value fails closed with `errorKind: "data_validation"`.
+
+### Compatibility
+
+All existing entry points and JSON shapes are unchanged and `gpuLifecycleId` is
+optional. Without it, calls are unscoped and never refused by teardown. Existing
+callers behave exactly as before unless `NEAT_AI_DISCOVERY_GPU` is set to
+something other than `auto` or `on`.
+
+### Consumer migration (NEAT-AI, stSoftwareAU/NEAT-AI#4204)
+
+1. On worker start call `open_gpu_process_lifecycle(executable)` with the installed, version-matched executable and keep the id. Do not use the legacy in-process lifecycle for the evolution worker.
+2. Pass `gpuLifecycleId` in every `analyze_parallel` input and use
+   `check_gpu_available_in_lifecycle(id)` instead of `check_gpu_available()`.
+3. To shut down, in order:
+   1. Stop issuing new native calls and close the worker's own admission, so
+      nothing new reaches the library.
+   2. Call `close_gpu_lifecycle(id)` synchronously and check its return value
+      before dispatching `teardown_gpu_lifecycle(id, boundedMs)` asynchronously.
+      Call `cancel_analysis()` if desired. Treat `gpu_lifecycle_closed` from
+      late in-flight calls (including one that passed an earlier availability
+      check) as an expected teardown outcome.
+   3. Wait for every outstanding native FFI call (`analyze_parallel`,
+      `check_gpu_available_in_lifecycle`, ...) to return, and optionally poll
+      `is_analysis_active()` until it returns `0` (see
+      [Analysis Lifecycle Guard](#analysis-lifecycle-guard-issue-1048)).
+   4. Free every returned `char*` with `free_discovery_result` **while the
+      library is still loaded**.
+   5. Only then terminate the worker or close the dylib. `drained: true` alone
+      is not sufficient. If native calls or GPU threads are still unjoined after
+      a bounded timeout, keep the library loaded rather than unloading it.
+4. Open a new lifecycle for the next evolution.
+5. Set `NEAT_AI_DISCOVERY_GPU=off` to run with no native GPU probing at all.
+
+The consumer must pin an immutable revision of this library and add its own
+integration regression at its FFI boundary (tracked in
+stSoftwareAU/NEAT-AI#4204). The native gap is only closed end-to-end once that
+lands.
 
 ---
 

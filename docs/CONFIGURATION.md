@@ -57,6 +57,7 @@ their fallback and range rules are those in the row.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `NEAT_AI_DISCOVERY_GPU` | auto | GPU policy, read once per process. Unset, empty, `auto` or `on` (trimmed, case-insensitive) allow the GPU. `off` performs no native GPU probing or analysis (`check_gpu_available` reports `gpuAvailable: false` / `gpu_permanent`, `analyze_parallel` fails with `gpu_permanent`). Any other value fails closed: the GPU is refused with `errorKind: "data_validation"` naming the accepted values (auto, on, off). See [FFI_API.md](FFI_API.md#gpu-lifecycle-contract-issue-2588). |
 | `NEAT_AI_DISCOVERY_GPU_BATCH_SIZE` | auto | Override GPU batch size (64–4096). |
 | `NEAT_AI_DISCOVERY_GPU_TIMING` | off | Enable GPU kernel profiling. |
 | `NEAT_AI_DISCOVERY_QUIET_GPU` | off | Suppress Mesa/libEGL debug output. |

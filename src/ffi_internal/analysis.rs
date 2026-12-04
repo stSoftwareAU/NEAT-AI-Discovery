@@ -112,7 +112,41 @@ pub fn analyze_parallel_internal(input_json: &str) -> Result<String> {
         return Ok(serde_json::to_string(&output)?);
     }
 
+    // Issue #2588: bind this call to the caller's GPU lifecycle so every native
+    // GPU initialisation below is admitted (or refused) against it.
+    let gpu_lifecycle_id = input.gpu_lifecycle_id;
+    if let Some(id) = gpu_lifecycle_id
+        && let Ok(entry) = analysis::gpu::admission::resolve_lifecycle(id)
+        && entry.process_executable().is_some()
+    {
+        let _active_guard = crate::cancellation::AnalysisActiveGuard::new();
+        // The child owns its own native state; a host lifecycle ID is not
+        // meaningful in that address space.
+        let mut payload: serde_json::Value = serde_json::from_str(input_json)?;
+        if let Some(object) = payload.as_object_mut() {
+            object.remove("gpuLifecycleId");
+            object.remove("gpu_lifecycle_id");
+        }
+        return match crate::gpu_process::run(&entry, "analyze", &payload.to_string()) {
+            Ok(json) => Ok(json),
+            Err(error) => Ok(serde_json::to_string(&AnalyzeParallelOutput::failure(
+                &error,
+            ))?),
+        };
+    }
     let combined_input = build_analyze_all_input_from_parallel(input);
+    let _lifecycle_scope = match gpu_lifecycle_id {
+        Some(id) => match analysis::gpu::admission::resolve_lifecycle(id) {
+            Ok(entry) => Some(analysis::gpu::admission::enter_lifecycle(Some(entry))),
+            Err(refusal) => {
+                let err = anyhow::Error::from(refusal.into_discovery_error());
+                return Ok(serde_json::to_string(&AnalyzeParallelOutput::failure(
+                    &err,
+                ))?);
+            }
+        },
+        None => None,
+    };
 
     // Issue #1048 / #1077: Track that an analysis is active so the host
     // knows not to delete the parquet temp directory until we finish.

@@ -258,12 +258,7 @@ pub fn analyze_neurons_with_cache_and_gpu_queue(
     let deadline = build_deadline(input.analysis_deadline_ms);
     // GPU is required for analysis. Return a structured error instead of panicking
     // so the TypeScript layer receives a JSON response it can handle gracefully.
-    if !GpuAnalyzer::gpu_is_available() {
-        return Err(crate::ffi_types::DiscoveryError::GpuUnavailable {
-            reason: "No compatible GPU adapter found on this system".to_string(),
-        }
-        .into());
-    }
+    GpuAnalyzer::require_available()?;
     let gpu_used = true;
     let analysis_timed_out = Arc::new(AtomicBool::new(false));
 

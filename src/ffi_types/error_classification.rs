@@ -27,6 +27,9 @@ pub enum DiscoveryErrorKind {
     /// batch submissions, so every further attempt is refused immediately. Only
     /// an external restart of the worker clears it.
     GpuWedged,
+    /// The caller tore down this GPU lifecycle (Issue #2588) — not retryable on
+    /// this lifecycle; open a new one.
+    GpuLifecycleClosed,
     /// Data validation error (malformed input, missing fields) — not retryable.
     DataValidation,
     /// Deadline/timeout exceeded — retryable with a longer deadline.
@@ -97,6 +100,13 @@ pub enum DiscoveryError {
         abandoned_threads: usize,
     },
 
+    /// The caller tore down this GPU lifecycle, or it never existed; native GPU
+    /// initialisation was refused (Issue #2588).
+    #[error(
+        "GPU lifecycle {lifecycle_id} is torn down or unknown — GPU initialisation refused (Issue #2588)"
+    )]
+    GpuLifecycleClosed { lifecycle_id: u64 },
+
     /// Invalid input data (parse failure, missing fields, bad format).
     #[error("Invalid input: {detail}")]
     InvalidInput { detail: String },
@@ -125,6 +135,7 @@ impl DiscoveryError {
             Self::GpuUnavailable { .. } => DiscoveryErrorKind::GpuPermanent,
             Self::GpuDeviceLost { .. } => DiscoveryErrorKind::GpuTransient,
             Self::GpuWedged { .. } => DiscoveryErrorKind::GpuWedged,
+            Self::GpuLifecycleClosed { .. } => DiscoveryErrorKind::GpuLifecycleClosed,
             Self::InvalidInput { .. } => DiscoveryErrorKind::DataValidation,
             Self::Timeout { .. } => DiscoveryErrorKind::Timeout,
             Self::MemoryExhausted { .. } => DiscoveryErrorKind::MemoryExhausted,

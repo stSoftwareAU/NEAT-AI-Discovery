@@ -1104,8 +1104,12 @@ impl BenchmarkSandbox {
     }
 
     fn run(&self, args: &[&str], mode: Option<&str>) -> Output {
-        let mut command = Command::new(self.root.join("scripts/benchmark-ci.sh"));
+        // Invoke the copied shell fixture through its interpreter. A parallel
+        // test may fork while fs::copy still has a writable descriptor open,
+        // causing a transient ETXTBSY if the script is executed directly.
+        let mut command = Command::new("bash");
         command
+            .arg(self.root.join("scripts/benchmark-ci.sh"))
             .args(args)
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
             .stdin(Stdio::null());

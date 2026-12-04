@@ -100,6 +100,15 @@ pub struct AnalyzeParallelInput {
     pub max_neuron_candidates: Option<usize>,
     #[serde(default)]
     pub analysis_deadline_ms: Option<u64>,
+    /// GPU lifecycle id from `open_gpu_lifecycle` (Issue #2588, JSON
+    /// `gpuLifecycleId`).
+    ///
+    /// When present, every native GPU initialisation this call triggers is
+    /// admitted against that lifecycle and refused once the host has called
+    /// `teardown_gpu_lifecycle`. When absent, the call is unscoped (legacy
+    /// behaviour).
+    #[serde(default)]
+    pub gpu_lifecycle_id: Option<u64>,
     /// Run the synapse-discovery phase (Issue #1937).
     ///
     /// `None` (absent) and `Some(true)` both run the phase. `Some(false)`

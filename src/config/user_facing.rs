@@ -34,6 +34,41 @@ pub fn gpu_timing() -> bool {
     *VAL.get_or_init(|| parse_bool_env("NEAT_AI_DISCOVERY_GPU_TIMING"))
 }
 
+/// Parsed `NEAT_AI_DISCOVERY_GPU` switch (Issue #2588).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GpuMode {
+    /// Unset, empty or `auto`: probe and use the GPU when present.
+    Auto,
+    /// `on`: same admission behaviour as `Auto` (explicit opt-in).
+    On,
+    /// `off`: refuse every native GPU initialisation.
+    Off,
+    /// Unrecognised value (original, trimmed): fails closed, GPU refused.
+    Invalid(String),
+}
+
+/// Parse a raw `NEAT_AI_DISCOVERY_GPU` value (Issue #2588).
+///
+/// Pure function for testability. Unrecognised values fail closed.
+pub fn parse_gpu_mode(raw: Option<&str>) -> GpuMode {
+    let Some(raw) = raw else {
+        return GpuMode::Auto;
+    };
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "" | "auto" => GpuMode::Auto,
+        "on" => GpuMode::On,
+        "off" => GpuMode::Off,
+        _ => GpuMode::Invalid(trimmed.to_string()),
+    }
+}
+
+/// The GPU mode from `NEAT_AI_DISCOVERY_GPU` (cached, Issue #2588).
+pub fn gpu_mode() -> &'static GpuMode {
+    static VAL: OnceLock<GpuMode> = OnceLock::new();
+    VAL.get_or_init(|| parse_gpu_mode(std::env::var("NEAT_AI_DISCOVERY_GPU").ok().as_deref()))
+}
+
 /// Get the GPU batch size override (cached).
 ///
 /// Set `NEAT_AI_DISCOVERY_GPU_BATCH_SIZE` to a value in 64–4096.
