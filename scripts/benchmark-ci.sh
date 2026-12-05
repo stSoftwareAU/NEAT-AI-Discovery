@@ -157,12 +157,10 @@ fi
 # when this script installs its own EXIT trap for reports or temporary data.
 CLEANUP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 if [[ "${NEAT_CARGO_CLEANUP_ROOT:-}" != "$CLEANUP_ROOT" && "${1:-}" != --help && "${1:-}" != -h ]]; then
-  # Parsing consumed "$@"; carry the validated mode and threshold into the child.
-  cleanup_mode=--compile-only
-  if [[ "$MODE" == compare ]]; then
-    cleanup_mode=--compare
-  fi
-  exec bash "$CLEANUP_ROOT/scripts/cargo-build-cleanup.sh" "$CLEANUP_ROOT" -- bash "${BASH_SOURCE[0]}" "$cleanup_mode" --threshold "$THRESHOLD"
+  # Parsing consumed "$@"; preserve the selected values, including invalid modes
+  # that the normal execution path must reject, when starting the child.
+  BENCHMARK_CI_MODE="$MODE" BENCHMARK_THRESHOLD="$THRESHOLD" \
+    exec bash "$CLEANUP_ROOT/scripts/cargo-build-cleanup.sh" "$CLEANUP_ROOT" -- bash "${BASH_SOURCE[0]}"
 fi
 
 export CRITERION_HOME="${CRITERION_HOME:-$CLEANUP_ROOT/target/criterion}"
