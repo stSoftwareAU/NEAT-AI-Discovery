@@ -714,7 +714,6 @@ graph TD
 This project is licensed under the terms of the Apache License 2.0. For the full
 license text, please see [LICENSE](./LICENSE).
 
-
 ## Automatic Rust build cleanup
 
 The normal quality, benchmark and experiment scripts use the canonical
