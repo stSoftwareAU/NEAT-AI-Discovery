@@ -90,8 +90,8 @@ impl Sandbox {
 JSON
     ;;
   build)
-    mkdir -p "{target}/release"
-    printf 'fake cdylib\n' > "{target}/release/{lib}"
+    mkdir -p "${{CARGO_TARGET_DIR:-{target}}}/release"
+    printf 'fake cdylib\n' > "${{CARGO_TARGET_DIR:-{target}}}/release/{lib}"
     ;;
   *) echo "stub cargo: unexpected $*" >&2; exit 1 ;;
 esac

@@ -72,34 +72,38 @@ jobs:
           set -euo pipefail
           fetched="$(mktemp)"
           trap 'rm -f "$fetched"' EXIT
-          # --fail turns any HTTP error into a non-zero exit: an unreachable
-          # canonical copy fails this job instead of passing on a stale one.
-          curl --fail --silent --show-error --location --retry 3 \
-            --output "$fetched" "$CANONICAL_URL"
-          if [[ ! -s "$fetched" ]]; then
-            echo "::error::fetched an empty scripts/runlib.sh from $CANONICAL_URL"
-            exit 1
-          fi
-          if ! head -n 1 "$fetched" | grep -q '^#!'; then
-            echo "::error::$CANONICAL_URL did not answer with a shell script"
-            exit 1
-          fi
           changed=false
-          if cmp -s "$fetched" scripts/runlib.sh; then
-            echo "scripts/runlib.sh is byte-identical to NEAT-AI-core Develop"
-          else
-            cp "$fetched" scripts/runlib.sh
-            echo "scripts/runlib.sh refreshed from NEAT-AI-core Develop"
-            changed=true
-          fi
-          # Checked even when the content already matched: a copy whose
-          # executable bit was cleared is byte-identical and still unrunnable,
-          # which `cmp` alone would report as synced.
-          if [[ ! -x scripts/runlib.sh ]]; then
-            chmod +x scripts/runlib.sh
-            echo "scripts/runlib.sh executable bit restored"
-            changed=true
-          fi
+          for name in runlib.sh cargo-build-cleanup.sh; do
+            target="scripts/$name"
+            url="${CANONICAL_URL%/*}/$name"
+            # --fail turns any HTTP error into a non-zero exit: an unreachable
+            # canonical copy fails this job instead of passing on a stale one.
+            curl --fail --silent --show-error --location --retry 3 \
+              --output "$fetched" "$url"
+            if [[ ! -s "$fetched" ]]; then
+              echo "::error::fetched an empty $target from $url"
+              exit 1
+            fi
+            if ! head -n 1 "$fetched" | grep -q '^#!'; then
+              echo "::error::$url did not answer with a shell script"
+              exit 1
+            fi
+            if cmp -s "$fetched" "$target"; then
+              echo "$target is byte-identical to NEAT-AI-core Develop"
+            else
+              cp "$fetched" "$target"
+              echo "$target refreshed from NEAT-AI-core Develop"
+              changed=true
+            fi
+            # Checked even when the content already matched: a copy whose
+            # executable bit was cleared is byte-identical and still unrunnable,
+            # which `cmp` alone would report as synced.
+            if [[ ! -x "$target" ]]; then
+              chmod +x "$target"
+              echo "$target executable bit restored"
+              changed=true
+            fi
+          done
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
       - name: Commit and push the refreshed copy
@@ -114,7 +118,7 @@ jobs:
           REMOTE_URL="https://x-access-token:${ACTIONS_PUSH_TOKEN}@github.com/${REPOSITORY}.git"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add scripts/runlib.sh
+          git add scripts/runlib.sh scripts/cargo-build-cleanup.sh
           git commit -m "chore: sync scripts/runlib.sh from NEAT-AI-core Develop"
           # Rebase onto whatever the branch holds now: version-increment or
           # auto-format may have pushed while this job ran, and a stale parent

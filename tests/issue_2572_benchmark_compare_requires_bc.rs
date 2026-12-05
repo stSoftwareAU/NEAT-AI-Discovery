@@ -26,7 +26,7 @@ use std::process::{Command, Output, Stdio};
 /// is needed because `xargs` runs it as an external command when the script
 /// trims a benchmark name in a pipeline.
 const HOST_TOOLS: &[&str] = &[
-    "dirname", "grep", "sed", "xargs", "tail", "mktemp", "tee", "rm", "echo",
+    "bash", "dirname", "grep", "sed", "xargs", "tail", "mktemp", "tee", "rm", "echo",
 ];
 
 /// Write an executable stub script into `dir`.
@@ -113,6 +113,13 @@ impl Sandbox {
         write_stub(&bin, "cargo", CARGO_STUB);
         link_host_tools(&bin);
 
+        fs::create_dir_all(work.join("scripts")).expect("create helper directory");
+        fs::copy(
+            repo_root().join("scripts/cargo-build-cleanup.sh"),
+            work.join("scripts/cargo-build-cleanup.sh"),
+        )
+        .expect("copy Cargo cleanup helper");
+
         Self {
             _tmp: tmp,
             bin,
@@ -137,6 +144,8 @@ impl Sandbox {
             .arg("benchmark_compare.sh")
             .args(args)
             .current_dir(&self.work)
+            .env("CARGO_TARGET_DIR", self.work.join("target"))
+            .env_remove("NEAT_CARGO_CLEANUP_ROOT")
             .env("PATH", &self.bin)
             // HOME points at the sandbox so the run cannot read or write the
             // developer's own environment.

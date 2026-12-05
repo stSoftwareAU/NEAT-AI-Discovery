@@ -9,7 +9,7 @@
 //! build host that left an 8 GB checkout, almost all of it `target/`.
 //!
 //! The canonical helper instead skips the build entirely when the installed
-//! artefact and its stamp match, and removes the checkout's `target/` after a
+//! artefact and its stamp match, and reclaims owned build scratch after a
 //! successful install.
 //!
 //! Every test drives the real committed script in a sandbox: a fake crate, a
@@ -96,12 +96,12 @@ case "${{1:-}}" in
 JSON
     ;;
   build)
-    mkdir -p "{target}/release"
-    printf 'fake cdylib\n' > "{target}/release/{lib}"
+    mkdir -p "${{CARGO_TARGET_DIR:-{target}}}/release"
+    printf 'fake cdylib\n' > "${{CARGO_TARGET_DIR:-{target}}}/release/{lib}"
     # A real release build leaves a large tree behind; this stands in for it so
     # the target/ removal has something to measure and free.
-    mkdir -p "{target}/release/deps"
-    printf 'fake object\n' > "{target}/release/deps/placeholder.o"
+    mkdir -p "${{CARGO_TARGET_DIR:-{target}}}/release/deps"
+    printf 'fake object\n' > "${{CARGO_TARGET_DIR:-{target}}}/release/deps/placeholder.o"
     ;;
   *)
     echo "stub cargo: unexpected subcommand $*" >&2
@@ -279,11 +279,10 @@ fn a_stale_stamp_rebuilds_and_restamps() {
     );
 }
 
-/// The whole cycle the acceptance criteria describe: build → install → remove
-/// `target/`, then a second run that skips, runs no cargo command, and leaves
-/// no `target/` behind.
+/// The whole cycle: build → install → reclaim owned scratch, then a second
+/// run that skips, runs no cargo command, and leaves no build output behind.
 #[test]
-fn a_successful_install_removes_target_and_the_next_run_skips() {
+fn a_successful_install_reclaims_owned_output_and_the_next_run_skips() {
     let sandbox = Sandbox::new();
 
     let first = sandbox.run();
@@ -309,11 +308,18 @@ fn a_successful_install_removes_target_and_the_next_run_skips() {
     );
     assert!(
         !sandbox.target_dir().exists(),
-        "the checkout's target/ must be removed after a successful install"
+        "the build must use owned scratch instead of creating a legacy target/"
+    );
+    assert_eq!(
+        fs::read_dir(sandbox.checkout().join(".rust-build-targets"))
+            .expect("owned scratch root")
+            .count(),
+        0,
+        "the completed build must reclaim its owned run directory"
     );
     let first_err = stderr_of(&first);
     assert!(
-        first_err.contains("removed") && first_err.contains("freed"),
+        first_err.contains("reclaimed") && first_err.contains("bytes"),
         "the removal must name the path and the bytes freed; stderr: {first_err}"
     );
     assert_eq!(
@@ -421,6 +427,16 @@ const FAMILY_SYNC: &str = include_str!("../.github/workflows/family-sync.yml");
 /// It must take the file from core's `Develop`, and from nowhere else.
 #[test]
 fn family_sync_fetches_the_canonical_copy_from_neat_ai_core_develop() {
+    for required in [
+        "for name in runlib.sh cargo-build-cleanup.sh; do",
+        "target=\"scripts/$name\"",
+        "url=\"${CANONICAL_URL%/*}/$name\"",
+    ] {
+        assert!(
+            FAMILY_SYNC.contains(required),
+            "family-sync must fetch and compare both canonical helpers: {required}"
+        );
+    }
     assert!(
         FAMILY_SYNC.contains(
             "https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/runlib.sh"
@@ -428,7 +444,7 @@ fn family_sync_fetches_the_canonical_copy_from_neat_ai_core_develop() {
         "family-sync must fetch scripts/runlib.sh from NEAT-AI-core Develop"
     );
     assert!(
-        FAMILY_SYNC.contains("cmp -s \"$fetched\" scripts/runlib.sh"),
+        FAMILY_SYNC.contains("cmp -s \"$fetched\" \"$target\""),
         "family-sync must compare the fetched copy byte-for-byte"
     );
 }
@@ -442,7 +458,7 @@ fn family_sync_fails_the_job_when_the_canonical_copy_cannot_be_fetched() {
         "family-sync must pass curl --fail so an HTTP error exits non-zero"
     );
     for guard in [
-        "fetched an empty scripts/runlib.sh",
+        "fetched an empty $target from $url",
         "did not answer with a shell script",
     ] {
         assert!(

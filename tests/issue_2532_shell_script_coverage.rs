@@ -1090,6 +1090,11 @@ impl BenchmarkSandbox {
             scripts.join("benchmark_threshold.sh"),
         )
         .unwrap();
+        fs::copy(
+            root().join("scripts/cargo-build-cleanup.sh"),
+            scripts.join("cargo-build-cleanup.sh"),
+        )
+        .unwrap();
         let log = tmp.path().join("cargo.log");
         write_executable(
             &bin.join("cargo"),
@@ -1110,6 +1115,8 @@ impl BenchmarkSandbox {
         let mut command = Command::new("bash");
         command
             .arg(self.root.join("scripts/benchmark-ci.sh"))
+            .env("CARGO_TARGET_DIR", self.root.join("target"))
+            .env_remove("NEAT_CARGO_CLEANUP_ROOT")
             .args(args)
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
             .stdin(Stdio::null());
@@ -1232,6 +1239,8 @@ fn benchmark_compare_mode_delegates_with_validated_threshold() {
     );
     let out = Command::new(sandbox.root.join("scripts/benchmark-ci.sh"))
         .args(["--compare", "--threshold", "12"])
+        .env("CARGO_TARGET_DIR", sandbox.root.join("target"))
+        .env_remove("NEAT_CARGO_CLEANUP_ROOT")
         .env("PATH", format!("{}:/usr/bin:/bin", sandbox.bin.display()))
         .env("COMPARE_LOG", sandbox._tmp.path().join("compare.log"))
         .stdin(Stdio::null())

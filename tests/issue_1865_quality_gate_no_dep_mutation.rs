@@ -21,6 +21,8 @@ fn copy_quality_gate(root: &Path) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     for rel in [
         "quality.sh",
+        "scripts/cargo-build-cleanup.sh",
+        "scripts/test_cargo_cleanup.py",
         "quality/bash_syntax.sh",
         "quality/shellcheck.sh",
         "quality/cargo_install_pinning.sh",
@@ -82,6 +84,8 @@ fn quality_gate_never_mutates_the_dependency_graph() {
     let output = Command::new("bash")
         .arg("quality.sh")
         .current_dir(&root)
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .env_remove("NEAT_CARGO_CLEANUP_ROOT")
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("HOME", tmp.path())
         .env("TMPDIR", tmp.path())

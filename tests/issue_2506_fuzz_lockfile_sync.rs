@@ -21,6 +21,8 @@ fn copy_quality_gate(root: &Path) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     for rel in [
         "quality.sh",
+        "scripts/cargo-build-cleanup.sh",
+        "scripts/test_cargo_cleanup.py",
         "quality/bash_syntax.sh",
         "quality/shellcheck.sh",
         "quality/cargo_install_pinning.sh",
@@ -343,6 +345,8 @@ fn quality_gate_syncs_then_checks_the_fuzz_lockfile() {
     let output = Command::new("bash")
         .arg("quality.sh")
         .current_dir(&root)
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .env_remove("NEAT_CARGO_CLEANUP_ROOT")
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("HOME", tmp.path())
         .env("TMPDIR", tmp.path())
@@ -395,7 +399,11 @@ fn run_fuzz_ci_in_stale_root() -> (tempfile::TempDir, PathBuf, String, Output) {
     let root = tmp.path().join("root");
     fixture(&root, "9.9.9", "1.0.0");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for rel in ["scripts/fuzz-ci.sh", "quality/fuzz_lockfile.sh"] {
+    for rel in [
+        "scripts/fuzz-ci.sh",
+        "scripts/cargo-build-cleanup.sh",
+        "quality/fuzz_lockfile.sh",
+    ] {
         let dest = root.join(rel);
         fs::create_dir_all(dest.parent().expect("parent")).expect("create script dir");
         fs::copy(repo.join(rel), &dest).expect("copy script");
@@ -423,6 +431,8 @@ fn run_fuzz_ci_in_stale_root() -> (tempfile::TempDir, PathBuf, String, Output) {
         .arg(root.join("scripts/fuzz-ci.sh"))
         .arg("1")
         .current_dir(&root)
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .env_remove("NEAT_CARGO_CLEANUP_ROOT")
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("TMPDIR", tmp.path())
         .stdin(Stdio::null())

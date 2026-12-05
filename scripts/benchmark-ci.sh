@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
+
 # Benchmark CI script — verifies benchmarks compile and optionally detects regressions.
 #
 # Usage:
@@ -152,6 +153,18 @@ if [[ "$LIST_ONLY" == true ]]; then
     exit 0
 fi
 
+# The outer owner keeps Cargo scratch alive through the entire command, even
+# when this script installs its own EXIT trap for reports or temporary data.
+CLEANUP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ "${NEAT_CARGO_CLEANUP_ROOT:-}" != "$CLEANUP_ROOT" && "${1:-}" != --help && "${1:-}" != -h ]]; then
+  # Parsing consumed "$@"; preserve the selected values, including invalid modes
+  # that the normal execution path must reject, when starting the child.
+  BENCHMARK_CI_MODE="$MODE" BENCHMARK_THRESHOLD="$THRESHOLD" \
+    exec bash "$CLEANUP_ROOT/scripts/cargo-build-cleanup.sh" "$CLEANUP_ROOT" -- bash "${BASH_SOURCE[0]}"
+fi
+
+export CRITERION_HOME="${CRITERION_HOME:-$CLEANUP_ROOT/target/criterion}"
+
 echo "Benchmark CI — Mode: $MODE"
 echo "=============================="
 echo "Benchmark suites: ${#BENCHMARKS[@]}"
@@ -209,7 +222,7 @@ if [[ "$MODE" == "compare" ]]; then
     fi
 
     # Check if baseline exists
-    CRITERION_DIR="$PROJECT_ROOT/target/criterion"
+    CRITERION_DIR="$CRITERION_HOME"
     if [[ ! -d "$CRITERION_DIR" ]]; then
         echo "No baseline found. Saving initial baseline..."
         echo ""

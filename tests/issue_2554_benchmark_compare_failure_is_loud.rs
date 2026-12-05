@@ -179,6 +179,13 @@ impl Sandbox {
         write_stub(&bin, "cargo", CARGO_STUB);
         write_stub(&bin, "bc", BC_STUB);
 
+        fs::create_dir_all(work.join("scripts")).expect("create helper directory");
+        fs::copy(
+            repo_root().join("scripts/cargo-build-cleanup.sh"),
+            work.join("scripts/cargo-build-cleanup.sh"),
+        )
+        .expect("copy Cargo cleanup helper");
+
         Self {
             _tmp: tmp,
             bin,
@@ -225,6 +232,8 @@ impl Sandbox {
         Command::new("bash")
             .arg("benchmark_compare.sh")
             .current_dir(&self.work)
+            .env("CARGO_TARGET_DIR", self.work.join("target"))
+            .env_remove("NEAT_CARGO_CLEANUP_ROOT")
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
             .env(key, "suite_a")
             .env("HOME", self.work.as_path())
@@ -248,6 +257,8 @@ impl Sandbox {
             .arg("benchmark_compare.sh")
             .args(args)
             .current_dir(&self.work)
+            .env("CARGO_TARGET_DIR", self.work.join("target"))
+            .env_remove("NEAT_CARGO_CLEANUP_ROOT")
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
             .env("STUB_FAIL_SUITES", failing.join(" "))
             .env("STUB_WRAPPED_SUITES", if args.contains(&"--bench") { "suite_a" } else { "" })
