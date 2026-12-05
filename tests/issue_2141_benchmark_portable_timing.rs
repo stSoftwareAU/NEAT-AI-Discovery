@@ -321,7 +321,9 @@ fn an_exported_helper_flag_does_not_break_an_executed_run() {
         .arg(repo_root().join("benchmark.sh"))
         .current_dir(repo_root())
         .env("BENCHMARK_SOURCE_ONLY", "1")
-        .env("PATH", tmp.path().display().to_string())
+        .env("CARGO_TARGET_DIR", tmp.path().join("target"))
+        .env_remove("NEAT_CARGO_CLEANUP_ROOT")
+        .env("PATH", format!("{}:/usr/bin:/bin", tmp.path().display()))
         .stdin(Stdio::null())
         .output()
         .expect("run benchmark.sh");

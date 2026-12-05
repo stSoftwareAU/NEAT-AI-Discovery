@@ -427,6 +427,16 @@ const FAMILY_SYNC: &str = include_str!("../.github/workflows/family-sync.yml");
 /// It must take the file from core's `Develop`, and from nowhere else.
 #[test]
 fn family_sync_fetches_the_canonical_copy_from_neat_ai_core_develop() {
+    for required in [
+        "for name in runlib.sh cargo-build-cleanup.sh; do",
+        "target=\"scripts/$name\"",
+        "url=\"${CANONICAL_URL%/*}/$name\"",
+    ] {
+        assert!(
+            FAMILY_SYNC.contains(required),
+            "family-sync must fetch and compare both canonical helpers: {required}"
+        );
+    }
     assert!(
         FAMILY_SYNC.contains(
             "https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/runlib.sh"
@@ -434,7 +444,7 @@ fn family_sync_fetches_the_canonical_copy_from_neat_ai_core_develop() {
         "family-sync must fetch scripts/runlib.sh from NEAT-AI-core Develop"
     );
     assert!(
-        FAMILY_SYNC.contains("cmp -s \"$fetched\" scripts/runlib.sh"),
+        FAMILY_SYNC.contains("cmp -s \"$fetched\" \"$target\""),
         "family-sync must compare the fetched copy byte-for-byte"
     );
 }
@@ -448,7 +458,7 @@ fn family_sync_fails_the_job_when_the_canonical_copy_cannot_be_fetched() {
         "family-sync must pass curl --fail so an HTTP error exits non-zero"
     );
     for guard in [
-        "fetched an empty scripts/runlib.sh",
+        "fetched an empty $target from $url",
         "did not answer with a shell script",
     ] {
         assert!(
