@@ -86,6 +86,13 @@ impl Sandbox {
             },
         );
 
+        fs::create_dir_all(work.join("scripts")).expect("create helper directory");
+        fs::copy(
+            repo_root().join("scripts/cargo-build-cleanup.sh"),
+            work.join("scripts/cargo-build-cleanup.sh"),
+        )
+        .expect("copy Cargo cleanup helper");
+
         Self {
             _tmp: tmp,
             bin,
@@ -97,6 +104,8 @@ impl Sandbox {
         Command::new("bash")
             .arg("benchmark.sh")
             .current_dir(&self.work)
+            .env("CARGO_TARGET_DIR", self.work.join("target"))
+            .env_remove("NEAT_CARGO_CLEANUP_ROOT")
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
             // HOME points at the sandbox so the run cannot read or write the
             // developer's own environment.

@@ -140,6 +140,12 @@ fn benchmark_compare_without_baseline_reports_error() {
     std::fs::copy(project_dir.join("Cargo.toml"), work.join("Cargo.toml"))
         .expect("Failed to copy Cargo.toml");
 
+    std::fs::copy(
+        project_dir.join("scripts/cargo-build-cleanup.sh"),
+        work.join("scripts/cargo-build-cleanup.sh"),
+    )
+    .expect("copy Cargo cleanup helper");
+
     let stub_bc = bin.join("bc");
     std::fs::write(
         &stub_bc,
@@ -159,6 +165,8 @@ fn benchmark_compare_without_baseline_reports_error() {
         .arg("--bench")
         .arg("synapse_counts")
         .current_dir(&work)
+        .env("CARGO_TARGET_DIR", work.join("target"))
+        .env_remove("NEAT_CARGO_CLEANUP_ROOT")
         .env("PATH", path)
         .env("HOME", &work)
         .stdin(Stdio::null())

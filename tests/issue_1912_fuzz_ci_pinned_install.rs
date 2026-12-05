@@ -34,6 +34,7 @@ impl Sandbox {
         let log = dir.path().join("commands.log");
         for rel in [
             "scripts/fuzz-ci.sh",
+            "scripts/cargo-build-cleanup.sh",
             "quality/fuzz_lockfile.sh",
             "Cargo.toml",
             "fuzz/Cargo.toml",
@@ -91,6 +92,8 @@ exit 0
             .arg(self.dir.path().join("scripts/fuzz-ci.sh"))
             .arg(max_time)
             .current_dir(self.dir.path())
+            .env("CARGO_TARGET_DIR", self.dir.path().join("target"))
+            .env_remove("NEAT_CARGO_CLEANUP_ROOT")
             .env("PATH", path)
             .output()
             .expect("run fuzz-ci.sh")
