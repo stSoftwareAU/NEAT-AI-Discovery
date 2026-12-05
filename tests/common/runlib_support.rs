@@ -140,8 +140,8 @@ pub fn link_system_tools(dir: &Path) {
     for tool in REQUIRED_TOOLS {
         std::os::unix::fs::symlink(resolve_tool(tool), dir.join(tool)).expect("link system tool");
     }
-    // Reached only on macOS, and absent on Linux — linked when present.
-    for tool in ["codesign", "install_name_tool"] {
+    // Platform fixups and either supported locking utility are linked when present.
+    for tool in ["codesign", "install_name_tool", "flock", "perl"] {
         if let Ok(out) = Command::new("bash")
             .arg("-c")
             .arg(format!("command -v {tool}"))
