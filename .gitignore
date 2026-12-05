@@ -64,3 +64,6 @@ upgrade.log
 .env
 .env.*
 # --- end Vibe Coder safety patterns ---
+
+# Owned transient Cargo output (family cleanup).
+/.rust-build-targets/
