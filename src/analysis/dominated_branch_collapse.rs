@@ -396,91 +396,19 @@ pub fn evaluate_dominated_branch_collapse(
     })
 }
 
-/// Delete a branch neuron together with every synapse touching it, but only when
-/// removing its synapse into the aggregate leaves it with no other consumers.
-///
-/// A branch neuron that still feeds other neurons keeps its incoming edges; only
-/// its edge into the collapsed aggregate is removed.
-fn remove_branch(creature: &mut CreatureJson, branch_uuid: &str, aggregate_uuid: &str) {
-    // Drop the branch → aggregate edge first.
-    creature
-        .synapses
-        .retain(|s| !(s.from_uuid == branch_uuid && s.to_uuid == aggregate_uuid));
-    // If the branch neuron now feeds nothing else, it is dangling — remove it and
-    // its incoming edges too, matching the full-collapse target.
-    let still_consumed = creature.synapses.iter().any(|s| s.from_uuid == branch_uuid);
-    if !still_consumed {
-        creature.neurons.retain(|n| n.uuid != branch_uuid);
-        creature.synapses.retain(|s| s.to_uuid != branch_uuid);
-    }
-}
-
-/// Fold a single-survivor aggregate to a pass-through: rewire the survivor to the
-/// aggregate's targets and fold the aggregate bias, then delete the aggregate.
-///
-/// A single-input MAXIMUM/MINIMUM equals its input, so for each target `T` the
-/// aggregate's contribution `w_out · (w_in · a_S + bias_agg)` is reproduced
-/// exactly by a direct `S → T` edge of weight `w_in · w_out` plus a
-/// `bias_agg · w_out` addition to `T`'s bias. Existing `S → T` edges are merged
-/// by summing weights so no duplicate edge is created.
-fn fold_passthrough(creature: &mut CreatureJson, aggregate_uuid: &str) {
-    // The lone surviving incoming edge and its weight.
-    let Some((survivor_uuid, weight_in)) = creature
-        .synapses
-        .iter()
-        .find(|s| s.to_uuid == aggregate_uuid)
-        .map(|s| (s.from_uuid.clone(), s.weight))
-    else {
-        return;
-    };
-    let bias_agg = creature
-        .neurons
-        .iter()
-        .find(|n| n.uuid == aggregate_uuid)
-        .map_or(0.0_f32, |n| n.bias);
-
-    // Snapshot the aggregate's outgoing edges before mutating the synapse list.
-    let outgoing: Vec<(String, f32)> = creature
-        .synapses
-        .iter()
-        .filter(|s| s.from_uuid == aggregate_uuid)
-        .map(|s| (s.to_uuid.clone(), s.weight))
-        .collect();
-
-    for (target_uuid, weight_out) in &outgoing {
-        // Fold the aggregate bias into the target: bias_agg × weight_out.
-        if bias_agg != 0.0 {
-            for neuron in creature
-                .neurons
-                .iter_mut()
-                .filter(|n| n.uuid == *target_uuid)
-            {
-                neuron.bias += bias_agg * weight_out;
-            }
-        }
-        let folded_weight = weight_in * weight_out;
-        // Merge into an existing survivor → target edge if present, else add one.
-        if let Some(existing) = creature
-            .synapses
-            .iter_mut()
-            .find(|s| s.from_uuid == survivor_uuid && s.to_uuid == *target_uuid)
-        {
-            existing.weight += folded_weight;
-        } else {
-            creature.synapses.push(crate::ffi_types::SynapseJson {
-                from_uuid: survivor_uuid.clone(),
-                to_uuid: target_uuid.clone(),
-                weight: folded_weight,
-                synapse_type: None,
-            });
-        }
-    }
-
-    // Remove the aggregate neuron and every synapse touching it.
-    creature.neurons.retain(|n| n.uuid != aggregate_uuid);
-    creature
-        .synapses
-        .retain(|s| s.from_uuid != aggregate_uuid && s.to_uuid != aggregate_uuid);
+fn apply_collapse(
+    creature: &mut CreatureJson,
+    aggregate_uuid: &str,
+    branch_uuids: &[String],
+    fold_to_passthrough: bool,
+) {
+    neat_compact_f32::collapse_recorded_branches_f32(
+        &mut creature.neurons,
+        &mut creature.synapses,
+        aggregate_uuid,
+        branch_uuids,
+        fold_to_passthrough,
+    );
 }
 
 /// Collapse the analytically-dominated branch(es) of a MAX/MIN aggregate behind
@@ -505,12 +433,12 @@ pub fn collapse_dominated_branch(
     if !outcome.accepted {
         return Some(outcome);
     }
-    for branch_uuid in &outcome.removed_branch_uuids {
-        remove_branch(creature, branch_uuid, aggregate_uuid);
-    }
-    if outcome.folded_to_passthrough {
-        fold_passthrough(creature, aggregate_uuid);
-    }
+    apply_collapse(
+        creature,
+        aggregate_uuid,
+        &outcome.removed_branch_uuids,
+        outcome.folded_to_passthrough,
+    );
     Some(outcome)
 }
 
@@ -730,6 +658,10 @@ mod tests {
         assert!(outcome.max_residual > COLLAPSE_GATE_TOLERANCE);
         assert_eq!(creature.neurons.len(), before.neurons.len());
         assert_eq!(creature.synapses.len(), before.synapses.len());
+        assert_eq!(
+            serde_json::to_value(&creature).unwrap(),
+            serde_json::to_value(&before).unwrap()
+        );
     }
 
     #[test]
@@ -747,7 +679,8 @@ mod tests {
 
     #[test]
     fn non_aggregate_target_returns_none() {
-        let creature = max_worked_example();
+        let mut creature = max_worked_example();
+        let before = serde_json::to_value(&creature).unwrap();
         // output-0 is IDENTITY, not a MAX/MIN aggregate.
         assert!(
             evaluate_dominated_branch_collapse(
@@ -758,6 +691,16 @@ mod tests {
             )
             .is_none()
         );
+        assert!(
+            collapse_dominated_branch(
+                &mut creature,
+                &max_records(),
+                "output-0",
+                COLLAPSE_GATE_TOLERANCE
+            )
+            .is_none()
+        );
+        assert_eq!(serde_json::to_value(&creature).unwrap(), before);
     }
 
     #[test]
@@ -796,5 +739,130 @@ mod tests {
             .find(|n| n.uuid == "output-0")
             .unwrap();
         assert!((out.bias - 6.0).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod rewrite_characterisation {
+    use super::*;
+    use crate::ffi_types::{NeuronJson, SynapseJson};
+
+    fn neuron(uuid: &str, bias: f32) -> NeuronJson {
+        NeuronJson {
+            uuid: uuid.into(),
+            neuron_type: "hidden".into(),
+            squash: "MAXIMUM".into(),
+            bias,
+        }
+    }
+    fn edge(from: &str, to: &str, weight: f32, role: Option<&str>) -> SynapseJson {
+        SynapseJson {
+            from_uuid: from.into(),
+            to_uuid: to.into(),
+            weight,
+            synapse_type: role.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn branch_deletion_is_one_level_and_keeps_other_consumers() {
+        let mut creature = CreatureJson {
+            input: 1,
+            output: 1,
+            neurons: vec![
+                neuron("ancestor", 0.0),
+                neuron("dead", 0.0),
+                neuron("shared", 0.0),
+                neuron("aggregate", 0.0),
+            ],
+            synapses: vec![
+                edge("input-0", "ancestor", 1.0, None),
+                edge("ancestor", "dead", 1.0, None),
+                edge("dead", "aggregate", 1.0, None),
+                edge("shared", "aggregate", 1.0, None),
+                edge("shared", "other", 2.0, Some("positive")),
+            ],
+        };
+        apply_collapse(&mut creature, "aggregate", &["dead".into()], false);
+        apply_collapse(&mut creature, "aggregate", &["shared".into()], false);
+        assert_eq!(
+            creature
+                .neurons
+                .iter()
+                .map(|n| n.uuid.as_str())
+                .collect::<Vec<_>>(),
+            ["ancestor", "shared", "aggregate"]
+        );
+        assert_eq!(creature.synapses.len(), 2);
+        assert_eq!(creature.synapses[0].to_uuid, "ancestor");
+        assert_eq!(
+            creature.synapses[1].synapse_type.as_deref(),
+            Some("positive")
+        );
+    }
+
+    #[test]
+    fn passthrough_bias_product_rounds_before_adding_to_target() {
+        let mut creature = CreatureJson {
+            input: 1,
+            output: 1,
+            neurons: vec![
+                neuron("aggregate", 1.000_000_1),
+                neuron("target", -1.000_000_2),
+            ],
+            synapses: vec![
+                edge("survivor", "aggregate", 1.0, None),
+                edge("aggregate", "target", 1.000_000_1, None),
+            ],
+        };
+        apply_collapse(&mut creature, "aggregate", &[], true);
+        assert_eq!(creature.neurons[0].bias.to_bits(), 0.0_f32.to_bits());
+    }
+
+    #[test]
+    fn passthrough_keeps_first_edge_role_rounds_f32_and_preserves_negative_zero() {
+        let mut creature = CreatureJson {
+            input: 1,
+            output: 1,
+            neurons: vec![
+                neuron("aggregate", 0.0),
+                neuron("target", -0.0),
+                neuron("new-target", -0.0),
+            ],
+            synapses: vec![
+                edge("survivor", "aggregate", 1.000_000_1, Some("condition")),
+                edge("ignored", "aggregate", 99.0, None),
+                edge("survivor", "target", -1.000_000_2, Some("positive")),
+                edge("survivor", "target", 7.0, Some("negative")),
+                edge("aggregate", "target", 1.000_000_1, Some("condition")),
+                edge("aggregate", "new-target", 2.0, Some("positive")),
+            ],
+        };
+        apply_collapse(&mut creature, "aggregate", &[], true);
+        assert_eq!(creature.neurons.len(), 2);
+        assert!(
+            creature
+                .neurons
+                .iter()
+                .all(|n| n.bias.to_bits() == (-0.0_f32).to_bits())
+        );
+        assert_eq!(creature.synapses.len(), 3);
+        assert_eq!(creature.synapses[0].weight.to_bits(), 0.0_f32.to_bits());
+        assert_eq!(
+            creature.synapses[0].synapse_type.as_deref(),
+            Some("positive")
+        );
+        assert_eq!(creature.synapses[1].weight, 7.0);
+        assert_eq!(
+            creature.synapses[1].synapse_type.as_deref(),
+            Some("negative")
+        );
+        assert_eq!(creature.synapses[2].from_uuid, "survivor");
+        assert_eq!(creature.synapses[2].to_uuid, "new-target");
+        assert_eq!(
+            creature.synapses[2].weight.to_bits(),
+            2.000_000_2_f32.to_bits()
+        );
+        assert_eq!(creature.synapses[2].synapse_type, None);
     }
 }

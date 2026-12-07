@@ -1,11 +1,10 @@
-# Keep `scripts/runlib.sh` byte-identical to its one home — `scripts/runlib.sh`
-# on NEAT-AI-core `Develop` (core #680 copy contract, Issue #2072).
+# Keep runlib.sh, cargo-build-cleanup.sh and family-pins.sh byte-identical
+# to their canonical NEAT-AI-core Develop copies. Behaviour changes belong
+# there; this job refreshes the copies and pushes them together.
 #
-# Behaviour changes to the canonical helper are made in NEAT-AI-core and
-# re-copied outward, never edited downstream. This job is the copy: on every
-# pull request it fetches core's `Develop` copy and, when the branch's copy
-# differs, commits the refreshed file onto the PR branch and pushes it. The push
-# re-triggers CI, so every later job sees the refreshed script.
+# Family release tags advance through bump-deps.sh, which also enforces the
+# existing external-dependency quarantine and audit policy on root/fuzz locks.
+# A moved dependency graph is tested before the sync commit is pushed.
 #
 # A fetch that fails — an unreachable raw URL, an HTTP error, an empty or
 # non-script payload — fails the job. A stale copy must never pass by looking
@@ -38,11 +37,11 @@ concurrency:
 
 jobs:
   family-sync:
-    name: Sync scripts/runlib.sh from NEAT-AI-core
+    name: Sync canonical scripts and checked family dependencies
     runs-on: ubuntu-latest
-    # A curl and a git push; 10 minutes surfaces a wedged step as a fast
-    # failure rather than tying up a runner (Issue #1287).
-    timeout-minutes: 10
+    # A moved graph needs cold compilation and the full tests; match the
+    # established quality job budget (Issue #1287).
+    timeout-minutes: 45
     # Same-repo guard, as on version-increment: a fork PR gets no push
     # credential, so the sync could only fail there.
     if: (github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
@@ -73,7 +72,7 @@ jobs:
           fetched="$(mktemp)"
           trap 'rm -f "$fetched"' EXIT
           changed=false
-          for name in runlib.sh cargo-build-cleanup.sh; do
+          for name in runlib.sh cargo-build-cleanup.sh family-pins.sh; do
             target="scripts/$name"
             url="${CANONICAL_URL%/*}/$name"
             # --fail turns any HTTP error into a non-zero exit: an unreachable
@@ -106,8 +105,45 @@ jobs:
           done
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
-      - name: Commit and push the refreshed copy
-        if: steps.sync.outputs.changed == 'true'
+      - name: Free up runner disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub runners start with ~17GB free but Rust builds can exceed this.
+          # Remove large pre-installed software we don't need to free 10-20GB.
+          echo "Disk usage before cleanup:"
+          df -h /
+          sudo rm -rf /usr/share/dotnet      # ~3GB
+          sudo rm -rf /usr/local/lib/android # ~14GB
+          sudo rm -rf /opt/ghc               # ~5GB (Haskell)
+          sudo rm -rf /opt/hostedtoolcache/CodeQL # ~1GB
+          sudo rm -rf /usr/share/swift       # ~1.5GB
+          echo "Disk usage after cleanup:"
+          df -h /
+
+      - name: Install Rust toolchain
+        uses: ./.github/actions/setup-rust
+
+      - name: Install the dependency audit gate
+        run: cargo install -q --locked --version 0.20.2 cargo-deny
+
+      - name: Refresh family pins through the existing dependency policy
+        id: pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./bump-deps.sh
+          if git diff --quiet -- Cargo.toml Cargo.lock fuzz/Cargo.toml fuzz/Cargo.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            # The refreshed graph is tested where it arrives. bump-deps already
+            # enforced external quarantine, lock integrity and cargo-deny.
+            cargo test --lib --tests --all-features -- --test-threads=2
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit and push refreshed scripts and dependencies
+        if: steps.sync.outputs.changed == 'true' || steps.pins.outputs.changed == 'true'
         env:
           HEAD_REF: ${{ github.head_ref }}
           ACTIONS_PUSH_TOKEN: ${{ secrets.ACTIONS_PUSH }}
@@ -118,8 +154,8 @@ jobs:
           REMOTE_URL="https://x-access-token:${ACTIONS_PUSH_TOKEN}@github.com/${REPOSITORY}.git"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add scripts/runlib.sh scripts/cargo-build-cleanup.sh
-          git commit -m "chore: sync scripts/runlib.sh from NEAT-AI-core Develop"
+          git add scripts/runlib.sh scripts/cargo-build-cleanup.sh scripts/family-pins.sh Cargo.toml Cargo.lock fuzz/Cargo.toml fuzz/Cargo.lock
+          git commit -m "chore: sync canonical scripts and checked family dependencies"
           # Rebase onto whatever the branch holds now: version-increment or
           # auto-format may have pushed while this job ran, and a stale parent
           # would be rejected as a non-fast-forward.

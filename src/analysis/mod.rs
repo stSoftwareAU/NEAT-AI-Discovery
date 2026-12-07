@@ -42,6 +42,7 @@ pub mod candidate_reconciliation;
 pub mod candidate_starvation;
 pub mod change_squash_gain;
 pub mod constants;
+mod core_structural_rewrite;
 pub mod cost_function_hint;
 pub mod creature_drought_alarm;
 pub mod deadline_breakdown;

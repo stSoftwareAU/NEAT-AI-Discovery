@@ -148,32 +148,6 @@ pub fn evaluate_constant_neuron_bias_fold(
     })
 }
 
-/// Apply an accepted fold in place: add each target's bias delta, then delete the
-/// neuron and all synapses touching it (Issue #1623).
-///
-/// Removes both outgoing and incoming connections so no dangling edge survives.
-fn apply_fold(creature: &mut CreatureJson, neuron_uuid: &str, folded_targets: &[FoldedTarget]) {
-    for folded in folded_targets {
-        for neuron in creature
-            .neurons
-            .iter_mut()
-            .filter(|n| n.uuid == folded.target_uuid)
-        {
-            let updated = f64::from(neuron.bias) + folded.bias_delta;
-            // Recorded biases are `f32`; the fold delta is computed in `f64` for
-            // precision and narrowed back to the network's `f32` representation.
-            #[allow(clippy::cast_possible_truncation)]
-            {
-                neuron.bias = updated as f32;
-            }
-        }
-    }
-    creature.neurons.retain(|n| n.uuid != neuron_uuid);
-    creature
-        .synapses
-        .retain(|s| s.from_uuid != neuron_uuid && s.to_uuid != neuron_uuid);
-}
-
 /// Fold a functionally-constant neuron's contribution into its targets' biases
 /// and remove it — behind the evaluate-before-accept gate (Issue #1623).
 ///
@@ -205,7 +179,12 @@ pub fn fold_and_remove_constant_neuron(
     };
 
     if outcome.accepted {
-        apply_fold(creature, neuron_uuid, &outcome.folded_targets);
+        neat_compact_f32::fold_recorded_constant_f32(
+            &mut creature.neurons,
+            &mut creature.synapses,
+            neuron_uuid,
+            outcome.constant_activation,
+        );
     }
     outcome
 }
@@ -280,6 +259,10 @@ mod tests {
         assert!(outcome.rejection_reason.is_some());
         assert_eq!(creature.neurons.len(), before.neurons.len());
         assert_eq!(creature.synapses.len(), before.synapses.len());
+        assert_eq!(
+            serde_json::to_value(&creature).unwrap(),
+            serde_json::to_value(&before).unwrap()
+        );
     }
 
     #[test]
@@ -294,5 +277,117 @@ mod tests {
         assert!(!outcome.accepted);
         assert!(outcome.rejection_reason.is_some());
         assert!(creature.neurons.iter().any(|n| n.uuid == "const"));
+    }
+}
+
+#[cfg(test)]
+mod rewrite_characterisation {
+    use super::*;
+    use crate::ffi_types::{NeuronJson, SynapseJson};
+
+    #[test]
+    fn recorded_mean_keeps_f64_precision_until_bias_write() {
+        let mut creature = CreatureJson {
+            input: 1,
+            output: 1,
+            neurons: vec![
+                NeuronJson {
+                    uuid: "source".into(),
+                    neuron_type: "hidden".into(),
+                    squash: "IDENTITY".into(),
+                    bias: 0.0,
+                },
+                NeuronJson {
+                    uuid: "target".into(),
+                    neuron_type: "output".into(),
+                    squash: "IDENTITY".into(),
+                    bias: -1.0,
+                },
+            ],
+            synapses: vec![SynapseJson {
+                from_uuid: "source".into(),
+                to_uuid: "target".into(),
+                weight: 1.0,
+                synapse_type: None,
+            }],
+        };
+        let records = vec![
+            DiscoverRecord::new(0, "source".into(), None, 1.0, vec![]),
+            DiscoverRecord::new(1, "source".into(), None, 1.0, vec![]),
+            DiscoverRecord::new(2, "source".into(), None, 1.000_000_1, vec![]),
+        ];
+        assert!(fold_and_remove_constant_neuron(&mut creature, &records, "source", 1e-6).accepted);
+        assert_eq!(
+            creature.neurons[0].bias.to_bits(),
+            (f32::EPSILON / 3.0).to_bits()
+        );
+    }
+
+    #[test]
+    fn ordered_fold_rows_round_each_bias_to_f32_and_preserve_other_metadata() {
+        let mut creature = CreatureJson {
+            input: 1,
+            output: 1,
+            neurons: vec![
+                NeuronJson {
+                    uuid: "source".into(),
+                    neuron_type: "hidden".into(),
+                    squash: "TANH".into(),
+                    bias: 0.0,
+                },
+                NeuronJson {
+                    uuid: "target".into(),
+                    neuron_type: "output".into(),
+                    squash: "IF".into(),
+                    bias: 1.0,
+                },
+                NeuronJson {
+                    uuid: "target".into(),
+                    neuron_type: "hidden".into(),
+                    squash: "IDENTITY".into(),
+                    bias: 3.0,
+                },
+            ],
+            synapses: vec![
+                SynapseJson {
+                    from_uuid: "input-0".into(),
+                    to_uuid: "source".into(),
+                    weight: 2.0,
+                    synapse_type: None,
+                },
+                SynapseJson {
+                    from_uuid: "source".into(),
+                    to_uuid: "target".into(),
+                    weight: 16_777_216.0,
+                    synapse_type: Some("positive".into()),
+                },
+                SynapseJson {
+                    from_uuid: "source".into(),
+                    to_uuid: "target".into(),
+                    weight: -16_777_216.0,
+                    synapse_type: Some("negative".into()),
+                },
+                SynapseJson {
+                    from_uuid: "input-0".into(),
+                    to_uuid: "target".into(),
+                    weight: -0.0,
+                    synapse_type: Some("condition".into()),
+                },
+            ],
+        };
+        let records = vec![DiscoverRecord::new(0, "source".into(), None, 1.0, vec![])];
+        let outcome = fold_and_remove_constant_neuron(&mut creature, &records, "source", 1e-6);
+        assert!(outcome.accepted);
+        assert_eq!(creature.neurons.len(), 2);
+        assert_eq!(creature.neurons[0].bias.to_bits(), 0.0_f32.to_bits());
+        assert_eq!(creature.neurons[1].bias.to_bits(), 4.0_f32.to_bits());
+        assert_eq!(creature.neurons[0].squash, "IF");
+        assert_eq!(creature.neurons[1].neuron_type, "hidden");
+        assert_eq!(creature.synapses.len(), 1);
+        assert_eq!(creature.synapses[0].weight.to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(
+            creature.synapses[0].synapse_type.as_deref(),
+            Some("condition")
+        );
     }
 }

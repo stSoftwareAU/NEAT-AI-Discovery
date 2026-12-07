@@ -1,5 +1,8 @@
 # PR Summary — Issue #2586: compaction migration 4F audit
 
+> Historical audit summary follows. The dated 2026-12-07 follow-up below records
+> the subsequent behaviour-preserving extraction and supersedes its no-cutover conclusion.
+
 ## Summary
 
 This PR audits Discovery's Rust discovery, removal and repair paths against the
@@ -121,3 +124,74 @@ Not done or not checked:
   `unused-ignored-advisory = "deny"` setting forces that.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+
+## Follow-up — 2026-12-07
+
+### Follow-up summary
+
+The existing constant-fold and dominated-branch mutation bodies now delegate to
+NEAT-AI-core's dependency-free `neat-compact-f32` package. Public helper signatures,
+record collection, evaluation and acceptance remain local and unchanged. The
+original audit correctly found that the then-existing f64 core primitives were
+not interchangeable; extracting the exact legacy f32 rewrites resolves that gap
+without adding a rule. Unknown external users of these public exports remain
+supported.
+
+The package is consumed through published core tag `v0.31.10` and the copied
+canonical `family-pins.sh`. Existing `bump-deps.sh` and family-sync automation
+refresh internal pins while preserving external quarantine and audit gates.
+`deny.toml` permits only the exact core git URL; other unknown git sources remain
+denied. Source-proven first-party git lock entries use the existing internal
+exemption; registry packages and lookalike URLs do not.
+
+Root and fuzz locks contain the narrowly approved serde_json 1.0.157 fix for
+RUSTSEC-2026-0649 (same remediation as core #922). The owner approved this named
+security update across the family. No active-exploitation claim, advisory ignore or
+permanent quarantine change is introduced. The existing dependency policy also
+refreshes eligible ancillary packages after its normal 24-hour gate; the final
+resolved graph is tested together.
+
+### Follow-up evidence
+
+- Five characterisation cases passed against the original Discovery mutations
+  and the extracted core implementation. Four injected rewrite faults were
+  detected, and the restored tests pass.
+- The actual adapter passes 14 branch-collapse tests, five constant-fold tests,
+  and the actual `NeuronJson` midpoint regression with serde_json 1.0.157.
+- A direct core dependency changes midpoint input from f32 bits `0x3f800000` to
+  `0x3f800001` through feature unification. The dependency-free package preserves
+  Discovery's parser contract; enabling the feature intentionally fails core's
+  isolated consumer regression. Core retains its mandatory float_roundtrip.
+- Nineteen shell/quarantine tests pass, including real canonical-helper pin
+  refresh through bump-deps, offline preservation, and malicious URL lookalikes.
+  A cargo-deny metadata probe accepts the exact core source and rejects a
+  third-party git source without network access.
+- Published-tag validation completed every local quality stage: audit, build,
+  lint, type checks, 6,903 passing tests, strict documentation and release build.
+  The five ignored tests are the existing opt-in Issue #612 GPU stress tests;
+  no ignore was added. The 31 focused workflow/quarantine contracts also pass.
+- This was not one uninterrupted green `./quality.sh` invocation. The default
+  run exhausted the workspace disk while linking 327 integration binaries.
+  The rerun used only `CARGO_PROFILE_DEV_DEBUG=0` and
+  `CARGO_PROFILE_TEST_DEBUG=0` to omit local debug symbols, with jobs set to one
+  and incremental compilation disabled. Debug assertions, overflow checks,
+  optimisation, features and test coverage were unchanged; a controlled profile
+  probe verified assertion and overflow behaviour. Remote CI keeps its default
+  profiles and the existing runner disk-cleanup pattern.
+- The complete test run then exposed four pre-existing public documentation
+  links to the private `GpuInitPermit::run_driver_step` method. Replacing only
+  their link markup with inline code fixed strict rustdoc; the exact remaining
+  documentation and release stages passed afterwards. Executable code was
+  unchanged after the complete test run. No warning suppression or visibility
+  change was introduced.
+- The audit passed with repository-pinned cargo-deny 0.20.2 and the unchanged
+  existing chrono advisory exception. The workflow passes actionlint; normal
+  maintainer review and fresh actual-head remote CI remain required.
+
+### Follow-up test plan
+
+Run the existing full `./quality.sh` against the published package pin, including
+all candidate/FFI and shell-policy tests. Keep rejection/no-op snapshots, exact
+f32 arithmetic and metadata fixtures, and the actual JSON midpoint regression.
+Observe required remote CI and maintainer review before merging.
