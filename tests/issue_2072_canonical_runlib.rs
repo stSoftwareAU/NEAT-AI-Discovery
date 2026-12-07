@@ -428,13 +428,13 @@ const FAMILY_SYNC: &str = include_str!("../.github/workflows/family-sync.yml");
 #[test]
 fn family_sync_fetches_the_canonical_copy_from_neat_ai_core_develop() {
     for required in [
-        "for name in runlib.sh cargo-build-cleanup.sh; do",
+        "for name in runlib.sh cargo-build-cleanup.sh family-pins.sh; do",
         "target=\"scripts/$name\"",
         "url=\"${CANONICAL_URL%/*}/$name\"",
     ] {
         assert!(
             FAMILY_SYNC.contains(required),
-            "family-sync must fetch and compare both canonical helpers: {required}"
+            "family-sync must fetch and compare all three canonical helpers: {required}"
         );
     }
     assert!(
@@ -488,8 +488,22 @@ fn family_sync_fails_the_job_when_the_canonical_copy_cannot_be_fetched() {
 #[test]
 fn family_sync_commits_and_pushes_the_refreshed_copy() {
     assert!(
-        FAMILY_SYNC
-            .contains("git commit -m \"chore: sync scripts/runlib.sh from NEAT-AI-core Develop\""),
+        FAMILY_SYNC.contains("git add scripts/runlib.sh scripts/cargo-build-cleanup.sh scripts/family-pins.sh Cargo.toml Cargo.lock fuzz/Cargo.toml fuzz/Cargo.lock"),
+        "family-sync must commit canonical helpers and both checked dependency graphs together"
+    );
+    for required in [
+        "./bump-deps.sh",
+        "cargo test --lib --tests --all-features -- --test-threads=2",
+    ] {
+        assert!(
+            FAMILY_SYNC.contains(required),
+            "family-sync must retain the dependency and full-test gates: {required}"
+        );
+    }
+    assert!(
+        FAMILY_SYNC.contains(
+            "git commit -m \"chore: sync canonical scripts and checked family dependencies\""
+        ),
         "family-sync must commit the refreshed copy"
     );
     assert!(

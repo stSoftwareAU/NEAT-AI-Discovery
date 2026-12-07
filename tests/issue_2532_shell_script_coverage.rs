@@ -531,7 +531,14 @@ fn bump_cli_help_config_and_invalid_options_are_reported() {
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("VIBE_BUMP_QUARANTINE_HOURS"));
     let internal = run_bump(&["--list-internal-deps"], None);
     assert!(internal.status.success());
-    assert!(String::from_utf8_lossy(&internal.stdout).contains("0 internal deps"));
+    let internal_text = String::from_utf8_lossy(&internal.stdout);
+    assert!(internal_text.contains("Internal deps (stSoftwareAU/*):"));
+    assert!(
+        internal_text.contains(
+            "neat-compact-f32 = { git = \"https://github.com/stSoftwareAU/NEAT-AI-core\""
+        )
+    );
+    assert!(!internal_text.contains("0 internal deps"));
 }
 
 #[test]
@@ -1253,4 +1260,124 @@ fn benchmark_compare_mode_delegates_with_validated_threshold() {
             .trim(),
         "--threshold 12"
     );
+}
+
+#[test]
+fn internal_git_lock_entries_are_exempt_but_lookalikes_and_registry_are_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lock = tmp.path().join("Cargo.lock");
+    let mut contents = String::from("version = 4\n");
+    for (name, source) in [
+        (
+            "core",
+            "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.31.2#123",
+        ),
+        (
+            "registry",
+            "registry+https://github.com/rust-lang/crates.io-index",
+        ),
+        (
+            "wrong_host",
+            "git+https://github.com.evil/stSoftwareAU/NEAT-AI-core?tag=v1#123",
+        ),
+        (
+            "wrong_owner",
+            "git+https://github.com/stSoftwareAU-evil/NEAT-AI-core?tag=v1#123",
+        ),
+        (
+            "nested_path",
+            "git+https://github.com/evil/stSoftwareAU/NEAT-AI-core?tag=v1#123",
+        ),
+        (
+            "third_party",
+            "git+https://github.com/other/repo?tag=v1#123",
+        ),
+    ] {
+        contents.push_str(&format!(
+            "\n[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nsource = \"{source}\"\n"
+        ));
+    }
+    fs::write(&lock, contents).unwrap();
+    let output = source_bump(
+        &format!("bump_deps::extract_lock_versions '{}'", lock.display()),
+        None,
+        None,
+    );
+    assert!(output.status.success());
+    let result = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        result,
+        "registry\t1.0.0\nwrong_host\t1.0.0\nwrong_owner\t1.0.0\nnested_path\t1.0.0\nthird_party\t1.0.0\n"
+    );
+}
+
+#[test]
+fn family_refresh_moves_the_manifest_to_the_latest_published_tag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(project.join("scripts")).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    fs::copy(
+        root().join("scripts/family-pins.sh"),
+        project.join("scripts/family-pins.sh"),
+    )
+    .unwrap();
+    let manifest = project.join("Cargo.toml");
+    fs::write(&manifest, "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n[dependencies]\nneat-core = { git = \"https://github.com/stSoftwareAU/NEAT-AI-core\", tag = \"v0.31.2\" }\n").unwrap();
+    fs::copy(root().join("bump-deps.sh"), project.join("bump-deps.sh")).unwrap();
+    fs::write(project.join("Cargo.lock"), "version = 4\n[[package]]\nname = \"neat-core\"\nversion = \"0.31.2\"\nsource = \"git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.31.2#abc\"\n").unwrap();
+    write_executable(
+        &bin.join("git"),
+        r#"#!/bin/bash
+if [[ "$1" == ls-remote ]]; then
+  printf '%s\n' 'abc refs/tags/v0.31.2' 'def refs/tags/v0.31.3' 'ghi refs/tags/v0.32.0-rc1'
+else
+  exit 1
+fi
+"#,
+    );
+    write_executable(
+        &bin.join("cargo"),
+        r#"#!/bin/bash
+if [[ "$1" == update ]]; then sed -i 's/0.31.2/0.31.3/g' Cargo.lock; fi
+exit 0
+"#,
+    );
+    write_executable(&bin.join("cargo-deny"), "#!/bin/bash\nexit 0\n");
+    let run = |args: &[&str]| {
+        Command::new("bash")
+            .arg(project.join("bump-deps.sh"))
+            .args(args)
+            .current_dir(&project)
+            // bump-deps sources HOME/.cargo/env; a runner's file must not
+            // prepend real Cargo ahead of this fixture's fake commands.
+            .env("HOME", tmp.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("BUMP_DEPS_TEST_FIXTURE", tmp.path().join("fixtures"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let offline = run(&["--no-network"]);
+    assert!(
+        offline.status.success(),
+        "{}",
+        String::from_utf8_lossy(&offline.stderr)
+    );
+    assert!(
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .contains("tag = \"v0.31.2\"")
+    );
+    let output = run(&[]);
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let actual = fs::read_to_string(manifest).unwrap();
+    assert!(actual.contains("tag = \"v0.31.3\""), "{actual}");
+    assert!(!actual.contains("0.32.0-rc1"));
 }

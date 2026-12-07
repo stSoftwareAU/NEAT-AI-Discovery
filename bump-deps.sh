@@ -244,7 +244,7 @@ bump_deps::compute_changed_deps() {
 }
 
 # bump_deps::extract_lock_versions LOCKFILE
-# Print `name<TAB>version` for every [[package]] entry in LOCKFILE — direct
+# Print `name<TAB>version` for external [[package]] entries in LOCKFILE — direct
 # and transitive alike. The manifest gate only sees top-level requirement
 # strings, so this is the only view that covers the resolved graph an
 # attacker actually pivots through (Issue #1865).
@@ -254,20 +254,26 @@ bump_deps::extract_lock_versions() {
         return 0
     fi
     awk '
-        /^\[\[package\]\]/ { in_pkg = 1; name = ""; next }
-        /^\[/ { in_pkg = 0; name = ""; next }
-        in_pkg && /^name[[:space:]]*=/ {
+        function emit() {
+            # Only source-proven first-party GitHub repositories bypass the
+            # external publication-age gate. Similar hosts/owners do not.
+            if (name != "" && version != "" &&
+                source !~ /^git[+]https:\/\/github[.]com\/stSoftwareAU\/[A-Za-z0-9_.-]+([?][^#]*)?#[A-Fa-f0-9]+$/) {
+                printf "%s\t%s\n", name, version
+            }
+            name = ""; version = ""; source = ""
+        }
+        /^\[\[package\]\]/ { emit(); in_pkg = 1; next }
+        /^\[/ { emit(); in_pkg = 0; next }
+        in_pkg && /^(name|version|source)[[:space:]]*=/ {
             if (match($0, /"[^"]+"/)) {
-                name = substr($0, RSTART + 1, RLENGTH - 2)
+                value = substr($0, RSTART + 1, RLENGTH - 2)
+                if ($0 ~ /^name[[:space:]]*=/) name = value
+                else if ($0 ~ /^version[[:space:]]*=/) version = value
+                else source = value
             }
-            next
         }
-        in_pkg && /^version[[:space:]]*=/ {
-            if (name != "" && match($0, /"[^"]+"/)) {
-                printf "%s\t%s\n", name, substr($0, RSTART + 1, RLENGTH - 2)
-            }
-            next
-        }
+        END { emit() }
     ' "$lockfile"
 }
 
@@ -908,6 +914,13 @@ bump_deps::refresh_fuzz_lock_in() {
     return 0
 }
 
+# Advance immutable family release tags through the shared canonical helper.
+# The caller snapshots locks first and applies the existing external quarantine
+# and audit gates afterwards; no external dependency bypass is introduced.
+bump_deps::refresh_family_pins() {
+    (cd "$1" && ./scripts/family-pins.sh)
+}
+
 # When sourced by the test suite we stop before parsing arguments / running.
 if [[ "${BUMP_DEPS_SOURCE_ONLY:-0}" == "1" ]]; then
     # shellcheck disable=SC2317  # `exit 0` is the fallback when not sourced.
@@ -1095,11 +1108,8 @@ if [[ -n "$INTERNAL_DEPS" ]]; then
     INTERNAL_COUNT=$(printf "%s\n" "$INTERNAL_DEPS" | wc -l | tr -d ' ')
     echo "📦 Internal deps detected: $INTERNAL_COUNT (advance immediately, no quarantine)"
     echo "$INTERNAL_DEPS"
-    if [[ "$DRY_RUN" -eq 0 ]]; then
-        # Internal deps are git pins — refresh by running `cargo update -p <name>`
-        # for each, but the dep name parsing is not implemented (none in this repo).
-        # Document the no-op so a reviewer can spot if this branch is ever taken.
-        echo "   NOTE: internal-dep refresh path not exercised by this repo; relies on cargo update below."
+    if [[ "$DRY_RUN" -eq 0 && "$NO_NETWORK" -eq 0 ]]; then
+        bump_deps::refresh_family_pins "$PROJECT_ROOT"
     fi
 else
     echo "📦 Internal deps: none (no stSoftwareAU/* git deps in Cargo.toml)"

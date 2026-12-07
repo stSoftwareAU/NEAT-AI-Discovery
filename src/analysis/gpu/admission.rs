@@ -10,7 +10,7 @@
 //! are refused after closure.
 //!
 //! A permit is only a reservation. Each driver step runs inside
-//! [`GpuInitPermit::run_driver_step`], which registers the entire operation
+//! `GpuInitPermit::run_driver_step`, which registers the entire operation
 //! under the same short mutex as closure. New registrations are refused
 //! after closure is requested. Closure is confirmed only when no registered
 //! step remains active. An in-process driver operation cannot be aborted.
@@ -83,7 +83,7 @@ impl GpuAdmissionRefusal {
 }
 
 /// A native driver step that must be admitted by
-/// [`GpuInitPermit::run_driver_step`] immediately before it runs.
+/// `GpuInitPermit::run_driver_step` immediately before it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriverStage {
     /// `wgpu::Instance::new`.
@@ -548,7 +548,7 @@ impl RefusalSlot {
 /// Proof of admission; hold it until native initialisation has finished.
 ///
 /// It reserves the right to *attempt* initialisation. Each native driver step
-/// must still call [`Self::run_driver_step`] immediately before it runs.
+/// must still call `Self::run_driver_step` immediately before it runs.
 #[derive(Debug)]
 pub struct GpuInitPermit {
     lifecycle: Option<Arc<LifecycleEntry>>,
@@ -556,7 +556,7 @@ pub struct GpuInitPermit {
 }
 
 impl GpuInitPermit {
-    /// Handle to the refusal recorded by [`Self::run_driver_step`]; clone it
+    /// Handle to the refusal recorded by `Self::run_driver_step`; clone it
     /// before the permit moves into a probe thread.
     pub fn refusal_slot(&self) -> RefusalSlot {
         self.refusal.clone()
