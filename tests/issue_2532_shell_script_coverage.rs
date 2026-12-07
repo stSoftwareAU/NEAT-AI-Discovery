@@ -1350,6 +1350,9 @@ exit 0
             .arg(project.join("bump-deps.sh"))
             .args(args)
             .current_dir(&project)
+            // bump-deps sources HOME/.cargo/env; a runner's file must not
+            // prepend real Cargo ahead of this fixture's fake commands.
+            .env("HOME", tmp.path())
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("BUMP_DEPS_TEST_FIXTURE", tmp.path().join("fixtures"))
             .stdin(Stdio::null())

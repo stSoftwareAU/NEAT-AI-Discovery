@@ -185,6 +185,12 @@ resolved graph is tested together.
   documentation and release stages passed afterwards. Executable code was
   unchanged after the complete test run. No warning suppression or visibility
   change was introduced.
+- Remote coverage exposed host Cargo startup-file leakage into the family-pin
+  fixture. Its child process now uses the fixture's temporary home directory.
+  The old test failed deterministically with a hostile parent `.cargo/env`;
+  the corrected test and all 31 contracts pass under that setup without
+  weakening any pin, lockfile or quarantine assertion. Production code and
+  workflows are unchanged by this test-isolation correction.
 - The audit passed with repository-pinned cargo-deny 0.20.2 and the unchanged
   existing chrono advisory exception. The workflow passes actionlint; normal
   maintainer review and fresh actual-head remote CI remain required.
