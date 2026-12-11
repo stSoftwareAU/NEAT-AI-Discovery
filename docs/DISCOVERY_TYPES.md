@@ -1963,24 +1963,27 @@ error.
 
 **How it works**:
 
-1. For each existing synapse targeting a focus neuron, Rust evaluates the
-   synapse using GPU-accelerated batch processing.
-2. The GPU shader (`harmful.wgsl`) counts samples where the synapse contribution
-   (activation × weight) has the **same sign** as the error (harmful) versus
-   **opposite sign** (helpful).
-3. A synapse is considered harmful when removing it would improve the score:
-   `expected_improvement = (harmful_count - helpful_count) / total_count > 0`
-4. Only synapses with positive expected improvement are returned in
-   `harmful_synapses`.
+1. For each existing synapse targeting a focus neuron, Rust builds the
+   source activation / target error sample pairs from the recorded data.
+2. The removal is scored by the shared loss-aware scorer
+   (`compute_synapse_removal_gain`, Issue #2597): the owner
+   `compute_synapse_improvement_and_count` called with the synapse weight
+   negated, so the predicted gain is a loss reduction in the same units and
+   sign as helpful-synapse additions.
+3. A synapse is proposed for removal only when the predicted reduction is
+   positive. `expected_creature_error_reduction`, `improved_count`,
+   `total_count` and `improvement_magnitude_ratio` all come from the owner's
+   result.
+4. Near-zero gains are dropped by the existing
+   `apply_min_expected_gain_floor_for_synapses` floor — no separate
+   threshold or environment variable.
 
 **Detection criteria**:
 
-1. **Same-sign contribution**: The synapse's contribution (source_activation ×
-   weight) has the same sign as the target neuron's error on a significant
-   fraction of samples.
-2. **Positive expected improvement**: The proportion of harmful samples exceeds
-   the proportion of helpful samples.
-3. **Minimum samples**: At least one sample must exist for evaluation.
+1. **Positive predicted loss reduction**: removing the synapse lowers the
+   squared residual sum over the recorded samples (under the `target −
+   output` residual contract of `docs/COST_FUNCTION_NOTES.md`).
+2. **Minimum samples**: At least one sample must exist for evaluation.
 
 **Issue #416 Fix**: Previously, all existing synapses were returned in
 `harmful_synapses` regardless of whether they were actually harmful. This
@@ -1989,7 +1992,18 @@ included, which NEAT-AI correctly filtered out on its side. The fix adds a
 threshold check (`neuron_error_improvement > 0.0`) to only include truly
 harmful synapses.
 
-**Current status**: 🟢 Active (Issue #416 fixed)
+**Issue #2597**: The decision previously used the GPU shader sign vote
+(`(harmful_count − helpful_count) / total_count > 0`). The #2596 study
+measured that vote against the #2595 ablation reference: it disagreed with
+the real loss change on every fixture (it read the residual with the sign
+inverted from the recorded `target − output` contract). The vote is gone
+from the decision path; the scorer agrees with the ablation reference on
+9 of 10 fixtures, with the one disagreement being a gain below f32 record
+precision (see `docs/analysis/removal-ablation-ranking-2593.md`). Removal
+candidates no longer receive the add-synapse failure-cache correction: a
+failed addition is not evidence that a removal will fail.
+
+**Current status**: 🟢 Active (Issue #416 fixed, Issue #2597 applied)
 
 **Output**: Emitted as `harmfulSynapses` in the analysis result with
 `removeSynapse` operations.

@@ -197,6 +197,7 @@ propagates through the averaging step.
 | Site | Operation | Class | MSE | MAE | MAPE | MSLE | HINGE | CE | CAT_ERR |
 |------|-----------|-------|-----|-----|------|------|-------|----|---------|
 | `synapse/target_analysis/mod.rs::analyse_single_target` | filter finite, copy | RESIDUAL | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
+| `synapse/target_analysis/evaluation.rs::process_harmful_batch_from_prepared` | removal gain = `Σ e²` baseline vs `Σ (e + w·a)²` post-removal, via `compute_synapse_removal_gain` (Issue #2597) | SQUARED | ✅ | ⚠️ | ⚠️ | ⚠️ | ⚠️ | ✅ | ⚠️ |
 | `synapse/post_processing.rs::compute_neuron_error_sq_map` | `Σ e²` per target neuron | SQUARED | ✅ | ⚠️ | ⚠️ | ⚠️ | ⚠️ | ✅ | ❌ |
 
 ### 3.5 `src/analysis/neuron/`
