@@ -80,7 +80,7 @@ pub(crate) use scoring::upsert_candidate;
 // Public re-exports for benchmark access (Issue #1006)
 pub use scoring::{
     compute_activation_improvement_and_count, compute_relu_improvement_and_count,
-    compute_synapse_improvement_and_count,
+    compute_synapse_improvement_and_count, compute_synapse_removal_gain,
 };
 
 #[cfg(test)]

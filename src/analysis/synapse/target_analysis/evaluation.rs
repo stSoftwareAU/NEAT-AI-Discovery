@@ -19,6 +19,7 @@ use crate::analysis::scoring::weights::{
     MAX_OUTGOING_WEIGHT, calculate_optimal_outgoing_weight, clamp_weight_update_delta,
 };
 use crate::analysis::shared::TimingScope;
+use crate::analysis::utils::deadline_passed;
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -26,7 +27,9 @@ use super::statistics::PreparedHarmfulWork;
 use super::{HelpfulWork, TargetAnalysisContext, TargetAnalysisResults};
 
 use crate::analysis::diagnostics::mcmc_diagnostics::CandidateType;
-use crate::analysis::synapse::scoring::compute_synapse_improvement_and_count;
+use crate::analysis::synapse::scoring::{
+    compute_synapse_improvement_and_count, compute_synapse_removal_gain,
+};
 
 /// Issue #568: Submit helpful GPU work non-blocking.
 ///
@@ -655,7 +658,14 @@ pub(crate) fn collect_and_process_helpful_results(
     Ok(())
 }
 
-/// Issue #568: Process pre-built harmful samples via GPU evaluation.
+/// Issue #568: Process pre-built harmful samples.
+///
+/// Issue #2597: the removal decision moved from the GPU sign vote to the
+/// shared loss-aware scorer ([`compute_synapse_removal_gain`]), so removal
+/// candidates are proposed and ranked by predicted loss reduction in the
+/// same units and sign as additions. The GPU batch is still submitted so the
+/// shader stays exercised (its deletion is #2598), but its vote stats no
+/// longer feed any decision below.
 pub(crate) fn process_harmful_batch_from_prepared(
     target_uuid: &str,
     harmful_work: &[PreparedHarmfulWork<'_>],
@@ -665,26 +675,35 @@ pub(crate) fn process_harmful_batch_from_prepared(
     results: &mut TargetAnalysisResults,
 ) -> Result<()> {
     // Issue #1548: share samples with the GPU queue via an Arc refcount clone
-    // instead of deep-copying each sample Vec for queue ownership. The CPU
-    // still reads `work.samples` when building candidates below.
+    // instead of deep-copying each sample Vec for queue ownership.
     let batch_input: Vec<(Arc<Vec<HelpfulSample>>, f32)> = harmful_work
         .iter()
         .map(|w| (Arc::clone(&w.samples), w.weight))
         .collect();
 
-    let batch_stats = {
+    // Issue #2598 deletes the unreferenced GPU sign-vote plumbing; until then
+    // the batch stays submitted so the shader keeps being exercised, but its
+    // stats are no longer read by any production decision.
+    let _batch_stats = {
         let _timing = TimingScope::shader(&ctx.timing_collector, "harmful");
         gpu.evaluate_harmful_batch(batch_input, &ctx.deadline)?
     };
 
-    let mut harmful_candidates = Vec::with_capacity(batch_stats.len());
+    let mut harmful_candidates = Vec::with_capacity(harmful_work.len());
     let target_stats = cache
         .get(target_uuid)
         .ok()
         .and_then(|records| NeuronStats::from_records(records.as_ref()))
         .map(|s| s.to_json());
 
-    for (work, stats) in harmful_work.iter().zip(batch_stats.iter()) {
+    let target_squash = ctx.neuron_squash_map.get(target_uuid).copied();
+
+    for work in harmful_work {
+        // Issue #2597: respect the analysis deadline between synapses, in
+        // addition to the per-target deadline check in the caller.
+        if deadline_passed(&ctx.deadline) {
+            break;
+        }
         // Issue #1164: harmful (synapse-removal) candidates intentionally do
         // not consult or update the within-batch failure tracker. The tracker
         // gates additive (helpful synapse / neuron) candidates that target
@@ -697,8 +716,19 @@ pub(crate) fn process_harmful_batch_from_prepared(
             continue;
         }
 
-        let neuron_error_improvement =
-            (stats.harmful_count as f32 - stats.helpful_count as f32) / total_count as f32;
+        // Issue #2597: the removal decision is the shared loss-aware scorer
+        // called with the weight negated — the single loss formula, in the
+        // same units and sign as helpful-synapse additions. The sign vote is
+        // gone from the decision path entirely (no fallback, no min/max of
+        // the two rules).
+        let baseline_error_sq: f32 = work.samples.iter().map(|s| s.avg_error * s.avg_error).sum();
+        let (neuron_error_improvement, improved_count, _worsened, _total, magnitude_ratio) =
+            compute_synapse_removal_gain(
+                &work.samples,
+                work.weight,
+                baseline_error_sq,
+                target_squash,
+            );
 
         if neuron_error_improvement <= 0.0 {
             continue;
@@ -715,11 +745,12 @@ pub(crate) fn process_harmful_batch_from_prepared(
             target_neuron_impact: 1.0,
             expected_creature_error_reduction: neuron_error_improvement,
             expected_creature_score_gain: neuron_error_improvement,
-            improved_count: stats.harmful_count,
+            improved_count,
             total_count,
-            // Issue #1161: harmful path has no per-sample magnitude data, fall back to legacy
-            // (binary-only) discounting via `None`.
-            improvement_magnitude_ratio: None,
+            // Issue #2597: the owner returns per-sample magnitude data, so
+            // the harmful path uses it for pessimism discounting like the
+            // helpful path does.
+            improvement_magnitude_ratio: Some(magnitude_ratio),
             target_neuron_stats: target_stats,
             prediction_confidence: confidence_metrics.prediction_confidence,
             expected_score_gain_confidence_interval: confidence_metrics

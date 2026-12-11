@@ -47,6 +47,7 @@ flowchart LR
 | [`neuron-ranking-score-1924.md`](neuron-ranking-score-1924.md) — the reliability-weighted add-neuron rank score | #1924 | 2026-08-02 | **Current** |
 | [`module-skip-attribution-1925.md`](module-skip-attribution-1925.md) — why a barren run proposed nothing | #1925 | 2026-08-02 | **Current** |
 | [`compaction-convergence-audit-2586.md`](compaction-convergence-audit-2586.md) — Discovery compaction paths audited against the shared core `compact_creature` API | #2586 | 2026-12-07 | **Current — f32 extraction follow-up** |
+| [`removal-ablation-ranking-2593.md`](removal-ablation-ranking-2593.md) — the sign vote, the negated-weight scorer and the ablation reference compared on the removal fixtures | #2593 | 2026-12-11 | **Current** — the vote was retired by #2597 and the opposing detector moved to the scorer in #2599 |
 
 ## Related `docs/`-level audits
 

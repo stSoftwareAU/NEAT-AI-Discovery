@@ -1,46 +1,43 @@
 //! Opposing synapse detection module (Issue #360).
 //!
-//! Identifies synapses whose contribution consistently works against error reduction.
-//! When a synapse's activation–error correlation is strongly positive (meaning the
-//! synapse increases the output when the error is already positive, or decreases it
-//! when the error is already negative), the synapse is actively hindering performance.
+//! Identifies synapses whose contribution consistently works against error
+//! reduction: under the recorded `target − output` residual, a synapse is
+//! harmful when its contribution (`weight × source_activation`) has the
+//! opposite sign from the target's error.
 //!
-//! See `docs/DISCOVERY_TYPES.md` § "Opposing Synapse Detection" for full documentation.
-//!
-//! ## Detection Criteria
-//!
-//! A synapse is "opposing" if:
-//! 1. **Positive contribution–error correlation**: The Pearson correlation between
-//!    `weight × source_activation` and the target neuron's error is strongly positive
-//!    (≥ threshold).
-//! 2. **Meaningful contribution**: The synapse has a non-negligible mean absolute
-//!    contribution (distinguishing from dormant synapses).
-//! 3. **Sufficient samples**: Enough recorded samples for statistical reliability.
+//! Issue #2599: the detection decision comes from the shared loss-aware
+//! scorer ([`compute_synapse_removal_gain`], the single owner added in
+//! #2597) — the same units and sign as the harmful-synapse path. The old
+//! positive contribution–error correlation rule and the `harm_score × 0.05`
+//! estimate are gone. The minimum-sample and minimum-contribution screens
+//! remain as *eligibility* gates (they decide whether a synapse is analysed,
+//! not which direction is recommended); the Pearson correlation is kept only
+//! as a reported diagnostic field.
 //!
 //! ## Recommended Actions
 //!
-//! When an opposing synapse is detected, we recommend:
-//! 1. **Remove the synapse**: If the opposition is strong, removing the synapse eliminates
-//!    the harmful contribution.
-//! 2. **Flip the weight sign**: If the synapse carries useful magnitude but wrong direction,
-//!    negating the weight may help.
+//! 1. **Remove the synapse**: when the owner predicts a positive gain for
+//!    removing it that is at least the predicted gain of flipping it.
+//! 2. **Flip the weight sign**: when the owner predicts a larger positive
+//!    gain for the flip. Flipping `w → −w` changes the target's input by
+//!    `−2·w·act` relative to today (remove `+w·act`, add `−w·act`), which
+//!    the owner models as removing a synapse of weight `2w`.
 //!
-//! These are emitted as `CoordinatedStructuralCandidateJson` with `RemoveSynapse` or
-//! `SetWeight` operations.
+//! Emitted as `CoordinatedStructuralCandidateJson` with `RemoveSynapse` or
+//! `SetWeight` operations. See `docs/DISCOVERY_TYPES.md` § "Opposing Synapse
+//! Detection" for full documentation.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use std::collections::HashMap;
 
 use super::helpers::build_record_map;
+use crate::analysis::samples::HelpfulSample;
+use crate::analysis::synapse::scoring::compute_synapse_removal_gain;
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
 
 // MIN_SAMPLES_FOR_OPPOSING moved to constants.rs (Issue #424)
 use crate::analysis::constants::MIN_DISCOVERY_SAMPLE_COUNT as MIN_SAMPLES_FOR_OPPOSING;
-
-/// Minimum Pearson correlation between synapse contribution and error
-/// to consider the synapse opposing.
-const MIN_OPPOSING_CORRELATION: f32 = 0.3;
 
 /// Minimum mean absolute contribution for the synapse to be considered
 /// non-dormant (dormant synapses are handled separately).
@@ -56,6 +53,7 @@ pub struct OpposingSynapseCandidate {
     /// Current weight of the synapse.
     pub weight: f32,
     /// Pearson correlation between synapse contribution and target error.
+    /// Diagnostic only (Issue #2599) — it no longer gates detection.
     pub contribution_error_correlation: f32,
     /// Mean absolute contribution of the synapse.
     pub mean_abs_contribution: f32,
@@ -63,7 +61,8 @@ pub struct OpposingSynapseCandidate {
     pub sample_count: usize,
     /// Whether removing the synapse is recommended (vs. flipping weight).
     pub recommend_removal: bool,
-    /// Estimated creature score improvement from fixing this synapse.
+    /// Estimated creature score improvement from fixing this synapse —
+    /// the shared scorer's predicted gain of the recommended edit.
     pub estimated_improvement: f32,
 }
 
@@ -122,46 +121,97 @@ pub fn detect_opposing_synapses(
             continue;
         };
 
-        // Compute synapse contribution and correlate with target error
+        // Build the scorer's samples exactly like the harmful path
+        // (`TargetMap::from_records` semantics: the mean of the target's
+        // finite errors per obs), plus the contribution/error series for the
+        // diagnostic correlation and the contribution screen.
+        let mut samples: Vec<HelpfulSample> = Vec::new();
         let mut contributions: Vec<f32> = Vec::new();
         let mut errors: Vec<f32> = Vec::new();
 
         for source_record in *source_records {
-            let contribution = synapse.weight * source_record.activation;
-
-            if let Some(target_record) = target_obs_map.get(&source_record.obs_index)
-                && let Some(&error) = target_record.errors.first()
-            {
-                contributions.push(contribution);
-                errors.push(error);
+            if !source_record.activation.is_finite() {
+                continue;
             }
+            let Some(target_record) = target_obs_map.get(&source_record.obs_index) else {
+                continue;
+            };
+            if target_record.errors.is_empty() || !target_record.activation.is_finite() {
+                continue;
+            }
+            let mut sum = 0.0f32;
+            let mut count = 0;
+            for error in &target_record.errors {
+                if error.is_finite() {
+                    sum += *error;
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                continue;
+            }
+            let avg_error = sum / count as f32;
+            if !avg_error.is_finite() {
+                continue;
+            }
+            let contribution = synapse.weight * source_record.activation;
+            samples.push(HelpfulSample {
+                activation: source_record.activation,
+                avg_error,
+                target_value: target_record.value,
+                target_activation: Some(target_record.activation),
+            });
+            contributions.push(contribution);
+            errors.push(avg_error);
         }
 
-        if contributions.len() < MIN_SAMPLES_FOR_OPPOSING {
+        if samples.len() < MIN_SAMPLES_FOR_OPPOSING {
             continue;
         }
 
-        // Compute mean absolute contribution
-        let n = contributions.len() as f32;
+        // Mean absolute contribution screen (dormant synapses are handled
+        // elsewhere). Eligibility only — it does not pick a direction.
+        let n = samples.len() as f32;
         let mean_abs_contribution: f32 = contributions.iter().map(|c| c.abs()).sum::<f32>() / n;
 
         if mean_abs_contribution < MIN_CONTRIBUTION_FOR_OPPOSING {
             continue;
         }
 
-        // Compute Pearson correlation between contributions and errors
+        // Diagnostic only (Issue #2599): kept for reporting, not gating.
         let correlation = pearson_correlation(&contributions, &errors);
 
-        if correlation < MIN_OPPOSING_CORRELATION {
-            continue;
-        }
+        // Issue #2599: the shared loss-aware owner decides. Flipping
+        // `w → −w` changes the target input by `−2·w·act`, so the flip gain
+        // is the owner's removal prediction for a synapse of weight `2w`.
+        let baseline_error_sq: f32 = samples.iter().map(|s| s.avg_error * s.avg_error).sum();
+        let target_squash = creature
+            .neurons
+            .iter()
+            .find(|n| n.uuid == synapse.to_uuid)
+            .map(|n| n.squash.as_str());
 
-        // Higher correlation and higher contribution = more harmful
-        let harm_score = correlation * mean_abs_contribution;
-        let estimated_improvement = harm_score * 0.05;
+        let (removal_gain, _, _, _, _) = compute_synapse_removal_gain(
+            &samples,
+            synapse.weight,
+            baseline_error_sq,
+            target_squash,
+        );
+        let (flip_gain, _, _, _, _) = compute_synapse_removal_gain(
+            &samples,
+            2.0 * synapse.weight,
+            baseline_error_sq,
+            target_squash,
+        );
 
-        // Recommend removal if correlation is very strong; otherwise flip the weight
-        let recommend_removal = correlation > 0.5;
+        let (recommend_removal, estimated_improvement) =
+            if removal_gain > 0.0 && removal_gain >= flip_gain {
+                (true, removal_gain)
+            } else if flip_gain > 0.0 && flip_gain > removal_gain {
+                (false, flip_gain)
+            } else {
+                continue;
+            };
 
         candidates.push(OpposingSynapseCandidate {
             from_neuron_uuid: synapse.from_uuid.clone(),
@@ -169,7 +219,7 @@ pub fn detect_opposing_synapses(
             weight: synapse.weight,
             contribution_error_correlation: correlation,
             mean_abs_contribution,
-            sample_count: contributions.len(),
+            sample_count: samples.len(),
             recommend_removal,
             estimated_improvement,
         });
@@ -186,8 +236,12 @@ use super::stats::pearson_correlation;
 /// Convert opposing synapse candidates into coordinated structural candidates.
 ///
 /// Each opposing synapse produces either:
-/// - A `RemoveSynapse` operation (for strongly opposing synapses), or
-/// - A `SetWeight` operation with negated weight (for moderately opposing synapses).
+/// - A `RemoveSynapse` operation (when removal is recommended), or
+/// - A `SetWeight` operation with negated weight (when flipping is recommended).
+///
+/// Issue #2599: the candidate's gain is the owner's predicted gain of the
+/// recommended edit, converted exactly like the harmful-synapse path (no
+/// separate flip discount).
 pub fn opposing_synapses_to_coordinated_candidates(
     candidates: &[OpposingSynapseCandidate],
 ) -> Vec<CoordinatedStructuralCandidateJson> {
@@ -217,7 +271,7 @@ pub fn opposing_synapses_to_coordinated_candidates(
                     to_neuron_uuid: c.to_neuron_uuid.clone(),
                     weight: -c.weight,
                 }],
-                expected_creature_score_gain: c.estimated_improvement * 0.7,
+                expected_creature_score_gain: c.estimated_improvement,
                 comment: Some(format!(
                     "Opposing synapse {} → {}: contribution–error correlation {:.3}, weight {:.4} → flip weight sign to reverse harmful direction",
                     c.from_neuron_uuid, c.to_neuron_uuid, c.contribution_error_correlation, c.weight
