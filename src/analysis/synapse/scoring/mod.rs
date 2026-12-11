@@ -29,7 +29,7 @@ pub use discounting::{
 pub(crate) use improvement::upsert_candidate;
 pub use improvement::{
     compute_activation_improvement_and_count, compute_relu_improvement_and_count,
-    compute_synapse_improvement_and_count,
+    compute_synapse_improvement_and_count, compute_synapse_removal_gain,
 };
 
 #[cfg(test)]

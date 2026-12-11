@@ -339,9 +339,7 @@ fn apply_impact_to_harmful(
     candidate: &mut CandidateSynapseJson,
     impact_scores: &HashMap<String, f32>,
     neuron_type_map: &HashMap<&str, &str>,
-    target_squash_map: &HashMap<&str, &str>,
     order_map: &HashMap<String, usize>,
-    calibration_correction: &CalibrationCorrection,
 ) {
     candidate.from_neuron_index = order_map.get(&candidate.from_neuron_uuid).copied();
     candidate.to_neuron_index = order_map.get(&candidate.to_neuron_uuid).copied();
@@ -374,13 +372,13 @@ fn apply_impact_to_harmful(
     );
 
     // Issue #1056: Apply logistic prediction calibration to harmful candidates.
-    // Issue #1131: Scaled by the per-creature failure-cache correction.
-    // Issue #1162: prefer the per-(change_type, target_squash) specific value.
-    let target_squash = target_squash_map
-        .get(candidate.to_neuron_uuid.as_str())
-        .copied();
-    let synapse_calibration = crate::analysis::constants::SYNAPSE_PREDICTION_CALIBRATION
-        * calibration_correction.correction_for(CHANGE_TYPE_ADD_SYNAPSES, target_squash);
+    //
+    // Issue #2597: the *static* calibration stays, but the per-creature
+    // failure-cache correction no longer multiplies removal candidates: a
+    // failed *addition* is not evidence that a *removal* will fail
+    // (Issue #1164's own reasoning), and the cache has no remove-synapse
+    // change type to key such evidence on.
+    let synapse_calibration = crate::analysis::constants::SYNAPSE_PREDICTION_CALIBRATION;
     candidate.expected_creature_score_gain = apply_logistic_prediction_calibration(
         candidate.expected_creature_score_gain,
         candidate.improved_count,
@@ -558,14 +556,7 @@ pub(crate) fn apply_post_processing(
 
     // Apply impact discounting to harmful synapse candidates
     for candidate in harmful_results.iter_mut() {
-        apply_impact_to_harmful(
-            candidate,
-            &impact_scores,
-            &neuron_type_map,
-            &target_squash_map,
-            order_map,
-            &calibration_correction,
-        );
+        apply_impact_to_harmful(candidate, &impact_scores, &neuron_type_map, order_map);
     }
 
     // Apply impact discounting to coordinated candidates
@@ -1014,6 +1005,106 @@ mod remove_neuron_calibration_tests {
         assert!(
             (gain_coord - gain_neutral).abs() < f32::EPSILON,
             "coordinated-structural gain must be unaffected: {gain_coord} vs {gain_neutral}"
+        );
+    }
+}
+
+// =============================================================================
+// Tests (Issue #2597) — harmful removal candidates ignore the add-synapse
+// failure-cache correction
+// =============================================================================
+
+#[allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
+#[cfg(test)]
+mod harmful_removal_calibration_tests {
+    //! Issue #2597: a removal candidate's gain uses the static calibration
+    //! only. A failure cache holding *add-synapse* failures must not change
+    //! it — a failed addition is not evidence that a removal will fail
+    //! (Issue #1164's own reasoning), and the cache has no remove-synapse
+    //! change type to key such evidence on.
+
+    use super::apply_impact_to_harmful;
+    use crate::CandidateSynapseJson;
+    use crate::analysis::scoring::calibration_correction::{
+        CHANGE_TYPE_ADD_SYNAPSES, CalibrationCorrection, FailureCacheEntry,
+    };
+    use std::collections::HashMap;
+
+    fn harmful_candidate(raw_gain: f32) -> CandidateSynapseJson {
+        CandidateSynapseJson {
+            from_neuron_uuid: "input-0".to_string(),
+            to_neuron_uuid: "output-0".to_string(),
+            from_neuron_index: None,
+            to_neuron_index: None,
+            weight: 1.0,
+            target_neuron_impact: 1.0,
+            expected_creature_error_reduction: raw_gain,
+            expected_creature_score_gain: raw_gain,
+            improved_count: 12,
+            total_count: 20,
+            improvement_magnitude_ratio: Some(0.3),
+            target_neuron_stats: None,
+            prediction_confidence: 0.5,
+            expected_score_gain_confidence_interval: [0.0, 1.0],
+            comment: None,
+            variant_key: None,
+        }
+    }
+
+    #[test]
+    fn add_synapse_failures_do_not_change_removal_gain() {
+        // A cache holding only add-synapse failures with a strong correction
+        // factor — if the harmful path consulted it, the gain would move.
+        let failures: Vec<FailureCacheEntry> = (0..50)
+            .map(|i| FailureCacheEntry {
+                change_type: CHANGE_TYPE_ADD_SYNAPSES.to_string(),
+                expected_error_reduction: 0.1 + (i as f32) * 0.001,
+                actual_error_reduction: 0.0,
+                target_squash: None,
+                variant_key: None,
+                target_uuid: None,
+                improved_count: None,
+                total_count: None,
+                age_epochs: None,
+            })
+            .collect();
+        let correction = CalibrationCorrection::from_failure_cache(&failures);
+        let add_correction = correction.correction_for(CHANGE_TYPE_ADD_SYNAPSES, None);
+        assert!(
+            add_correction != 1.0,
+            "test setup: the add-synapse failure cache must be strong enough \
+             to matter ({add_correction})"
+        );
+
+        // apply_impact_to_harmful takes no failure cache at all (Issue
+        // #2597): the gain below is the static calibration applied to the
+        // raw prediction, with no add-synapse correction factor anywhere.
+        let raw_gain = 0.04;
+        let mut candidate = harmful_candidate(raw_gain);
+        let impact_scores: HashMap<String, f32> = HashMap::new();
+        let neuron_type_map: HashMap<&str, &str> = HashMap::from([("output-0", "output")]);
+        let order_map: HashMap<String, usize> = HashMap::new();
+
+        apply_impact_to_harmful(&mut candidate, &impact_scores, &neuron_type_map, &order_map);
+
+        // Recompute what the static calibration alone predicts and assert the
+        // candidate matches it exactly — i.e. the cache did not move the gain.
+        let static_only =
+            crate::analysis::synapse::post_processing::apply_logistic_prediction_calibration(
+                crate::analysis::synapse::post_processing::apply_synapse_pessimism_discount(
+                    raw_gain,
+                    candidate.improved_count,
+                    candidate.total_count,
+                    candidate.improvement_magnitude_ratio,
+                ),
+                candidate.improved_count,
+                candidate.total_count,
+                crate::analysis::constants::SYNAPSE_PREDICTION_CALIBRATION,
+            );
+        assert_eq!(
+            candidate.expected_creature_score_gain, static_only,
+            "a removal candidate's gain must not include the add-synapse \
+             failure-cache correction"
         );
     }
 }

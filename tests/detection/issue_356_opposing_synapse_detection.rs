@@ -1,12 +1,14 @@
 //! Tests for Issue #356: Detect opposing synapses for removal or weight flip candidates.
 //!
-//! Opposing synapses have contributions that correlate positively with target error,
-//! meaning they actively make predictions worse. This module detects them and recommends
-//! removal or weight sign reversal.
+//! Issue #2599 moved the detection decision to the shared loss-aware scorer:
+//! under the recorded `target − output` residual, an opposing synapse's
+//! contribution has the opposite sign from the target's error, and the
+//! recommended edit is whichever of removal or flip the scorer predicts
+//! lowers loss more.
 //!
 //! ## TDD Plan
-//! 1. Create test network with intentionally opposing synapses
-//! 2. Verify detection identifies them with correct statistics
+//! 1. Create a test network with an intentionally opposing synapse
+//! 2. Verify detection identifies it with correct statistics
 //! 3. Verify helpful synapses are not flagged
 //! 4. Test coordinated structural candidate conversion (removal vs weight flip)
 
@@ -15,14 +17,15 @@ use neat_ai_discovery::analysis::detection::opposing_synapse::{
     detect_opposing_synapses, opposing_synapses_to_coordinated_candidates,
 };
 use neat_ai_discovery::types::DiscoverRecord;
-use neat_ai_discovery::{CreatureJson, NeuronJson, SynapseJson};
+use neat_ai_discovery::{CoordinatedStructuralOpJson, CreatureJson, NeuronJson, SynapseJson};
 
-/// Helper: create a `DiscoverRecord` for a neuron.
+/// Helper: create a `DiscoverRecord` for an IDENTITY neuron (value ==
+/// activation, so the activation-domain baseline equals the residual).
 fn record(neuron_uuid: &str, obs_index: u32, activation: f32, errors: Vec<f32>) -> DiscoverRecord {
     DiscoverRecord {
         obs_index,
         neuron_uuid: neuron_uuid.to_string(),
-        value: Some(activation * 0.8),
+        value: Some(activation),
         activation,
         errors,
     }
@@ -38,7 +41,6 @@ fn make_creature(neurons: Vec<NeuronJson>, synapses: Vec<SynapseJson>) -> Creatu
     }
 }
 
-/// Helper: build a `NeuronJson`.
 fn neuron(uuid: &str, neuron_type: &str) -> NeuronJson {
     NeuronJson {
         uuid: uuid.to_string(),
@@ -48,7 +50,6 @@ fn neuron(uuid: &str, neuron_type: &str) -> NeuronJson {
     }
 }
 
-/// Helper: build a `SynapseJson`.
 fn synapse(from: &str, to: &str, weight: f32) -> SynapseJson {
     SynapseJson {
         from_uuid: from.to_string(),
@@ -58,7 +59,9 @@ fn synapse(from: &str, to: &str, weight: f32) -> SynapseJson {
     }
 }
 
-/// Test 1: Synapse with strong positive contribution–error correlation is detected.
+// ---------------------------------------------------------------------------
+// Test 1: An opposing synapse is detected with the correct statistics.
+// ---------------------------------------------------------------------------
 #[test]
 fn test_opposing_synapse_356_detects_opposing_synapse() {
     let creature = make_creature(
@@ -66,22 +69,13 @@ fn test_opposing_synapse_356_detects_opposing_synapse() {
         vec![synapse("input-1", "output-1", 0.5)],
     );
 
-    // When source activation is high (positive contribution), error is also high
-    // → positive correlation between contribution and error → opposing synapse
+    // Contribution +0.5 opposes the residual −1.0 (output too high, the
+    // synapse pushes it higher): harmful under `target − output`.
     let input_records: Vec<DiscoverRecord> = (0..100)
-        .map(|i| {
-            let activation = (i as f32 - 50.0) / 50.0; // Range [-1, 1]
-            record("input-1", i, activation, vec![])
-        })
+        .map(|i| record("input-1", i, 1.0, vec![]))
         .collect();
-
     let output_records: Vec<DiscoverRecord> = (0..100)
-        .map(|i| {
-            let activation = (i as f32 - 50.0) / 50.0;
-            let contribution = 0.5 * activation; // weight × activation
-            let error = contribution * 0.8 + 0.1; // Strongly correlated with contribution
-            record("output-1", i, 0.0, vec![error])
-        })
+        .map(|i| record("output-1", i, 0.5, vec![-1.0]))
         .collect();
 
     let candidates = detect_opposing_synapses(
@@ -96,14 +90,18 @@ fn test_opposing_synapse_356_detects_opposing_synapse() {
     let c = &candidates[0];
     assert_eq!(c.from_neuron_uuid, "input-1");
     assert_eq!(c.to_neuron_uuid, "output-1");
+    assert_eq!(c.weight, 0.5);
+    assert_eq!(c.sample_count, 100);
     assert!(
-        c.contribution_error_correlation > 0.3,
-        "Correlation should be positive: got {}",
-        c.contribution_error_correlation
+        c.mean_abs_contribution >= 0.01,
+        "Contribution is non-dormant"
     );
+    assert!(c.estimated_improvement > 0.0);
 }
 
-/// Test 2: Helpful synapse (negative contribution–error correlation) is NOT flagged.
+// ---------------------------------------------------------------------------
+// Test 2: A helpful synapse is not flagged.
+// ---------------------------------------------------------------------------
 #[test]
 fn test_opposing_synapse_356_helpful_synapse_not_flagged() {
     let creature = make_creature(
@@ -111,21 +109,13 @@ fn test_opposing_synapse_356_helpful_synapse_not_flagged() {
         vec![synapse("input-1", "output-1", 0.5)],
     );
 
-    // When source activation is high, error is LOW → negative correlation → helpful
+    // Contribution +0.5 reduces the residual −1.0 (pushes output back down
+    // toward target): helpful.
     let input_records: Vec<DiscoverRecord> = (0..100)
-        .map(|i| {
-            let activation = (i as f32 - 50.0) / 50.0;
-            record("input-1", i, activation, vec![])
-        })
+        .map(|i| record("input-1", i, -1.0, vec![]))
         .collect();
-
     let output_records: Vec<DiscoverRecord> = (0..100)
-        .map(|i| {
-            let activation = (i as f32 - 50.0) / 50.0;
-            let contribution = 0.5 * activation;
-            let error = -contribution * 0.8; // Negatively correlated with contribution → helpful
-            record("output-1", i, 0.0, vec![error])
-        })
+        .map(|i| record("output-1", i, -0.5, vec![-1.0]))
         .collect();
 
     let candidates = detect_opposing_synapses(
@@ -138,11 +128,13 @@ fn test_opposing_synapse_356_helpful_synapse_not_flagged() {
 
     assert!(
         candidates.is_empty(),
-        "Helpful synapse should not be flagged as opposing"
+        "A helpful synapse must not be flagged as opposing"
     );
 }
 
-/// Test 3: Hidden-to-hidden synapses are not analysed (only output targets).
+// ---------------------------------------------------------------------------
+// Test 3: Hidden-target synapses are not analysed.
+// ---------------------------------------------------------------------------
 #[test]
 fn test_opposing_synapse_356_hidden_target_synapses_not_analysed() {
     let creature = make_creature(
@@ -158,20 +150,11 @@ fn test_opposing_synapse_356_hidden_target_synapses_not_analysed() {
     );
 
     let input_records: Vec<DiscoverRecord> = (0..100)
-        .map(|i| {
-            let activation = (i as f32 - 50.0) / 50.0;
-            record("input-1", i, activation, vec![])
-        })
+        .map(|i| record("input-1", i, 1.0, vec![]))
         .collect();
-
     let hidden_records: Vec<DiscoverRecord> = (0..100)
-        .map(|i| {
-            let activation = (i as f32 - 50.0) / 50.0;
-            let error = activation * 0.5; // Would be opposing if analysed
-            record("hidden-1", i, activation, vec![error])
-        })
+        .map(|i| record("hidden-1", i, 0.5, vec![-1.0]))
         .collect();
-
     let output_records: Vec<DiscoverRecord> = (0..100)
         .map(|i| record("output-1", i, 0.0, vec![0.01]))
         .collect();
@@ -185,20 +168,15 @@ fn test_opposing_synapse_356_hidden_target_synapses_not_analysed() {
         ],
     );
 
-    // The input-1 → hidden-1 synapse is not analysed because hidden-1 is not output
-    // The hidden-1 → output-1 synapse may or may not be detected depending on correlation
-    // But we should NOT detect input-1 → hidden-1 as opposing
-    let non_output_targets: Vec<_> = candidates
-        .iter()
-        .filter(|c| c.to_neuron_uuid == "hidden-1")
-        .collect();
     assert!(
-        non_output_targets.is_empty(),
-        "Should not analyse synapses targeting hidden neurons"
+        candidates.iter().all(|c| c.to_neuron_uuid != "hidden-1"),
+        "Synapses targeting hidden neurons must not be analysed"
     );
 }
 
-/// Test 4: Insufficient samples should not trigger detection.
+// ---------------------------------------------------------------------------
+// Test 4: Insufficient samples are not flagged.
+// ---------------------------------------------------------------------------
 #[test]
 fn test_opposing_synapse_356_insufficient_samples_not_flagged() {
     let creature = make_creature(
@@ -207,10 +185,9 @@ fn test_opposing_synapse_356_insufficient_samples_not_flagged() {
     );
 
     let input_records: Vec<DiscoverRecord> =
-        (0..5).map(|i| record("input-1", i, 0.5, vec![])).collect();
-
-    let output_records: Vec<DiscoverRecord> = (0..5)
-        .map(|i| record("output-1", i, 0.0, vec![0.5]))
+        (0..10).map(|i| record("input-1", i, 1.0, vec![])).collect();
+    let output_records: Vec<DiscoverRecord> = (0..10)
+        .map(|i| record("output-1", i, 0.5, vec![-1.0]))
         .collect();
 
     let candidates = detect_opposing_synapses(
@@ -223,57 +200,71 @@ fn test_opposing_synapse_356_insufficient_samples_not_flagged() {
 
     assert!(
         candidates.is_empty(),
-        "Too few samples should not trigger detection"
+        "10 samples must not trigger detection"
     );
 }
 
-/// Test 5: Strongly opposing synapse recommends removal.
+// ---------------------------------------------------------------------------
+// Test 5: Coordinated conversion — removal vs weight flip.
+// ---------------------------------------------------------------------------
 #[test]
-fn test_opposing_synapse_356_strongly_opposing_recommends_removal() {
-    let creature = make_creature(
+fn test_opposing_synapse_356_conversion_removal_and_flip() {
+    // Removal case: |c| = 1.0 vs |e| = 1.0 — removal cancels the residual,
+    // flip overshoots.
+    let removal_creature = make_creature(
         vec![neuron("input-1", "input"), neuron("output-1", "output")],
-        vec![synapse("input-1", "output-1", 0.5)],
+        vec![synapse("input-1", "output-1", -1.0)],
     );
-
-    // Very strong positive correlation (contribution mirrors error)
-    let input_records: Vec<DiscoverRecord> = (0..100)
-        .map(|i| {
-            let activation = (i as f32 - 50.0) / 50.0;
-            record("input-1", i, activation, vec![])
-        })
+    let removal_input: Vec<DiscoverRecord> = (0..100)
+        .map(|i| record("input-1", i, 1.0, vec![]))
         .collect();
-
-    let output_records: Vec<DiscoverRecord> = (0..100)
-        .map(|i| {
-            let activation = (i as f32 - 50.0) / 50.0;
-            let error = 0.5 * activation + 0.05; // Strong positive correlation
-            record("output-1", i, 0.0, vec![error])
-        })
+    let removal_output: Vec<DiscoverRecord> = (0..100)
+        .map(|i| record("output-1", i, -1.0, vec![1.0]))
         .collect();
-
     let candidates = detect_opposing_synapses(
-        &creature,
+        &removal_creature,
         &[
-            ("input-1".to_string(), input_records),
-            ("output-1".to_string(), output_records),
+            ("input-1".to_string(), removal_input),
+            ("output-1".to_string(), removal_output),
         ],
     );
-
-    assert!(!candidates.is_empty(), "Should detect opposing synapse");
-
+    assert_eq!(candidates.len(), 1);
+    assert!(
+        candidates[0].recommend_removal,
+        "Removal should be recommended"
+    );
     let coordinated = opposing_synapses_to_coordinated_candidates(&candidates);
-    assert!(
-        !coordinated.is_empty(),
-        "Should produce coordinated candidates"
-    );
+    assert!(matches!(
+        &coordinated[0].operations[0],
+        CoordinatedStructuralOpJson::RemoveSynapse { .. }
+    ));
 
-    let c = &coordinated[0];
-    assert!(c.expected_creature_score_gain > 0.0);
-
-    let ops_json = serde_json::to_string(&c.operations).unwrap();
-    // Should contain either removeSynapse or setWeight
-    assert!(
-        ops_json.contains("removeSynapse") || ops_json.contains("setWeight"),
-        "Should include removeSynapse or setWeight operation, got: {ops_json}"
+    // Flip case: |c| = 0.5 vs |e| = 1.0 — flipping cancels the residual.
+    let flip_creature = make_creature(
+        vec![neuron("input-1", "input"), neuron("output-1", "output")],
+        vec![synapse("input-1", "output-1", -0.5)],
     );
+    let flip_input: Vec<DiscoverRecord> = (0..100)
+        .map(|i| record("input-1", i, 1.0, vec![]))
+        .collect();
+    let flip_output: Vec<DiscoverRecord> = (0..100)
+        .map(|i| record("output-1", i, -0.5, vec![1.0]))
+        .collect();
+    let candidates = detect_opposing_synapses(
+        &flip_creature,
+        &[
+            ("input-1".to_string(), flip_input),
+            ("output-1".to_string(), flip_output),
+        ],
+    );
+    assert_eq!(candidates.len(), 1);
+    assert!(
+        !candidates[0].recommend_removal,
+        "Flip should be recommended"
+    );
+    let coordinated = opposing_synapses_to_coordinated_candidates(&candidates);
+    match &coordinated[0].operations[0] {
+        CoordinatedStructuralOpJson::SetWeight { weight, .. } => assert_eq!(*weight, 0.5),
+        other => panic!("Expected setWeight, got {other:?}"),
+    }
 }

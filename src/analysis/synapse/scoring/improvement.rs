@@ -539,6 +539,29 @@ pub fn compute_synapse_improvement_and_count(
     }
 }
 
+/// Compute the predicted gain of **removing** an existing synapse
+/// (Issue #2597).
+///
+/// Removing an existing synapse of weight `weight` changes the target's
+/// input by `−weight × activation` per sample. The owner
+/// ([`compute_synapse_improvement_and_count`]) models an *added* contribution
+/// `v` as `new_error = baseline_error − v × activation`, so the removal is
+/// exactly the owner called with the weight negated. This is the single loss
+/// formula for synapse removal — the harmful path (#2597) and the
+/// opposing-synapse detector (#2599) both call it, so their predictions stay
+/// in the same units and sign as helpful-synapse additions.
+///
+/// Returns (`improvement_percentage`, `improved_count`, `worsened_count`,
+/// `total_count`, `magnitude_ratio`), identical in shape to the owner.
+pub fn compute_synapse_removal_gain(
+    samples: &[HelpfulSample],
+    weight: f32,
+    total_baseline_error_sq: f32,
+    target_squash: Option<&str>,
+) -> (f32, u32, u32, u32, f32) {
+    compute_synapse_improvement_and_count(samples, -weight, total_baseline_error_sq, target_squash)
+}
+
 /// Branchless synapse improvement for the no-target (VALUE domain) path.
 ///
 /// Issue #1075: No `continue`, no `Option` checks, and `is_finite()` guards
