@@ -45,6 +45,10 @@ pub const REJECTION_NON_FINITE_GAIN: &str = "non_finite_gain";
 /// A coordinated operation has a non-finite weight or bias (Issue #2375).
 pub const REJECTION_NON_FINITE_OPERATION: &str = "non_finite_operation";
 
+/// A proposed weight addition is an exact zero — a redundant edge, not an
+/// edit — rejected by the batch finalisation gate (Issue #2590).
+pub const REJECTION_ZERO_WEIGHT_PROPOSAL: &str = "zero_weight_proposal";
+
 /// Target saturation discount collapsed the expected gain to (near) zero.
 pub const REJECTION_SATURATION_DISCOUNTED_TO_ZERO: &str = "saturation_discounted_to_zero";
 
@@ -377,6 +381,7 @@ pub const ALL_REJECTION_REASONS: &[&str] = &[
     REJECTION_NON_POSITIVE_GAIN,
     REJECTION_NON_FINITE_GAIN,
     REJECTION_NON_FINITE_OPERATION,
+    REJECTION_ZERO_WEIGHT_PROPOSAL,
     REJECTION_SATURATION_DISCOUNTED_TO_ZERO,
     REJECTION_PESSIMISM_DISCOUNTED_TO_ZERO,
     REJECTION_INTERFERENCE_FILTERED,

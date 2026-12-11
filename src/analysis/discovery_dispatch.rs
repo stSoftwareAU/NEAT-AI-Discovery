@@ -474,6 +474,15 @@ pub fn run_discovery_module(
             super::diagnostics::rejection_reasons::REJECTION_NON_FINITE_OPERATION,
             invalid,
         );
+        // Issue #2590: the batch finalisation gate — exact-zero weight
+        // proposals are redundant edges, rejected once per completed batch,
+        // before the cap, the floor and promotion.
+        let zero_weight =
+            super::candidate_aggregation::reject_zero_weight_proposals(&mut result.candidates);
+        syn.metadata.rejection_breakdown.record_many_u32(
+            super::diagnostics::rejection_reasons::REJECTION_ZERO_WEIGHT_PROPOSAL,
+            zero_weight,
+        );
         // Issue #2486: drop non-finite gains before the floor and the per-target
         // cap, so they cannot take a cap slot from a finite candidate.
         let non_finite_gain =
@@ -869,6 +878,14 @@ pub fn merge_discovery_module_results(
             syn.metadata.rejection_breakdown.record_many_u32(
                 super::diagnostics::rejection_reasons::REJECTION_NON_FINITE_OPERATION,
                 invalid,
+            );
+            // Issue #2590: the batch finalisation gate, once per completed
+            // batch — before budget, cap and promotion.
+            let zero_weight =
+                super::candidate_aggregation::reject_zero_weight_proposals(&mut result.candidates);
+            syn.metadata.rejection_breakdown.record_many_u32(
+                super::diagnostics::rejection_reasons::REJECTION_ZERO_WEIGHT_PROPOSAL,
+                zero_weight,
             );
             // Issue #2486: a non-finite gain (+∞ passes the floor) must not take a
             // budget or per-target cap slot either. Rejected here, before the
