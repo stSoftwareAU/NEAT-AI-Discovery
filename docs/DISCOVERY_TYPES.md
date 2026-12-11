@@ -408,26 +408,30 @@ operations.
 **Source**: `src/analysis/detection/opposing_synapse.rs` (Issue #360)
 
 **Purpose**: Identifies synapses whose contribution consistently works against
-error reduction. When a synapse's activation–error correlation is strongly
-positive (meaning the synapse increases the output when the error is already
-positive, or decreases it when the error is already negative), the synapse is
-actively hindering performance.
+error reduction: under the recorded `target − output` residual, a synapse
+opposes the error when its contribution (`weight × source_activation`) has
+the opposite sign from the target's error.
 
 **Detection criteria**:
 
-1. **Positive contribution–error correlation**: The Pearson correlation between
-   `weight × source_activation` and the target neuron's error is strongly
-   positive (≥ threshold).
+1. **Positive predicted gain (Issue #2599)**: the shared loss-aware scorer
+   (`compute_synapse_removal_gain`, the same owner as the harmful-synapse
+   path since #2597) predicts a positive loss reduction for removing the
+   synapse, or a larger positive reduction for flipping its weight.
 2. **Meaningful contribution**: The synapse has a non-negligible mean absolute
    contribution (distinguishing from dormant synapses).
 3. **Sufficient samples**: Enough recorded samples for statistical reliability.
 
+The Pearson contribution–error correlation is reported as a diagnostic field
+only — it no longer gates detection.
+
 **Recommended actions**:
 
-1. **Remove the synapse**: If the opposition is strong, removing the synapse
-   eliminates the harmful contribution.
-2. **Flip the weight sign**: If the synapse carries useful magnitude but the
-   wrong direction, negating the weight may help.
+1. **Remove the synapse**: When the owner predicts a positive gain for
+   removing it that is at least the predicted gain of flipping it.
+2. **Flip the weight sign**: When the owner predicts a larger positive gain
+   for the flip (the composite remove-and-re-add edit, modelled as removing
+   a synapse of weight `2w`).
 
 **Output**: Emitted as `coordinatedStructuralCandidates` with `removeSynapse`
 or `setWeight` operations.

@@ -19,7 +19,10 @@ use super::removal_fixtures::{
     harmful_small_weight_synapse, helpful_synapse, magnitude_synapse, mirror_harmful_vote,
     mirror_harmful_vote_fraction, near_zero_synapse, overshoot_synapse, saturating_tanh_target,
 };
+use neat_ai_discovery::analysis::detection::opposing_synapse::detect_opposing_synapses;
 use neat_ai_discovery::analysis::synapse::compute_synapse_improvement_and_count;
+use neat_ai_discovery::types::DiscoverRecord;
+use std::collections::HashMap;
 
 /// One candidate synapse across every fixture.
 struct Candidate {
@@ -248,7 +251,146 @@ fn mirror_matches_hand_counted_votes() {
     assert_eq!((harmful, helpful, total), (97, 2, 99));
 }
 
+/// Pinned `detect_opposing_synapses` output per fixture.
+///
+/// The rows below were updated by #2599, which moved the detector from the
+/// correlation rule to the shared scorer. Under the old rule the helpful
+/// fixture produced one bogus removal candidate (correlation 1.0, estimated
+/// improvement 0.075) and every harmful synapse was missed; under the new
+/// rule the helpful fixture yields nothing, each harmful synapse whose
+/// ablation delta is positive yields a removal candidate, and the near-zero
+/// fixture stays silent (its mean contribution is below the dormancy screen).
+/// A change to the detector or a fixture fails this test until the rows (and
+/// the study doc) are updated deliberately.
+#[test]
+fn pinned_opposing_synapse_outputs_under_current_rule() {
+    let nets: Vec<FixtureNet> = vec![
+        harmful_small_weight_synapse(),
+        harmful_non_small_weight_synapse(),
+        helpful_synapse(),
+        harmful_and_useful_hidden_neurons(),
+        overshoot_synapse(),
+        magnitude_synapse(),
+        saturating_tanh_target(),
+        near_zero_synapse(),
+    ];
+    for net in nets {
+        let creature = net.creature_json();
+        let records = net.generate_records();
+        let grouped = group_records_by_neuron(&records);
+        let detected = detect_opposing_synapses(&creature, &grouped);
+        match net.name {
+            "helpful_synapse" => {
+                // The scorer predicts no positive gain for either edit.
+                assert_eq!(detected.len(), 0, "{}", net.name);
+            }
+            "harmful_small_weight_synapse" => {
+                assert_eq!(detected.len(), 1, "{}", net.name);
+                let candidate = &detected[0];
+                assert!(candidate.recommend_removal, "{}", net.name);
+                assert!(
+                    (candidate.estimated_improvement - 1.0 / 101.0).abs() < 1e-6,
+                    "{}: estimated improvement {} != 1/101",
+                    net.name,
+                    candidate.estimated_improvement
+                );
+            }
+            "harmful_non_small_weight_synapse" => {
+                assert_eq!(detected.len(), 1, "{}", net.name);
+                let candidate = &detected[0];
+                assert!(candidate.recommend_removal, "{}", net.name);
+                assert!(
+                    (candidate.estimated_improvement - 0.8).abs() < 1e-6,
+                    "{}: estimated improvement {} != 0.8",
+                    net.name,
+                    candidate.estimated_improvement
+                );
+            }
+            "overshoot_synapse" => {
+                assert_eq!(detected.len(), 1, "{}", net.name);
+                let candidate = &detected[0];
+                assert!(candidate.recommend_removal, "{}", net.name);
+                assert!(
+                    (candidate.estimated_improvement - 85.0 / 101.0).abs() < 1e-6,
+                    "{}: estimated improvement {} != 85/101",
+                    net.name,
+                    candidate.estimated_improvement
+                );
+            }
+            "saturating_tanh_target" => {
+                assert_eq!(detected.len(), 1, "{}", net.name);
+                assert!(detected[0].recommend_removal, "{}", net.name);
+                assert!(detected[0].estimated_improvement > 0.0, "{}", net.name);
+            }
+            _ => {
+                assert_eq!(
+                    detected.len(),
+                    0,
+                    "{}: the scorer must not flag this fixture",
+                    net.name
+                );
+            }
+        }
+    }
+}
 
+/// GPU parity for the CPU sign-vote mirror: the shader must agree with the
+/// mirror on every fixture. Skips when no GPU is present (Issue #2596).
+#[test]
+fn gpu_shader_matches_cpu_mirror() {
+    crate::skip_without_gpu!();
+
+    let analyzer = neat_ai_discovery::analysis::gpu::GpuAnalyzer::new()
+        .expect("GPU analyzer should be created");
+
+    let batch: Vec<(Vec<_>, f32)> = all_candidates()
+        .iter()
+        .map(|c| {
+            (
+                c.net.samples_for_synapse(c.from, c.to),
+                weight_of(&c.net, c.from, c.to),
+            )
+        })
+        .collect();
+    let batch_refs: Vec<(&[neat_ai_discovery::analysis::samples::HelpfulSample], f32)> = batch
+        .iter()
+        .map(|(samples, weight)| (samples.as_slice(), *weight))
+        .collect();
+
+    let stats = analyzer
+        .evaluate_harmful_batch(&batch_refs)
+        .expect("GPU harmful batch evaluation should succeed");
+
+    for (candidate, gpu_stats) in all_candidates().iter().zip(stats.iter()) {
+        let samples = candidate
+            .net
+            .samples_for_synapse(candidate.from, candidate.to);
+        let (mirror_harmful, mirror_helpful, _) = mirror_harmful_vote(
+            &samples,
+            weight_of(&candidate.net, candidate.from, candidate.to),
+        );
+        assert_eq!(
+            gpu_stats.harmful_count, mirror_harmful,
+            "{} {}→{}: shader harmful count differs from the CPU mirror",
+            candidate.net.name, candidate.from, candidate.to
+        );
+        assert_eq!(
+            gpu_stats.helpful_count, mirror_helpful,
+            "{} {}→{}: shader helpful count differs from the CPU mirror",
+            candidate.net.name, candidate.from, candidate.to
+        );
+    }
+}
+
+fn group_records_by_neuron(records: &[DiscoverRecord]) -> Vec<(String, Vec<DiscoverRecord>)> {
+    let mut map: HashMap<String, Vec<DiscoverRecord>> = HashMap::new();
+    for record in records {
+        map.entry(record.neuron_uuid.clone())
+            .or_default()
+            .push(record.clone());
+    }
+    map.into_iter().collect()
+}
 
 fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
