@@ -74,6 +74,10 @@ name = "synapse_counts"
 harness = false
 
 [[bench]]
+name = "removal_scoring"
+harness = false
+
+[[bench]]
 name = "issue_2379_synapse_rescans"
 harness = false
 

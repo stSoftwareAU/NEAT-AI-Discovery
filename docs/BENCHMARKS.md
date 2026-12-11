@@ -5,7 +5,7 @@ performance regressions using Criterion.
 
 ## 🔍 Overview
 
-The project includes 47 Criterion benchmark suites in `benches/`. The
+The project includes 48 Criterion benchmark suites in `benches/`. The
 `benchmark_compare.sh` script automates baseline saving and regression
 detection by leveraging Criterion's built-in comparison features.
 
@@ -150,6 +150,7 @@ The following suites are defined in `Cargo.toml`:
 | `quality_skip_dispatch` | Quality-based module skipping during dispatch merge (Issue #1074) |
 | `queue_submission_copies` | GPU queue submission copy overhead |
 | `record_arc_sharing` | Arc-shared `DiscoverRecord` across detection modules (Issue #1543) |
+| `removal_scoring` | Loss-aware removal scoring per existing synapse at several sample counts (Issue #2596) |
 | `sample_locality` | Sample data locality |
 | `sentinel_cluster_partition` | Sentinel-cluster partition cost growth, N vs 4N (Issue #2355) |
 | `simd_hot_paths` | SIMD baseline micro-benchmarks for hot numerical loops (Issue #1006) |
