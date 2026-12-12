@@ -2,7 +2,7 @@
 //! initialisation, and shared helper functions.
 //!
 //! Per-evaluation pipeline builders and batch methods are in sibling modules
-//! (Issue #520): `helpful_evaluation`, `harmful_evaluation`, `relu_evaluation`,
+//! (Issue #520): `helpful_evaluation`, `relu_evaluation`,
 //! `activation_evaluation`.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
@@ -45,8 +45,6 @@ pub struct GpuAnalyzer {
     pub(super) queue: Option<wgpu::Queue>,
     pub(super) helpful_layout: Option<wgpu::BindGroupLayout>,
     pub(super) helpful_pipeline: Option<wgpu::ComputePipeline>,
-    pub(super) harmful_layout: Option<wgpu::BindGroupLayout>,
-    pub(super) harmful_pipeline: Option<wgpu::ComputePipeline>,
     pub(super) relu_layout: Option<wgpu::BindGroupLayout>,
     pub(super) relu_pipeline: Option<wgpu::ComputePipeline>,
     pub(super) activation_layout: Option<wgpu::BindGroupLayout>,
@@ -54,9 +52,6 @@ pub struct GpuAnalyzer {
     /// Reduction pipeline for `HelpfulContribution` aggregation (Issue #218)
     pub(super) helpful_reduce_layout: Option<wgpu::BindGroupLayout>,
     pub(super) helpful_reduce_pipeline: Option<wgpu::ComputePipeline>,
-    /// Reduction pipeline for `HarmfulContribution` aggregation (Issue #218)
-    pub(super) harmful_reduce_layout: Option<wgpu::BindGroupLayout>,
-    pub(super) harmful_reduce_pipeline: Option<wgpu::ComputePipeline>,
     /// Reduction pipeline for `ActivationOutput` aggregation (Issue #567)
     pub(super) activation_reduce_layout: Option<wgpu::BindGroupLayout>,
     pub(super) activation_reduce_pipeline: Option<wgpu::ComputePipeline>,
@@ -604,16 +599,12 @@ impl GpuAnalyzer {
 
         let (helpful_layout, helpful_pipeline) =
             Self::build_helpful_pipeline(&device, "helpful-synapse-pipeline");
-        let (harmful_layout, harmful_pipeline) =
-            Self::build_harmful_pipeline(&device, "harmful-synapse-pipeline");
         let (relu_layout, relu_pipeline) = Self::build_relu_pipeline(&device, "relu-pipeline");
         let (activation_layout, activation_pipeline) =
             Self::build_activation_pipeline(&device, "activation-pipeline");
         // Issue #218: Build reduction pipelines for GPU-side aggregation
         let (helpful_reduce_layout, helpful_reduce_pipeline) =
             Self::build_helpful_reduce_pipeline(&device, "helpful-reduce-pipeline");
-        let (harmful_reduce_layout, harmful_reduce_pipeline) =
-            Self::build_harmful_reduce_pipeline(&device, "harmful-reduce-pipeline");
         // Issue #567: Build activation reduction pipeline
         let (activation_reduce_layout, activation_reduce_pipeline) =
             Self::build_activation_reduce_pipeline(&device, "activation-reduce-pipeline");
@@ -634,16 +625,12 @@ impl GpuAnalyzer {
             queue: Some(queue),
             helpful_layout: Some(helpful_layout),
             helpful_pipeline: Some(helpful_pipeline),
-            harmful_layout: Some(harmful_layout),
-            harmful_pipeline: Some(harmful_pipeline),
             relu_layout: Some(relu_layout),
             relu_pipeline: Some(relu_pipeline),
             activation_layout: Some(activation_layout),
             activation_pipeline: Some(activation_pipeline),
             helpful_reduce_layout: Some(helpful_reduce_layout),
             helpful_reduce_pipeline: Some(helpful_reduce_pipeline),
-            harmful_reduce_layout: Some(harmful_reduce_layout),
-            harmful_reduce_pipeline: Some(harmful_reduce_pipeline),
             activation_reduce_layout: Some(activation_reduce_layout),
             activation_reduce_pipeline: Some(activation_reduce_pipeline),
             batch_size,

@@ -655,7 +655,24 @@ fn analyze_synapses_stops_harmful_processing_after_deadline() {
         max_possible_harmful
     );
     // The deadline mechanism is approximate, so we accept any result as long as
-    // the analysis completes and doesn't exceed reasonable bounds
+    // the analysis completes and doesn't exceed reasonable bounds.
+    //
+    // Issue #2600: whatever the deadline skipped or the pass dropped, the
+    // removal population reconciles — every considered synapse has a verdict,
+    // and a skip is counted under its named reason.
+    let reconciliation = result
+        .metadata
+        .harmful_reconciliation
+        .expect("the removal population is reconciled");
+    assert_eq!(
+        reconciliation.unaccounted, 0,
+        "the deadline must not leave an uncounted removal"
+    );
+    // The skip reason itself fires only when the deadline lands between the
+    // synapses of one target (this fixture has one synapse per target, so the
+    // deadline typically arrives between targets, before the second target's
+    // batch is formed — and a batch never formed has no verdict to record).
+    // The reconciliation above pins that invariant.
 }
 
 #[test]
@@ -1332,4 +1349,149 @@ fn analyze_synapses_accepts_positive_improvements_above_threshold() {
             "Should have candidates with positive improvement (above or below threshold)"
         );
     }
+}
+
+#[test]
+fn removal_population_conservation_counts_four_distinct_reasons() {
+    skip_if_no_gpu!();
+    // Issue #2600: considered = emitted + Σ reasons, on an input hitting at
+    // least four distinct reasons:
+    // - input-a → output-1: the source has NO records (source_records_missing)
+    // - input-b → output-1: source records match no target obs
+    //   (no_matched_samples)
+    // - input-c → output-1: a helpful-direction synapse (non_positive_gain)
+    // - input-d → output-1: a harmful-direction synapse (emitted)
+    let temp_dir = tempdir().expect("Failed to create temporary directory");
+    let parquet_path = temp_dir.path().join("records.parquet");
+    let parquet_file = parquet_path
+        .to_str()
+        .expect("Temporary path should be valid UTF-8")
+        .to_string();
+
+    let mut records = Vec::new();
+    for obs_index in 0..20 {
+        // input-b records at obs 100+ so they never match the output records.
+        records.push(DiscoverRecord::new(
+            obs_index + 100,
+            "input-b".to_string(),
+            Some(1.0),
+            1.0,
+            vec![0.0],
+        ));
+        records.push(DiscoverRecord::new(
+            obs_index,
+            "input-c".to_string(),
+            Some(1.0),
+            1.0,
+            vec![0.0],
+        ));
+        records.push(DiscoverRecord::new(
+            obs_index,
+            "input-d".to_string(),
+            Some(1.0),
+            -1.0,
+            vec![0.0],
+        ));
+        // output-1 records: a positive residual, so input-c (activation 1.0,
+        // weight 1.0) helps and input-d (activation -1.0, weight 1.0) harms.
+        records.push(DiscoverRecord::new(
+            obs_index,
+            "output-1".to_string(),
+            Some(0.0),
+            0.0,
+            vec![1.0],
+        ));
+    }
+    write_records_to_parquet(&parquet_file, &records).expect("Failed to write discovery records");
+
+    let creature = CreatureJson {
+        input: 4,
+        output: 1,
+        neurons: vec![NeuronJson {
+            uuid: "output-1".to_string(),
+            neuron_type: "output".to_string(),
+            squash: "IDENTITY".to_string(),
+            bias: 0.0,
+        }],
+        synapses: vec![
+            SynapseJson {
+                from_uuid: "input-a".to_string(),
+                to_uuid: "output-1".to_string(),
+                weight: 1.0,
+                synapse_type: None,
+            },
+            SynapseJson {
+                from_uuid: "input-b".to_string(),
+                to_uuid: "output-1".to_string(),
+                weight: 1.0,
+                synapse_type: None,
+            },
+            SynapseJson {
+                from_uuid: "input-c".to_string(),
+                to_uuid: "output-1".to_string(),
+                weight: 1.0,
+                synapse_type: None,
+            },
+            SynapseJson {
+                from_uuid: "input-d".to_string(),
+                to_uuid: "output-1".to_string(),
+                weight: 1.0,
+                synapse_type: None,
+            },
+        ],
+    };
+
+    let input = AnalyzeSynapsesInput {
+        parquet_file,
+        creature,
+        focus_neurons: vec!["output-1".to_string()],
+        max_candidates: None,
+        analysis_deadline_ms: None,
+        random_seed: None,
+        temperature: 1.0,
+        failure_cache: None,
+        discovery_outcome_log: None,
+    };
+
+    let result = analyze_synapses(&input).expect("Synapse analysis should succeed");
+
+    // Conservation: considered equals emitted plus every named reason.
+    let reconciliation = result
+        .metadata
+        .harmful_reconciliation
+        .expect("the removal population is reconciled");
+    assert_eq!(reconciliation.considered, 4, "four existing synapses");
+    assert_eq!(
+        reconciliation.unaccounted, 0,
+        "every considered synapse has a verdict"
+    );
+    assert_eq!(reconciliation.over_accounted, 0);
+    assert_eq!(result.harmful_synapses.len(), 1, "input-d is emitted");
+
+    // Each of the four reasons appears by name in the breakdown.
+    let counts = result.metadata.rejection_breakdown.counts();
+    assert_eq!(
+        counts
+            .get(crate::analysis::diagnostics::rejection_reasons::REMOVAL_SOURCE_RECORDS_MISSING)
+            .copied()
+            .unwrap_or(0),
+        1,
+        "input-a has no records"
+    );
+    assert_eq!(
+        counts
+            .get(crate::analysis::diagnostics::rejection_reasons::REMOVAL_NO_MATCHED_SAMPLES)
+            .copied()
+            .unwrap_or(0),
+        1,
+        "input-b matches no obs"
+    );
+    assert_eq!(
+        counts
+            .get(crate::analysis::diagnostics::rejection_reasons::REMOVAL_NON_POSITIVE_GAIN)
+            .copied()
+            .unwrap_or(0),
+        1,
+        "input-c is helpful, not harmful"
+    );
 }

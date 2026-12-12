@@ -7,8 +7,7 @@
 
 use super::common::*;
 use crate::analysis::gpu::shaders::{
-    ACTIVATION_REDUCE_SHADER, ACTIVATION_SHADER, HARMFUL_REDUCE_SHADER, HARMFUL_SHADER,
-    HELPFUL_REDUCE_SHADER, HELPFUL_SHADER, RELU_SHADER,
+    ACTIVATION_REDUCE_SHADER, ACTIVATION_SHADER, HELPFUL_REDUCE_SHADER, HELPFUL_SHADER, RELU_SHADER,
 };
 
 const GUARD: &str = "is_finite_value";
@@ -16,11 +15,9 @@ const GUARD: &str = "is_finite_value";
 /// Every embedded shader, paired with a name for assertions.
 const EMBEDDED_SHADERS: &[(&str, &str)] = &[
     ("helpful", HELPFUL_SHADER),
-    ("harmful", HARMFUL_SHADER),
     ("relu", RELU_SHADER),
     ("activation", ACTIVATION_SHADER),
     ("helpful_reduce", HELPFUL_REDUCE_SHADER),
-    ("harmful_reduce", HARMFUL_REDUCE_SHADER),
     ("activation_reduce", ACTIVATION_REDUCE_SHADER),
 ];
 

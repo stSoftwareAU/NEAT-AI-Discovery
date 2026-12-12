@@ -14,12 +14,11 @@ use std::mem::{align_of, offset_of, size_of};
 use naga::proc::{Alignment, Layouter};
 use naga::{Module, ScalarKind, TypeInner};
 use neat_ai_discovery::analysis::gpu::shaders::{
-    ACTIVATION_REDUCE_SHADER, ACTIVATION_SHADER, HARMFUL_REDUCE_SHADER, HARMFUL_SHADER,
-    HELPFUL_REDUCE_SHADER, HELPFUL_SHADER, RELU_SHADER,
+    ACTIVATION_REDUCE_SHADER, ACTIVATION_SHADER, HELPFUL_REDUCE_SHADER, HELPFUL_SHADER, RELU_SHADER,
 };
 use neat_ai_discovery::analysis::samples::{
-    ActivationOutput, ActivationUniforms, GpuHelpfulSample, HarmfulContribution, HarmfulUniforms,
-    HelpfulContribution, HelpfulUniforms, ReductionUniforms, ReluContribution, ReluUniforms,
+    ActivationOutput, ActivationUniforms, GpuHelpfulSample, HelpfulContribution, HelpfulUniforms,
+    ReductionUniforms, ReluContribution, ReluUniforms,
 };
 
 /// Host-side layout of one Rust struct: size, alignment and `(name, offset, scalar)` per field.
@@ -74,24 +73,6 @@ fn helpful_uniforms() -> RustLayout {
         pad0: u32,
         epsilon: f32,
         pad1: f32
-    })
-}
-
-fn harmful_contribution() -> RustLayout {
-    rust_layout!(HarmfulContribution {
-        harmful_flag: u32,
-        helpful_flag: u32,
-        error_magnitude: f32,
-        pad0: f32,
-    })
-}
-
-fn harmful_uniforms() -> RustLayout {
-    rust_layout!(HarmfulUniforms {
-        length: u32,
-        pad0: u32,
-        epsilon: f32,
-        weight: f32
     })
 }
 
@@ -162,7 +143,6 @@ fn parity_map() -> Vec<(RustLayout, Vec<Mirror>)> {
             gpu_helpful_sample(),
             vec![
                 ("helpful.wgsl", HELPFUL_SHADER, "HelpfulSample"),
-                ("harmful.wgsl", HARMFUL_SHADER, "HarmfulSample"),
                 ("relu.wgsl", RELU_SHADER, "HelpfulSample"),
                 ("activation.wgsl", ACTIVATION_SHADER, "HelpfulSample"),
             ],
@@ -181,21 +161,6 @@ fn parity_map() -> Vec<(RustLayout, Vec<Mirror>)> {
         (
             helpful_uniforms(),
             vec![("helpful.wgsl", HELPFUL_SHADER, "HelpfulUniforms")],
-        ),
-        (
-            harmful_contribution(),
-            vec![
-                ("harmful.wgsl", HARMFUL_SHADER, "HarmfulContribution"),
-                (
-                    "harmful_reduce.wgsl",
-                    HARMFUL_REDUCE_SHADER,
-                    "HarmfulContribution",
-                ),
-            ],
-        ),
-        (
-            harmful_uniforms(),
-            vec![("harmful.wgsl", HARMFUL_SHADER, "HarmfulUniforms")],
         ),
         (
             relu_contribution(),
@@ -226,11 +191,6 @@ fn parity_map() -> Vec<(RustLayout, Vec<Mirror>)> {
                 (
                     "helpful_reduce.wgsl",
                     HELPFUL_REDUCE_SHADER,
-                    "ReductionUniforms",
-                ),
-                (
-                    "harmful_reduce.wgsl",
-                    HARMFUL_REDUCE_SHADER,
                     "ReductionUniforms",
                 ),
                 (
@@ -281,12 +241,10 @@ fn member_scalar(module: &Module, ty: naga::Handle<naga::Type>) -> String {
 #[test]
 fn rust_pod_structs_have_pinned_size_and_alignment() {
     // Pinned values from Issue #2289; a change here must be matched in the WGSL mirror.
-    let expected: [(&str, usize, usize); 10] = [
+    let expected: [(&str, usize, usize); 8] = [
         ("GpuHelpfulSample", 8, 4),
         ("HelpfulContribution", 48, 4),
         ("HelpfulUniforms", 16, 4),
-        ("HarmfulContribution", 16, 4),
-        ("HarmfulUniforms", 16, 4),
         ("ReluContribution", 40, 4),
         ("ReluUniforms", 16, 4),
         ("ActivationOutput", 28, 4),
@@ -316,17 +274,6 @@ fn rust_pod_structs_have_pinned_size_and_alignment() {
     );
     assert_eq!(
         (size_of::<HelpfulUniforms>(), align_of::<HelpfulUniforms>()),
-        (16, 4)
-    );
-    assert_eq!(
-        (
-            size_of::<HarmfulContribution>(),
-            align_of::<HarmfulContribution>()
-        ),
-        (16, 4)
-    );
-    assert_eq!(
-        (size_of::<HarmfulUniforms>(), align_of::<HarmfulUniforms>()),
         (16, 4)
     );
     assert_eq!(
@@ -414,8 +361,9 @@ fn every_wgsl_mirror_matches_its_rust_struct_layout() {
             mirrors_checked += 1;
         }
     }
-    // 10 structs across 18 shader declarations — guards against a silently shrunk map.
-    assert_eq!(mirrors_checked, 18);
+    // 8 structs across 13 shader declarations (the harmful pair was deleted by
+    // #2598) — guards against a silently shrunk map.
+    assert_eq!(mirrors_checked, 13);
 }
 
 #[test]
@@ -433,11 +381,9 @@ fn host_shared_array_strides_equal_rust_size() {
 
     let shaders = [
         ("helpful.wgsl", HELPFUL_SHADER),
-        ("harmful.wgsl", HARMFUL_SHADER),
         ("relu.wgsl", RELU_SHADER),
         ("activation.wgsl", ACTIVATION_SHADER),
         ("helpful_reduce.wgsl", HELPFUL_REDUCE_SHADER),
-        ("harmful_reduce.wgsl", HARMFUL_REDUCE_SHADER),
         ("activation_reduce.wgsl", ACTIVATION_REDUCE_SHADER),
     ];
     let mut struct_arrays = 0usize;

@@ -524,8 +524,14 @@ pub fn skip_connections_to_coordinated_candidates(
             continue;
         }
 
-        // Conservative weight: small and proportional to attenuation
+        // Conservative weight: small and proportional to attenuation. A mean
+        // error of exactly zero would compute a zero-weight AddSynapse — a
+        // redundant edge, not an edit — so the proposal is skipped
+        // (Issue #2590).
         let weight = 0.01 * c.target_mean_error.min(1.0);
+        if weight == 0.0 {
+            continue;
+        }
 
         results.push(CoordinatedStructuralCandidateJson {
             remove_neuron_compensation: None,

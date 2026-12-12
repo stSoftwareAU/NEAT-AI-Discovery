@@ -1,13 +1,11 @@
-//! Property-based tests for `HelpfulStats`, `HarmfulStats`, and `NeuronStats` (Issue #680).
+//! Property-based tests for `HelpfulStats` and `NeuronStats` (Issue #680).
 //!
 //! Uses `proptest` to verify mathematical invariants of the statistics types
 //! used in synapse and neuron evaluation, including merge additivity,
 //! ratio bounds, and minimum-sample guards.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use neat_ai_discovery::analysis::samples::{
-    HarmfulStats, HelpfulSample, HelpfulStats, NeuronStats,
-};
+use neat_ai_discovery::analysis::samples::{HelpfulSample, HelpfulStats, NeuronStats};
 use proptest::prelude::*;
 
 /// Strategy for generating moderate finite f32 values.
@@ -168,96 +166,6 @@ proptest! {
             (stats1.negative_improvement_sum - expected_neg).abs() < 1e-3,
             "Negative sum mismatch after merge"
         );
-    }
-}
-
-// =============================================================================
-// 2. HarmfulStats Properties
-// =============================================================================
-
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(200))]
-
-    /// total_count() must equal harmful_count + helpful_count.
-    #[test]
-    fn harmful_total_count_equals_sum(
-        harmful in 0u32..1000,
-        helpful in 0u32..1000,
-    ) {
-        let stats = HarmfulStats {
-            harmful_count: harmful,
-            helpful_count: helpful,
-            ..HarmfulStats::default()
-        };
-        prop_assert_eq!(stats.total_count(), harmful + helpful);
-    }
-
-    /// harmful_ratio() must always be in [0.0, 1.0].
-    #[test]
-    fn harmful_ratio_bounded(
-        harmful in 0u32..1000,
-        helpful in 0u32..1000,
-    ) {
-        let stats = HarmfulStats {
-            harmful_count: harmful,
-            helpful_count: helpful,
-            ..HarmfulStats::default()
-        };
-        let ratio = stats.harmful_ratio();
-        prop_assert!(
-            (0.0..=1.0).contains(&ratio),
-            "harmful_ratio {ratio} out of [0, 1]"
-        );
-    }
-
-    /// harmful_ratio() must return 0.5 when total_count == 0.
-    #[test]
-    fn harmful_empty_ratio_neutral(_dummy in 0u8..1) {
-        let stats = HarmfulStats::default();
-        prop_assert!(
-            (stats.harmful_ratio() - 0.5).abs() < 1e-10,
-            "Empty stats should return 0.5 ratio"
-        );
-    }
-
-    /// is_clearly_harmful must return false when total_count < 30.
-    #[test]
-    fn harmful_clearly_requires_min_samples(
-        harmful in 0u32..15,
-        helpful in 0u32..15,
-    ) {
-        let stats = HarmfulStats {
-            harmful_count: harmful,
-            helpful_count: helpful,
-            ..HarmfulStats::default()
-        };
-        prop_assert!(!stats.is_clearly_harmful());
-    }
-
-    /// merge() must be additive.
-    #[test]
-    fn harmful_merge_additive(
-        h1 in 0u32..500,
-        hp1 in 0u32..500,
-        h2 in 0u32..500,
-        hp2 in 0u32..500,
-    ) {
-        let mut stats1 = HarmfulStats {
-            harmful_count: h1,
-            helpful_count: hp1,
-            ..HarmfulStats::default()
-        };
-        let stats2 = HarmfulStats {
-            harmful_count: h2,
-            helpful_count: hp2,
-            ..HarmfulStats::default()
-        };
-
-        stats1.merge(&stats2);
-
-        prop_assert_eq!(stats1.harmful_count, h1 + h2);
-        prop_assert_eq!(stats1.helpful_count, hp1 + hp2);
-        prop_assert_eq!(stats1.total_count(), h1 + hp1 + h2 + hp2);
     }
 }
 

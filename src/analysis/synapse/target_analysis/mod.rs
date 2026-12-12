@@ -71,6 +71,9 @@ pub(crate) struct TargetAnalysisContext<'a> {
     /// Issue #1164: Within-batch target-failure short-circuit tracker. Shared
     /// across rayon workers so a target that fails post-evaluation can be
     /// skipped for the remainder of the batch.
+    /// Issue #2600: per-pass accounting for the removal population (its
+    /// conservation ledger lives inside the struct).
+    pub harmful_counts: Arc<crate::analysis::harmful_removal_counts::HarmfulRemovalCounts>,
     pub within_batch_failures:
         Arc<crate::analysis::within_batch_failures::WithinBatchFailureTracker>,
     /// Issue #1798: per-batch counters for the evaluation drop sites, shared
@@ -102,6 +105,10 @@ pub(crate) struct TargetAnalysisResults {
     pub saturation_aware_used: bool,
     /// Input neuron index tracking for metadata.
     pub input_metadata: InputMetadata,
+    /// Issue #2601: per-source sums of the #2597 removal gains for every
+    /// *scored* existing synapse, positive or not, and how many of the
+    /// source's outgoing synapses were scored in this target pass.
+    pub removal_gain_by_source: HashMap<String, (f32, usize)>,
 }
 
 /// Metadata about input neurons with records, for inclusion in analysis metadata.
@@ -167,6 +174,7 @@ pub(crate) fn analyse_single_target(
             min_index: usize::MAX,
             max_index: 0,
         },
+        removal_gain_by_source: HashMap::new(),
     };
 
     crate::watchdog::beat(format!(
@@ -437,7 +445,14 @@ pub(crate) fn analyse_single_target(
         let target_idx_for_harmful = ctx.neuron_index.get_index(target_uuid);
         target_idx_for_harmful
             .and_then(|idx| ctx.synapses_by_target.get(&idx))
-            .map(|existing| statistics::prepare_harmful_samples(existing, cache, target_map_ref))
+            .map(|existing| {
+                statistics::prepare_harmful_samples(
+                    existing,
+                    cache,
+                    target_map_ref,
+                    ctx.harmful_counts.as_ref(),
+                )
+            })
     } else {
         None
     };
@@ -455,14 +470,14 @@ pub(crate) fn analyse_single_target(
         )?;
     }
 
-    // Process harmful synapses (GPU submission + result processing)
+    // Process harmful synapses (Issue #2598: CPU scoring only — the GPU
+    // sign-vote path is gone).
     if let Some(harmful_work) = harmful_prep
         && !harmful_work.is_empty()
     {
         evaluation::process_harmful_batch_from_prepared(
             target_uuid,
             &harmful_work,
-            gpu,
             ctx,
             cache,
             &mut results,

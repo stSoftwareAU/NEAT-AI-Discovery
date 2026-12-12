@@ -93,6 +93,11 @@ pub const GATE_SIDE_REJECTION_REASONS: &[&str] = &[
     // Issue #1802: the candidate was evaluated and then dropped because its
     // clamped weight delta was a no-op — a verdict reached at the gate.
     reasons::REJECTION_DEGENERATE_WEIGHT_UPDATE,
+    // Issue #2600: removal candidates rejected at the gate — the scorer said
+    // no, the floor said no, or the gain was not finite.
+    reasons::REMOVAL_NON_POSITIVE_GAIN,
+    reasons::REMOVAL_BELOW_GAIN_FLOOR,
+    reasons::REMOVAL_NON_FINITE_GAIN,
 ];
 
 /// Rejection reasons recorded when a candidate never reached the gate: too
@@ -104,6 +109,16 @@ pub const GATE_SIDE_REJECTION_REASONS: &[&str] = &[
 pub const UPSTREAM_REJECTION_REASONS: &[&str] = &[
     // Invalid operation parameters are rejected before the scoring gate.
     reasons::REJECTION_NON_FINITE_OPERATION,
+    // Issue #2590: a redundant exact-zero weight proposal is an invalid
+    // operation rejected before the gate, its non-finite twin.
+    reasons::REJECTION_ZERO_WEIGHT_PROPOSAL,
+    // Issue #2600: removal synapses dropped before their scoring — no data,
+    // no matched samples, or the deadline arrived first. Generation-side
+    // evidence, not over-rejection.
+    reasons::REMOVAL_SOURCE_RECORDS_MISSING,
+    reasons::REMOVAL_NO_MATCHED_SAMPLES,
+    reasons::REMOVAL_SKIPPED_BY_DEADLINE,
+    reasons::REMOVAL_UNSCORED_OUTGOING,
     reasons::REJECTION_DUPLICATE_OF_FAILURE_CACHE,
     reasons::REJECTION_ADD_SYNAPSE_GATED,
     reasons::REJECTION_CPU_PRE_REJECT_NO_SIGNAL,
@@ -167,6 +182,9 @@ pub const ABUNDANCE_REJECTION_REASONS: &[&str] = &[
     // dropped *because* the pass already held enough high-quality candidates —
     // the strongest possible evidence the generator is not starved.
     reasons::REJECTION_MODULE_SKIPPED_QUALITY_SATISFIED,
+    // Issue #2600: removal candidates formed but capped — the pass already
+    // held enough candidates, the strongest evidence removals are not starved.
+    reasons::REMOVAL_TRUNCATED_BY_CAP,
 ];
 
 /// Default minimum number of *formed* proposals below which a run with a

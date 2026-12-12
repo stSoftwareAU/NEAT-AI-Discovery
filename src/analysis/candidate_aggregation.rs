@@ -179,6 +179,55 @@ pub fn reject_non_finite_operations(
     u32::try_from(before.saturating_sub(candidates.len())).unwrap_or(u32::MAX)
 }
 
+/// Reject redundant exact-zero weight proposals from a completed structural
+/// edit batch (Issue #2590).
+///
+/// A zero delta to a live weight is not an added edge: an `AddSynapse` at
+/// exactly `±0.0` adds nothing to any sum the forward pass takes, and a
+/// `SetWeight` to exactly `0.0` manufactures the redundant zero edge the core
+/// producer contract (NEAT-AI-core#908) forbids — a removal is the honest
+/// spelling. Multi-operation groups are kept atomic but the redundant zero
+/// edge is stripped from them; a group left with no operations goes too.
+///
+/// This is the batch finalisation gate: it runs **once per completed
+/// structural edit batch**, at the aggregation point in
+/// [`crate::analysis::discovery_dispatch`], before UUID/cache/score/promotion
+/// — never per edge and never as a full corpus scan. The gate only removes
+/// exact zeros: meaningful small nonzero weights pass untouched, and the
+/// canonical compaction of the resulting structure stays with the core
+/// contract on the consumer side.
+///
+/// Returns the number of candidates dropped or stripped.
+pub fn reject_zero_weight_proposals(
+    candidates: &mut Vec<CoordinatedStructuralCandidateJson>,
+) -> u32 {
+    let before = candidates.len();
+    let mut dropped = 0u32;
+    let mut stripped = 0u32;
+    candidates.retain_mut(|candidate| {
+        let original_len = candidate.operations.len();
+        candidate.operations.retain(|op| match op {
+            CoordinatedStructuralOpJson::AddSynapse { weight, .. }
+            | CoordinatedStructuralOpJson::SetWeight { weight, .. } => *weight != 0.0,
+            CoordinatedStructuralOpJson::AddNeuron { .. }
+            | CoordinatedStructuralOpJson::SetBias { .. }
+            | CoordinatedStructuralOpJson::RemoveSynapse { .. }
+            | CoordinatedStructuralOpJson::RemoveNeuron { .. }
+            | CoordinatedStructuralOpJson::ChangeSquash { .. } => true,
+        });
+        if candidate.operations.is_empty() {
+            dropped += 1;
+            return false;
+        }
+        if candidate.operations.len() != original_len {
+            stripped += 1;
+        }
+        true
+    });
+    let removed = u32::try_from(before.saturating_sub(candidates.len())).unwrap_or(u32::MAX);
+    removed + stripped
+}
+
 /// Apply the final coordinated-structural gain floor to a synapse result and
 /// refresh dependent metadata (Issue #1139).
 ///
@@ -536,4 +585,128 @@ pub(crate) fn convert_neurons_to_coordinated_replacements(
         input.max_synapse_candidates,
         input.analysis_deadline_ms.is_some(),
     );
+}
+
+#[cfg(test)]
+mod zero_weight_gate_tests {
+    //! Issue #2590: the batch finalisation gate removes redundant exact-zero
+    //! weight proposals, keeps meaningful small nonzero weights, and is
+    //! idempotent.
+
+    use super::reject_zero_weight_proposals;
+    use crate::CoordinatedStructuralCandidateJson;
+    use crate::CoordinatedStructuralOpJson;
+
+    fn add(from: &str, to: &str, weight: f32) -> CoordinatedStructuralOpJson {
+        CoordinatedStructuralOpJson::AddSynapse {
+            from_neuron_uuid: from.to_string(),
+            to_neuron_uuid: to.to_string(),
+            weight,
+        }
+    }
+
+    fn set(from: &str, to: &str, weight: f32) -> CoordinatedStructuralOpJson {
+        CoordinatedStructuralOpJson::SetWeight {
+            from_neuron_uuid: from.to_string(),
+            to_neuron_uuid: to.to_string(),
+            weight,
+        }
+    }
+
+    fn candidate(
+        operations: Vec<CoordinatedStructuralOpJson>,
+    ) -> CoordinatedStructuralCandidateJson {
+        CoordinatedStructuralCandidateJson {
+            remove_neuron_compensation: None,
+            constant_neuron_bias_fold: None,
+            operations,
+            expected_creature_score_gain: 0.01,
+            comment: None,
+        }
+    }
+
+    #[test]
+    fn exact_zero_add_synapse_proposals_are_rejected() {
+        let mut candidates = vec![
+            candidate(vec![add("a", "b", 0.0)]),
+            candidate(vec![add("a", "b", -0.0)]),
+            candidate(vec![add("a", "b", 0.0001)]),
+        ];
+        let removed = reject_zero_weight_proposals(&mut candidates);
+        assert_eq!(removed, 2);
+        assert_eq!(candidates.len(), 1);
+        assert!(
+            matches!(
+                &candidates[0].operations[0],
+                CoordinatedStructuralOpJson::AddSynapse { weight, .. } if *weight == 0.0001
+            ),
+            "a meaningful small nonzero weight passes untouched"
+        );
+    }
+
+    #[test]
+    fn a_set_weight_to_exact_zero_is_rejected() {
+        let mut candidates = vec![
+            candidate(vec![set("a", "b", 0.0)]),
+            candidate(vec![set("a", "b", 0.5)]),
+        ];
+        let removed = reject_zero_weight_proposals(&mut candidates);
+        assert_eq!(removed, 1);
+        assert_eq!(candidates.len(), 1);
+    }
+
+    #[test]
+    fn a_zero_edge_is_stripped_from_a_multi_op_group_and_an_emptied_group_goes() {
+        let mut candidates = vec![
+            // The redundant zero edge is stripped; the bias edit survives.
+            candidate(vec![
+                add("a", "b", 0.0),
+                CoordinatedStructuralOpJson::SetBias {
+                    neuron_uuid: "b".to_string(),
+                    bias: 0.25,
+                },
+            ]),
+            // A group whose only operation was the zero edge disappears.
+            candidate(vec![add("a", "b", -0.0)]),
+        ];
+        let removed = reject_zero_weight_proposals(&mut candidates);
+        assert_eq!(removed, 2);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].operations.len(), 1);
+        assert!(matches!(
+            candidates[0].operations[0],
+            CoordinatedStructuralOpJson::SetBias { .. }
+        ));
+    }
+
+    #[test]
+    fn the_gate_is_idempotent_and_touches_nothing_else() {
+        let mut candidates = vec![
+            candidate(vec![add("a", "b", 0.0)]),
+            candidate(vec![add("c", "d", 1e-9)]),
+            candidate(vec![CoordinatedStructuralOpJson::RemoveSynapse {
+                from_neuron_uuid: "a".to_string(),
+                to_neuron_uuid: "b".to_string(),
+            }]),
+        ];
+        let first = reject_zero_weight_proposals(&mut candidates);
+        assert_eq!(first, 1);
+        let snapshot: Vec<String> = candidates
+            .iter()
+            .map(|c| format!("{:?}", c.operations))
+            .collect();
+        let second = reject_zero_weight_proposals(&mut candidates);
+        assert_eq!(second, 0, "a second pass changes nothing");
+        let again: Vec<String> = candidates
+            .iter()
+            .map(|c| format!("{:?}", c.operations))
+            .collect();
+        assert_eq!(again, snapshot);
+        assert_eq!(candidates.len(), 2);
+        // The sub-epsilon weight is a meaningful nonzero weight: kept.
+        assert!(candidates.iter().any(|c| matches!(
+            &c.operations[0],
+            CoordinatedStructuralOpJson::AddSynapse { weight, .. } if *weight == 1e-9
+        )));
+    }
 }

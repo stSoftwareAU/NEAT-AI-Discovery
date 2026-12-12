@@ -167,6 +167,22 @@ pub fn apply_honest_remove_neuron_gain(
     creature: &CreatureJson,
     candidates: &mut [CoordinatedStructuralCandidateJson],
 ) -> usize {
+    apply_honest_remove_neuron_gain_with_measured(
+        creature,
+        candidates,
+        &std::collections::HashMap::new(),
+    )
+}
+
+/// The honest gain applier with the #2601 measured terms: a sole-op
+/// `RemoveNeuron` whose neuron carries a measured term takes
+/// `saving + measured` at the owner, instead of the influence-loss estimate —
+/// the measured candidate is never overwritten by the estimator.
+pub fn apply_honest_remove_neuron_gain_with_measured(
+    creature: &CreatureJson,
+    candidates: &mut [CoordinatedStructuralCandidateJson],
+    measured_terms: &std::collections::HashMap<String, f32>,
+) -> usize {
     let cost_of_growth = super::remove_neuron_net_gain::analysis_cost_of_growth();
     let counts = crate::focus::SynapseCounts::new(creature);
     let mut overridden = 0;
@@ -180,12 +196,16 @@ pub fn apply_honest_remove_neuron_gain(
             continue;
         };
 
-        if let Some(net_gain) = super::remove_neuron_net_gain::estimate_remove_neuron_net_gain(
-            creature,
-            &counts,
-            neuron_uuid,
-            cost_of_growth,
-        ) {
+        let measured = measured_terms.get(neuron_uuid).copied();
+        if let Some(net_gain) =
+            super::remove_neuron_net_gain::estimate_remove_neuron_net_gain_with_measured(
+                creature,
+                &counts,
+                neuron_uuid,
+                cost_of_growth,
+                measured,
+            )
+        {
             candidate.expected_creature_score_gain = net_gain;
             overridden += 1;
         }
@@ -473,6 +493,15 @@ pub fn run_discovery_module(
         syn.metadata.rejection_breakdown.record_many_u32(
             super::diagnostics::rejection_reasons::REJECTION_NON_FINITE_OPERATION,
             invalid,
+        );
+        // Issue #2590: the batch finalisation gate — exact-zero weight
+        // proposals are redundant edges, rejected once per completed batch,
+        // before the cap, the floor and promotion.
+        let zero_weight =
+            super::candidate_aggregation::reject_zero_weight_proposals(&mut result.candidates);
+        syn.metadata.rejection_breakdown.record_many_u32(
+            super::diagnostics::rejection_reasons::REJECTION_ZERO_WEIGHT_PROPOSAL,
+            zero_weight,
         );
         // Issue #2486: drop non-finite gains before the floor and the per-target
         // cap, so they cannot take a cap slot from a finite candidate.
@@ -869,6 +898,14 @@ pub fn merge_discovery_module_results(
             syn.metadata.rejection_breakdown.record_many_u32(
                 super::diagnostics::rejection_reasons::REJECTION_NON_FINITE_OPERATION,
                 invalid,
+            );
+            // Issue #2590: the batch finalisation gate, once per completed
+            // batch — before budget, cap and promotion.
+            let zero_weight =
+                super::candidate_aggregation::reject_zero_weight_proposals(&mut result.candidates);
+            syn.metadata.rejection_breakdown.record_many_u32(
+                super::diagnostics::rejection_reasons::REJECTION_ZERO_WEIGHT_PROPOSAL,
+                zero_weight,
             );
             // Issue #2486: a non-finite gain (+∞ passes the floor) must not take a
             // budget or per-target cap slot either. Rejected here, before the

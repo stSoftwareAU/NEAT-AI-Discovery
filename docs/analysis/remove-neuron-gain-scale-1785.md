@@ -32,6 +32,15 @@ merely mis-tuned: it is between two different quantities.
 realised creature-score-delta scale** — the same scale #1778 established for the
 add paths. It is the complexity saving the host's own score formula will realise,
 minus the calibrated influence the removal costs.
+> **Amended by #2601**: when the synapse pass measured the predicted loss
+> reduction of removing *every* one of the neuron's outgoing synapses (the sum
+> of the #2597 per-synapse removal gains), the net gain is `saving + measured`
+> — the measured term replaces the influence-loss estimate. Both terms are on
+> the creature-score scale this page derives: the saving is `costOfGrowth`-based
+> and the measured term is the same scorer gain the harmful path emits, which
+> `expectedCreatureScoreGain` documents in the same units. The measured term
+> is carried inside the pass (`SynapseAnalysisMetadata::removal_measured_terms`)
+> and never crosses the FFI wire.
 
 Of the three readings #1811 put up, readings 1 and 3 are both correct and
 describe two different missing pieces of the same conversion; reading 2 is

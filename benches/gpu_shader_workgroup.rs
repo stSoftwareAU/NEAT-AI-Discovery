@@ -3,7 +3,7 @@
 //! Measures GPU shader throughput for the core evaluation pipelines:
 //!
 //! 1. **Helpful evaluation** — With and without GPU reduction
-//! 2. **Harmful evaluation** — With and without GPU reduction
+//! 2. (removed — the harmful shader was deleted by #2598)
 //! 3. **`ReLU` evaluation** — Per-element contribution transfer
 //! 4. **Activation evaluation** — Per-element output transfer
 //! 5. **Batched activation** — Multiple configs in one command buffer
@@ -61,38 +61,6 @@ fn bench_helpful_evaluation(c: &mut Criterion) {
             b.iter(|| {
                 let batch: &[&[HelpfulSample]] = &[&samples];
                 let result = gpu.evaluate_helpful_batch(batch);
-                black_box(result)
-            });
-        });
-    }
-
-    group.finish();
-}
-
-/// Benchmark harmful synapse evaluation throughput across sample sizes.
-fn bench_harmful_evaluation(c: &mut Criterion) {
-    if !GpuAnalyzer::gpu_is_available() {
-        eprintln!("Skipping gpu_shader_workgroup benchmarks: no GPU available");
-        return;
-    }
-
-    let gpu = match GpuAnalyzer::new() {
-        Ok(gpu) => gpu,
-        Err(e) => {
-            eprintln!("Skipping gpu_shader_workgroup benchmarks: GPU init failed: {e}");
-            return;
-        }
-    };
-
-    let mut group = c.benchmark_group("gpu_shader_harmful");
-
-    for &size in SAMPLE_SIZES {
-        let samples = create_samples(size);
-
-        group.bench_with_input(BenchmarkId::new("samples", size), &size, |b, _| {
-            b.iter(|| {
-                let batch: &[(&[HelpfulSample], f32)] = &[(&samples, 0.5)];
-                let result = gpu.evaluate_harmful_batch(batch);
                 black_box(result)
             });
         });
@@ -205,7 +173,6 @@ fn bench_batched_activation(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_helpful_evaluation,
-    bench_harmful_evaluation,
     bench_relu_evaluation,
     bench_activation_evaluation,
     bench_batched_activation,

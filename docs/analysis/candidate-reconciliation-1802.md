@@ -87,11 +87,23 @@ for the pass.
 | --------- | ----------------------------------------------------------- | -------------------- |
 | `neuron`  | add-neuron candidates formed by the GPU evaluators           | `analysis::neuron::evaluation` (ReLU split + activation specs) |
 | `synapse` | helpful-synapse work items entering result collection        | `analysis::synapse::target_analysis::evaluation` |
+| `harmful` | existing synapses entering removal preparation               | `analysis::synapse::target_analysis::statistics` (`prepare_harmful_samples`) |
 
 Deliberately outside the ledger:
 
-- **Harmful (synapse-removal) candidates** — a separate population with its own
-  diagnostics, and none of the #1782 drop paths lived there.
+- **Pre-formation, work-item-level drops** (no overlapping samples, a constant
+  source, the within-batch same-target short-circuit) on the neuron surface —
+  they happen before any candidate object exists, and are already counted by
+  #1798 / #1796.
+- **Post-processing** truncation and de-duplication, already counted under
+  `budget_truncated` / `same_target_squash_duplicate`.
+
+> **Superseded by #2600**: the harmful (synapse-removal) population *is* on the
+> ledger now — `prepare_harmful_samples` records every considered synapse, and
+> each verdict (emitted, or one of the seven named reasons — source records
+> missing, no matched samples, non-positive gain, below the gain floor,
+> non-finite gain, truncated by the cap, skipped by the deadline) is recorded
+> on the `harmful` surface and folded into the rejection breakdown.
 - **Pre-formation, work-item-level drops** (no overlapping samples, a constant
   source, the within-batch same-target short-circuit) on the neuron surface —
   they happen before any candidate object exists, and are already counted by

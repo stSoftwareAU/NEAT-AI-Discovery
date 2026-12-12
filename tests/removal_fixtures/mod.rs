@@ -2,10 +2,10 @@
 //! (Issue #2595).
 //!
 //! These fixtures are the shared input data for the removal-scoring sub-issues
-//! (#2596, #2597, #2599). Every consumer computes the same three numbers per
-//! fixture — the shader sign vote, the loss-aware scorer, and the ablation
-//! reference below — so their agreement (or disagreement) is measurable
-//! (`docs/analysis/removal-ablation-ranking-2593.md`).
+//! (#2596, #2597, #2599). The #2596 study compared three numbers per fixture —
+//! the shader sign vote (deleted by #2598), the loss-aware scorer, and the
+//! ablation reference below — and its table lives on as a point-in-time
+//! record in `docs/analysis/removal-ablation-ranking-2593.md`.
 //!
 //! # Conventions (stated once, per Issue #2595)
 //!
@@ -663,8 +663,9 @@ pub fn harmful_non_small_weight_synapse() -> FixtureNet {
 /// A clearly helpful synapse with varying activation: removing it raises
 /// loss. The contribution correlates *positively* (+1.0) with the recorded
 /// residual, so today's correlation-based opposing detector flags it for
-/// removal, and the shader's sign vote calls every non-zero sample harmful —
-/// both are wrong, which is what the removal sub-issues measure.
+/// removal — and the retired shader sign vote used to call every non-zero
+/// sample harmful too; both are wrong, which is what the removal sub-issues
+/// measure.
 ///
 /// Hand-worked literals (f64): baseline 2.5; remove delta −7.5;
 /// flip delta −20.0.
@@ -821,55 +822,4 @@ pub fn near_zero_synapse() -> FixtureNet {
     // Output = −1e-9 vs target 1e-3: residual 1e-3 + 1e-9; kept in f32.
     net.push_samples(&[1.0], &[1e-3], 10);
     net
-}
-
-// =============================================================================
-// Sign-vote mirror (Issue #2596)
-// =============================================================================
-
-/// Test-only CPU mirror of the `src/shaders/harmful.wgsl` sign vote,
-/// including its epsilon gate: a sample votes "harmful" when both |activation|
-/// and `|avg_error|` exceed `EPSILON` and `sign(activation × weight)` equals
-/// `sign(avg_error)`; "helpful" when both exceed `EPSILON` and the signs
-/// differ; otherwise neither.
-///
-/// Returns `(harmful_count, helpful_count, total_count)`.
-pub fn mirror_harmful_vote(samples: &[HelpfulSample], weight: f32) -> (u32, u32, u32) {
-    let epsilon = neat_ai_discovery::analysis::samples::EPSILON;
-    let mut harmful = 0u32;
-    let mut helpful = 0u32;
-    for sample in samples {
-        if sample.activation.abs() > epsilon && sample.avg_error.abs() > epsilon {
-            let signal_sign = signum(sample.activation * weight);
-            let error_sign = signum(sample.avg_error);
-            if signal_sign != 0.0 && error_sign != 0.0 {
-                if signal_sign == error_sign {
-                    harmful += 1;
-                } else {
-                    helpful += 1;
-                }
-            }
-        }
-    }
-    (harmful, helpful, samples.len() as u32)
-}
-
-fn signum(value: f32) -> f32 {
-    if value > 0.0 {
-        1.0
-    } else if value < 0.0 {
-        -1.0
-    } else {
-        0.0
-    }
-}
-
-/// The vote fraction the harmful path emits today:
-/// `(harmful_count − helpful_count) / total_count` (Issue #2596).
-pub fn mirror_harmful_vote_fraction(samples: &[HelpfulSample], weight: f32) -> f32 {
-    let (harmful, helpful, total) = mirror_harmful_vote(samples, weight);
-    if total == 0 {
-        return 0.0;
-    }
-    (harmful as f32 - helpful as f32) / total as f32
 }
