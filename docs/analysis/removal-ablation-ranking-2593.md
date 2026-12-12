@@ -114,7 +114,6 @@ evaluation per sample per weight). The retired sign-vote mirror was the same
 order of complexity as the value-domain row, so replacing the vote with the
 scorer did not change the asymptotic per-synapse cost; #2598 then removed
 the GPU plumbing entirely.
-HEAD
 
 ## 4b. Confirmed-win report (Issue #2602, as at 2026-12-12)
 
@@ -135,7 +134,6 @@ work, fixture set = the eight synapse fixtures):
 The counts are asserted by `tests/removal/issue_2602_report.rs`; wall-clock is
 the #2596 bench, not asserted here. No production success rate has been
 measured for this category yet.
-origin/Develop
 
 ## 5. Notes
 

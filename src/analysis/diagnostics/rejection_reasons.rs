@@ -49,7 +49,6 @@ pub const REJECTION_NON_FINITE_OPERATION: &str = "non_finite_operation";
 /// edit — rejected by the batch finalisation gate (Issue #2590).
 pub const REJECTION_ZERO_WEIGHT_PROPOSAL: &str = "zero_weight_proposal";
 
-HEAD
 // Removal-population reasons (Issue #2600): every verdict on a synapse
 // considered for removal, emitted or not.
 
@@ -77,7 +76,6 @@ pub const REMOVAL_SKIPPED_BY_DEADLINE: &str = "removal_skipped_by_deadline";
 /// A hidden neuron's removal was not proposed because one of its outgoing
 /// synapses was never scored in this pass (Issue #2601).
 pub const REMOVAL_UNSCORED_OUTGOING: &str = "removal_unscored_outgoing_synapse";
-origin/Develop
 /// Target saturation discount collapsed the expected gain to (near) zero.
 pub const REJECTION_SATURATION_DISCOUNTED_TO_ZERO: &str = "saturation_discounted_to_zero";
 
@@ -411,7 +409,6 @@ pub const ALL_REJECTION_REASONS: &[&str] = &[
     REJECTION_NON_FINITE_GAIN,
     REJECTION_NON_FINITE_OPERATION,
     REJECTION_ZERO_WEIGHT_PROPOSAL,
-HEAD
     REMOVAL_SOURCE_RECORDS_MISSING,
     REMOVAL_NO_MATCHED_SAMPLES,
     REMOVAL_NON_POSITIVE_GAIN,
@@ -420,7 +417,6 @@ HEAD
     REMOVAL_TRUNCATED_BY_CAP,
     REMOVAL_SKIPPED_BY_DEADLINE,
     REMOVAL_UNSCORED_OUTGOING,
-origin/Develop
     REJECTION_SATURATION_DISCOUNTED_TO_ZERO,
     REJECTION_PESSIMISM_DISCOUNTED_TO_ZERO,
     REJECTION_INTERFERENCE_FILTERED,
