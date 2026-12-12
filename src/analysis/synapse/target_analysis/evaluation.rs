@@ -685,11 +685,15 @@ pub(crate) fn process_harmful_batch_from_prepared(
 
     let target_squash = ctx.neuron_squash_map.get(target_uuid).copied();
 
+    let counts = ctx.harmful_counts.as_ref();
+    let mut skipped_by_deadline = 0usize;
     for work in harmful_work {
         // Issue #2597: respect the analysis deadline between synapses, in
         // addition to the per-target deadline check in the caller.
         if deadline_passed(&ctx.deadline) {
-            break;
+            // Issue #2600: every skipped synapse is counted.
+            skipped_by_deadline += 1;
+            continue;
         }
         // Issue #1164: harmful (synapse-removal) candidates intentionally do
         // not consult or update the within-batch failure tracker. The tracker
@@ -717,9 +721,29 @@ pub(crate) fn process_harmful_batch_from_prepared(
                 target_squash,
             );
 
+        // Issue #2601: keep the predicted removal gain for every scored
+        // existing synapse, positive or not, grouped by source neuron — the
+        // hidden-neuron removal proposal sums these at finalisation. Inputs
+        // are not removable neurons, so their entries are never read.
+        if ctx
+            .neuron_type_map
+            .get(work.from_uuid)
+            .is_some_and(|t| *t == "hidden")
+        {
+            let entry = results
+                .removal_gain_by_source
+                .entry(work.from_uuid.to_string())
+                .or_insert((0.0, 0));
+            entry.0 += neuron_error_improvement;
+            entry.1 += 1;
+        }
         if neuron_error_improvement <= 0.0 {
+            counts.record_reason(&counts.non_positive_gain, 1);
             continue;
         }
+        // Emitted-at-decision is not a final verdict: post-processing may yet
+        // drop the candidate under a named reason (floor, non-finite, cap).
+        // The final emission count is recorded at finalisation.
 
         let confidence_metrics =
             compute_confidence_metrics(&work.samples, neuron_error_improvement, None);
@@ -747,6 +771,9 @@ pub(crate) fn process_harmful_batch_from_prepared(
         });
     }
 
+    if skipped_by_deadline > 0 {
+        counts.record_reason(&counts.skipped_by_deadline, skipped_by_deadline);
+    }
     results.harmful.extend(harmful_candidates);
     Ok(())
 }

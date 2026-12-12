@@ -115,6 +115,26 @@ order of complexity as the value-domain row, so replacing the vote with the
 scorer did not change the asymptotic per-synapse cost; #2598 then removed
 the GPU plumbing entirely.
 
+## 4b. Confirmed-win report (Issue #2602, as at 2026-12-12)
+
+Measured over the ten #2595 fixture edges (commit `HEAD` of the #2600–#2602
+work, fixture set = the eight synapse fixtures):
+
+| Metric | Count |
+|---|---|
+| removals considered | 10 |
+| emitted by the harmful path | 5 |
+| emitted removals the ablation reference confirms | 5 |
+| error-improving wins | 5 (every emitted removal's whole gain is the measured loss reduction) |
+| complexity-only wins | 0 (no saving-only removal exists on the synapse fixtures) |
+| opposing-detector removal confirmations | 4 |
+| scored samples | 306 |
+| confirmed wins per scored sample | 5 / 306 ≈ 0.0163 |
+
+The counts are asserted by `tests/removal/issue_2602_report.rs`; wall-clock is
+the #2596 bench, not asserted here. No production success rate has been
+measured for this category yet.
+
 ## 5. Notes
 
 - **Typed aggregation (MAXIMUM/MINIMUM/IF) is not covered**: no committed
