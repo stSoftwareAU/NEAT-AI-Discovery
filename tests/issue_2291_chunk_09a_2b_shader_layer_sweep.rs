@@ -448,9 +448,10 @@ fn workgroup_size_matches_every_wgsl_file() {
         }
     }
     assert_eq!(
-        seen, 7,
-        "the record's constants table checks 7 `@workgroup_size` lines (10 at the baseline; \
-         #2309 deleted matching.wgsl and relu_reduce.wgsl, #2316 deleted bias.wgsl)"
+        seen, 5,
+        "the record's constants table checks 5 `@workgroup_size` lines (10 at the baseline; \
+         #2309 deleted matching.wgsl and relu_reduce.wgsl, #2316 deleted bias.wgsl, \
+         #2598 deleted harmful.wgsl and harmful_reduce.wgsl)"
     );
 }
 

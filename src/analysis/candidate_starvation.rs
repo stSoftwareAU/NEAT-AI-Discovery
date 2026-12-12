@@ -112,6 +112,7 @@ pub const UPSTREAM_REJECTION_REASONS: &[&str] = &[
     // Issue #2590: a redundant exact-zero weight proposal is an invalid
     // operation rejected before the gate, its non-finite twin.
     reasons::REJECTION_ZERO_WEIGHT_PROPOSAL,
+HEAD
     // Issue #2600: removal synapses dropped before their scoring — no data,
     // no matched samples, or the deadline arrived first. Generation-side
     // evidence, not over-rejection.
@@ -119,6 +120,7 @@ pub const UPSTREAM_REJECTION_REASONS: &[&str] = &[
     reasons::REMOVAL_NO_MATCHED_SAMPLES,
     reasons::REMOVAL_SKIPPED_BY_DEADLINE,
     reasons::REMOVAL_UNSCORED_OUTGOING,
+origin/Develop
     reasons::REJECTION_DUPLICATE_OF_FAILURE_CACHE,
     reasons::REJECTION_ADD_SYNAPSE_GATED,
     reasons::REJECTION_CPU_PRE_REJECT_NO_SIGNAL,

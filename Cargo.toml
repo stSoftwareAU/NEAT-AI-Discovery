@@ -17,7 +17,11 @@ name = "neat_ai_discovery"
 crate-type = ["cdylib", "rlib"]  # cdylib for .so/.dylib, rlib for Rust integration.
 
 [dependencies]
+<<<<<<< HEAD
 neat-compact-f32 = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", branch = "issue-908-no-zero-weight-manufacture" }
+=======
+neat-compact-f32 = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.35.3" }
+>>>>>>> origin/Develop
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 anyhow = "1.0"
