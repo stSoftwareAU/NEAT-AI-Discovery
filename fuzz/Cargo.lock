@@ -19,9 +19,9 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "ahash"
-version = "0.8.16"
+version = "0.8.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
+checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
  "const-random",
@@ -439,9 +439,9 @@ dependencies = [
 
 [[package]]
 name = "chrono"
-version = "0.4.45"
+version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
  "num-traits",
@@ -1075,12 +1075,12 @@ dependencies = [
 
 [[package]]
 name = "neat-compact-f32"
-version = "0.31.12"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.31.12#ab0da518f63286c0a4b4c57b379ed1117f708a0c"
+version = "0.31.14"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?branch=issue-908-no-zero-weight-manufacture#69a9f19949b147a80e5456457abac797b150406b"
 
 [[package]]
 name = "neat_ai_discovery"
-version = "0.74.377"
+version = "0.74.378"
 dependencies = [
  "anyhow",
  "arrow",

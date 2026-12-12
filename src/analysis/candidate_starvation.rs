@@ -104,6 +104,9 @@ pub const GATE_SIDE_REJECTION_REASONS: &[&str] = &[
 pub const UPSTREAM_REJECTION_REASONS: &[&str] = &[
     // Invalid operation parameters are rejected before the scoring gate.
     reasons::REJECTION_NON_FINITE_OPERATION,
+    // Issue #2590: a redundant exact-zero weight proposal is an invalid
+    // operation rejected before the gate, its non-finite twin.
+    reasons::REJECTION_ZERO_WEIGHT_PROPOSAL,
     reasons::REJECTION_DUPLICATE_OF_FAILURE_CACHE,
     reasons::REJECTION_ADD_SYNAPSE_GATED,
     reasons::REJECTION_CPU_PRE_REJECT_NO_SIGNAL,
