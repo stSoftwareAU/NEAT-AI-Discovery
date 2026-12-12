@@ -241,12 +241,10 @@ fn member_scalar(module: &Module, ty: naga::Handle<naga::Type>) -> String {
 #[test]
 fn rust_pod_structs_have_pinned_size_and_alignment() {
     // Pinned values from Issue #2289; a change here must be matched in the WGSL mirror.
-    let expected: [(&str, usize, usize); 10] = [
+    let expected: [(&str, usize, usize); 8] = [
         ("GpuHelpfulSample", 8, 4),
         ("HelpfulContribution", 48, 4),
         ("HelpfulUniforms", 16, 4),
-        ("HarmfulContribution", 16, 4),
-        ("HarmfulUniforms", 16, 4),
         ("ReluContribution", 40, 4),
         ("ReluUniforms", 16, 4),
         ("ActivationOutput", 28, 4),
@@ -363,8 +361,9 @@ fn every_wgsl_mirror_matches_its_rust_struct_layout() {
             mirrors_checked += 1;
         }
     }
-    // 10 structs across 18 shader declarations — guards against a silently shrunk map.
-    assert_eq!(mirrors_checked, 18);
+    // 8 structs across 13 shader declarations (the harmful pair was deleted by
+    // #2598) — guards against a silently shrunk map.
+    assert_eq!(mirrors_checked, 13);
 }
 
 #[test]
