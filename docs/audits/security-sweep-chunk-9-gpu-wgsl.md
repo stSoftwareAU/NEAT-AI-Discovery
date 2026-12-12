@@ -120,8 +120,6 @@ The on-disk inventory is therefore 29 Rust files and 7 WGSL shaders.
 | `src/analysis/gpu/shaders.rs` | 392 | finding filed — #2311 (`GPU_INIT_TIMEOUT_SECS` L143 duplicates `device.rs:54` as an independent literal with no equality pin); `WORKGROUP_SIZE` pinned to the 8 embedded kernels by the naga test (L280 at the baseline; `RELU_REDUCE_SHADER` and its `ALL_SHADERS` entry since removed by #2309), the other constants bounded by const asserts |
 | `src/shaders/activation.wgsl` | 232 | finding filed — #2308 (`is_finite_value` at L35 is a float self-comparison fast-math may fold, so the L223 output guard can pass an overflowed Inf/NaN as `valid`); `sample_count` guard L195, no barrier, unused `epsilon` refuted |
 | `src/shaders/activation_reduce.wgsl` | 101 | audited, no finding — zero-padded load L76–L80 keeps every read in bounds and adds a neutral element; barriers L83/L94 sit under uniform control flow |
-| `src/shaders/harmful.wgsl` | 64 | audited, no finding — **retired by #2598** — `length` guard L40 before any access, no barrier, `epsilon` comparisons at L50 reject NaN, no division |
-| `src/shaders/harmful_reduce.wgsl` | 92 | audited, no finding — **retired by #2598** — zero-padded load L67–L71; barriers L74/L85 sit under uniform control flow |
 | `src/shaders/helpful.wgsl` | 96 | audited, no finding — `length` guard L48 before any access, no barrier, `epsilon` comparisons at L67/L74/L79 reject NaN, no division |
 | `src/shaders/helpful_reduce.wgsl` | 116 | audited, no finding — zero-padded load L91–L95; barriers L98/L109 sit under uniform control flow |
 | `src/shaders/relu.wgsl` | 89 | finding filed — #2308 (the L63 `is_finite_value` input skip); `length` guard L45, no barrier, `epsilon` guards L73/L81, unused `threshold` refuted |
@@ -131,7 +129,6 @@ The on-disk inventory is therefore 29 Rust files and 7 WGSL shaders.
 | Path | Lines | Outcome |
 | --- | --- | --- |
 | `src/analysis/gpu/activation_evaluation.rs` | 718 | finding filed — #2313 (the `map_async` callback `.expect` at L297 and L666 panics when a timed-out wait drops its receivers, and the batched path aborts when two or more configs are still mapping), #2314 (a set of 4,793,491+ samples exceeds the 128 MiB binding limit at `create_bind_group` L160 and L495, and wgpu 30 panics instead of returning `Err`); the casts at L146/L179/L224/L456/L480/L583, the staging buffers at L266/L278/L528/L540 and the map-wait propagation at L302/L674 are refuted |
-| `src/analysis/gpu/harmful_evaluation.rs` | 453 | finding filed — **retired by #2598** (the harmful sign-vote shader, pipelines, queue request and stats structs were deleted) | — #2313 (the `map_async` callback `.expect` at L376 panics when a timed-out wait drops its receivers, and aborts when two or more maps are still outstanding), #2314 (a set of 8,388,609+ samples exceeds the 128 MiB binding limit at `create_bind_group` L217, and wgpu 30 panics instead of returning `Err`); the casts at L206/L245/L255/L274, the staging buffers at L320/L334 and the map-wait propagation at L383 are refuted |
 | `src/analysis/gpu/helpful_evaluation.rs` | 591 | finding filed — #2313 (the `map_async` callback `.expect` at L446 panics when a timed-out wait drops its receivers, and aborts when two or more maps are still outstanding), #2314 (a set of 2,796,203+ samples exceeds the 128 MiB binding limit at `create_bind_group` L124, and wgpu 30 panics instead of returning `Err`); the casts at L295/L349/L365/L374/L382, the `copy_size` readback chain L374→L405→L426→L441/L461 and the map-wait propagation at L455 are refuted |
 | `src/analysis/gpu/relu_evaluation.rs` | 242 | finding filed — #2313 (the `map_async` callback `.expect` at L185 panics when a timed-out wait drops its receiver), #2314 (a set of 3,355,444+ samples exceeds the 128 MiB binding limit at `create_bind_group` L128, and wgpu 30 panics instead of returning `Err`); the casts at L117/L166, the staging buffer at L148 and the map-wait propagation at L190 are refuted |
 | `src/analysis/gpu/sample_limits.rs` | 210 | audited, no finding — `checked_mul` (L33) bails before the `as u64` widening (L39), both `max_storage_buffer_binding_size` (L41) and `max_buffer_size` (L49) are checked per binding, and the dispatch count (L58–L59) is bounded by `max_compute_workgroups_per_dimension`; every caller passes the live `device.limits()` and the batched paths check the `max_sample_len` their per-slot buffers are sized to (refuted candidates in the evaluation refuted region); read at `3f103b9`, added after the baseline |
@@ -1755,13 +1752,10 @@ that region; pinned by `tests/issue_2249_chunk9_ledger_complete.rs`.
 - [x] `src/analysis/gpu/shaders.rs` — shaders — finding filed — #2311
 - [x] `src/shaders/activation.wgsl` — shaders — finding filed — #2308
 - [x] `src/shaders/activation_reduce.wgsl` — shaders — audited, no finding
-- [x] `src/shaders/harmful.wgsl` — shaders — audited, no finding
-- [x] `src/shaders/harmful_reduce.wgsl` — shaders — audited, no finding
 - [x] `src/shaders/helpful.wgsl` — shaders — audited, no finding
 - [x] `src/shaders/helpful_reduce.wgsl` — shaders — audited, no finding
 - [x] `src/shaders/relu.wgsl` — shaders — finding filed — #2308
 - [x] `src/analysis/gpu/activation_evaluation.rs` — evaluation — finding filed — #2313, #2314
-- [x] `src/analysis/gpu/harmful_evaluation.rs` — evaluation — finding filed — #2313, #2314
 - [x] `src/analysis/gpu/helpful_evaluation.rs` — evaluation — finding filed — #2313, #2314
 - [x] `src/analysis/gpu/relu_evaluation.rs` — evaluation — finding filed — #2313, #2314
 - [x] `src/analysis/gpu/sample_limits.rs` — evaluation — audited, no finding (gap, #2249)
