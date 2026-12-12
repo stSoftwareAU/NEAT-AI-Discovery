@@ -42,12 +42,6 @@
 /// Uses parallel reduction to compute sum of (error × activation) and sum of (activation²).
 pub const HELPFUL_SHADER: &str = include_str!("../../shaders/helpful.wgsl");
 
-/// Harmful synapse analysis shader.
-///
-/// Computes statistics for existing synapses that may be increasing error.
-/// Identifies synapses that could be candidates for removal or weight adjustment.
-pub const HARMFUL_SHADER: &str = include_str!("../../shaders/harmful.wgsl");
-
 /// `ReLU` activation analysis shader.
 ///
 /// Evaluates `ReLU` activation candidates by computing statistics for samples
@@ -67,14 +61,6 @@ pub const ACTIVATION_SHADER: &str = include_str!("../../shaders/activation.wgsl"
 ///
 /// For 100K samples: 4.8MB → 18.8KB transfer
 pub const HELPFUL_REDUCE_SHADER: &str = include_str!("../../shaders/helpful_reduce.wgsl");
-
-/// Harmful contribution reduction shader (Issue #218).
-///
-/// Performs parallel tree reduction within workgroups to aggregate `HarmfulContribution`
-/// data on the GPU. This reduces GPU→CPU data transfer by ~250× for large sample counts.
-///
-/// For 100K samples: 1.6MB → 6.3KB transfer
-pub const HARMFUL_REDUCE_SHADER: &str = include_str!("../../shaders/harmful_reduce.wgsl");
 
 /// Activation output reduction shader (Issue #567).
 ///
@@ -191,11 +177,9 @@ mod tests {
     /// Every embedded shader, paired with a human-readable name for assertions.
     const ALL_SHADERS: &[(&str, &str)] = &[
         ("helpful", HELPFUL_SHADER),
-        ("harmful", HARMFUL_SHADER),
         ("relu", RELU_SHADER),
         ("activation", ACTIVATION_SHADER),
         ("helpful_reduce", HELPFUL_REDUCE_SHADER),
-        ("harmful_reduce", HARMFUL_REDUCE_SHADER),
         ("activation_reduce", ACTIVATION_REDUCE_SHADER),
     ];
 
@@ -227,10 +211,6 @@ mod tests {
             "HELPFUL_SHADER should contain @compute decorator"
         );
         assert!(
-            HARMFUL_SHADER.contains("@compute"),
-            "HARMFUL_SHADER should contain @compute decorator"
-        );
-        assert!(
             RELU_SHADER.contains("@compute"),
             "RELU_SHADER should contain @compute decorator"
         );
@@ -241,10 +221,6 @@ mod tests {
         assert!(
             HELPFUL_REDUCE_SHADER.contains("@compute"),
             "HELPFUL_REDUCE_SHADER should contain @compute decorator"
-        );
-        assert!(
-            HARMFUL_REDUCE_SHADER.contains("@compute"),
-            "HARMFUL_REDUCE_SHADER should contain @compute decorator"
         );
         assert!(
             ACTIVATION_REDUCE_SHADER.contains("@compute"),
@@ -360,9 +336,8 @@ mod tests {
     // helper, switching reduction strategy) would break for no reason. The
     // observable behaviour they were standing in for — that the reduce shaders
     // produce correct aggregated statistics — is verified end-to-end by
-    // `tests/gpu/gpu_workgroup_reduction.rs` (`test_helpful_reduction_correctness`,
-    // `test_harmful_reduction_correctness`, etc.), and the reduce shaders'
-    // WGSL validity plus workgroup size are now covered by
-    // `test_shaders_are_valid_wgsl` and
+    // `tests/gpu/gpu_workgroup_reduction.rs` (`test_helpful_reduction_correctness`),
+    // and the reduce shaders' WGSL validity plus workgroup size are now covered
+    // by `test_shaders_are_valid_wgsl` and
     // `test_compute_entry_points_declare_workgroup_size` above.
 }

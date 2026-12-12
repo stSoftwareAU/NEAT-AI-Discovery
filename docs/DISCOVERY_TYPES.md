@@ -2007,7 +2007,11 @@ precision (see `docs/analysis/removal-ablation-ranking-2593.md`). Removal
 candidates no longer receive the add-synapse failure-cache correction: a
 failed addition is not evidence that a removal will fail.
 
-**Current status**: 🟢 Active (Issue #416 fixed, Issue #2597 applied)
+**Issue #2598**: The sign-vote shader, its pipelines, the queue request and
+their stats plumbing were deleted entirely — the removal decision is pure
+CPU scoring, and no documentation describes the shader as live.
+
+**Current status**: 🟢 Active (Issue #416 fixed, Issues #2597/#2598 applied)
 
 **Output**: Emitted as `harmfulSynapses` in the analysis result with
 `removeSynapse` operations.

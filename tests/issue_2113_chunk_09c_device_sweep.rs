@@ -147,15 +147,13 @@ const SWEEP_SYMBOLS: [(&str, &str); 5] = [
 /// `evaluate_bias_gpu` was removed with the unreachable GPU bias path
 /// (Issue #2316); the record's row for it described the code at this
 /// sweep's pinned baseline, before that removal.
-const ENTRY_POINTS: [&str; 10] = [
+const ENTRY_POINTS: [&str; 8] = [
     "evaluate_relu_gpu",
     "evaluate_relu_gpu_with_budget",
     "evaluate_activation_gpu",
     "evaluate_activation_gpu_with_budget",
     "evaluate_activations_batched_gpu",
     "evaluate_activations_batched_gpu_with_budget",
-    "evaluate_harmful_batch",
-    "evaluate_harmful_batch_with_budget",
     "evaluate_helpful_batch",
     "evaluate_helpful_batch_with_budget",
 ];
@@ -640,8 +638,8 @@ fn every_delegation_row_still_delegates_to_an_entry_point() {
     let rows = audit_table(DELEGATION_TABLE);
     assert_eq!(
         rows.len(),
-        13,
-        "5 inherent wrappers + 3 GpuEvaluator + 5 RequestEvaluator delegations"
+        11,
+        "5 inherent wrappers + 3 GpuEvaluator + 3 RequestEvaluator delegations (the harmful pair is retired, Issue #2598)"
     );
     for row in &rows {
         assert_eq!(row.len(), 3, "caller | delegates to | cited at: {row:?}");
@@ -677,7 +675,11 @@ fn every_delegation_row_still_delegates_to_an_entry_point() {
 #[test]
 fn every_empty_input_short_circuit_carries_a_benign_verdict() {
     let rows = audit_table(SHORT_CIRCUIT_TABLE);
-    assert_eq!(rows.len(), 6, "one row per empty-input `Ok` short-circuit");
+    assert_eq!(
+        rows.len(),
+        5,
+        "one row per empty-input `Ok` short-circuit (the harmful row is retired, Issue #2598)"
+    );
     for row in &rows {
         assert_eq!(
             row.len(),

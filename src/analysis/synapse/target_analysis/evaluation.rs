@@ -669,26 +669,13 @@ pub(crate) fn collect_and_process_helpful_results(
 pub(crate) fn process_harmful_batch_from_prepared(
     target_uuid: &str,
     harmful_work: &[PreparedHarmfulWork<'_>],
-    gpu: &GpuWorkQueue,
     ctx: &TargetAnalysisContext,
     cache: &RecordCache,
     results: &mut TargetAnalysisResults,
 ) -> Result<()> {
-    // Issue #1548: share samples with the GPU queue via an Arc refcount clone
-    // instead of deep-copying each sample Vec for queue ownership.
-    let batch_input: Vec<(Arc<Vec<HelpfulSample>>, f32)> = harmful_work
-        .iter()
-        .map(|w| (Arc::clone(&w.samples), w.weight))
-        .collect();
-
-    // Issue #2598 deletes the unreferenced GPU sign-vote plumbing; until then
-    // the batch stays submitted so the shader keeps being exercised, but its
-    // stats are no longer read by any production decision.
-    let _batch_stats = {
-        let _timing = TimingScope::shader(&ctx.timing_collector, "harmful");
-        gpu.evaluate_harmful_batch(batch_input, &ctx.deadline)?
-    };
-
+    // Issue #2598: the GPU sign-vote shader, pipelines and queue request are
+    // gone — the decision has been the CPU scorer since #2597, and nothing
+    // submitted a harmful batch any more.
     let mut harmful_candidates = Vec::with_capacity(harmful_work.len());
     let target_stats = cache
         .get(target_uuid)

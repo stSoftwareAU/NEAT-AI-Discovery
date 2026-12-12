@@ -84,7 +84,6 @@ impl StaleReason {
 pub(crate) fn has_live_receiver(request: &GpuWorkRequest) -> bool {
     match request {
         GpuWorkRequest::HelpfulBatch { liveness, .. }
-        | GpuWorkRequest::HarmfulBatch { liveness, .. }
         | GpuWorkRequest::ReluEval { liveness, .. }
         | GpuWorkRequest::ActivationEval { liveness, .. }
         | GpuWorkRequest::ActivationBatchEval { liveness, .. } => liveness.is_live(),
@@ -96,7 +95,6 @@ pub(crate) fn has_live_receiver(request: &GpuWorkRequest) -> bool {
 fn request_budget(request: &GpuWorkRequest) -> Option<GpuTimeBudget> {
     match request {
         GpuWorkRequest::HelpfulBatch { budget, .. }
-        | GpuWorkRequest::HarmfulBatch { budget, .. }
         | GpuWorkRequest::ReluEval { budget, .. }
         | GpuWorkRequest::ActivationEval { budget, .. }
         | GpuWorkRequest::ActivationBatchEval { budget, .. } => Some(*budget),
@@ -121,7 +119,7 @@ pub(crate) fn stale_reason(request: &GpuWorkRequest) -> Option<StaleReason> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::samples::{HarmfulStats, ReluStats};
+    use crate::analysis::samples::ReluStats;
     use anyhow::Result;
     use crossbeam_channel::bounded;
     use std::time::{Duration, Instant};
@@ -147,17 +145,10 @@ mod tests {
     /// Build a request of each non-helpful variant with the given budget and
     /// liveness, so the per-variant tests stay short.
     fn other_variants(budget: GpuTimeBudget, liveness: &CallerLiveness) -> Vec<GpuWorkRequest> {
-        let (harmful_tx, _harmful_rx) = bounded::<Result<Vec<HarmfulStats>>>(1);
         let (relu_tx, _relu_rx) = bounded::<Result<(ReluStats, ReluStats, f32)>>(1);
         let (act_tx, _act_rx) = bounded::<Result<(f32, f32, f32, u32)>>(1);
         let (batch_tx, _batch_rx) = bounded::<Result<Vec<(f32, f32, f32, u32)>>>(1);
         vec![
-            GpuWorkRequest::HarmfulBatch {
-                samples_with_weights: vec![],
-                response_tx: harmful_tx,
-                budget,
-                liveness: liveness.clone(),
-            },
             GpuWorkRequest::ReluEval {
                 samples: vec![],
                 threshold: 0.0,

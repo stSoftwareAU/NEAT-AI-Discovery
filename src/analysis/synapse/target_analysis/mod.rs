@@ -455,14 +455,14 @@ pub(crate) fn analyse_single_target(
         )?;
     }
 
-    // Process harmful synapses (GPU submission + result processing)
+    // Process harmful synapses (Issue #2598: CPU scoring only — the GPU
+    // sign-vote path is gone).
     if let Some(harmful_work) = harmful_prep
         && !harmful_work.is_empty()
     {
         evaluation::process_harmful_batch_from_prepared(
             target_uuid,
             &harmful_work,
-            gpu,
             ctx,
             cache,
             &mut results,

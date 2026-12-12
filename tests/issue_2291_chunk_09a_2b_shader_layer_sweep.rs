@@ -19,8 +19,7 @@ use neat_ai_discovery::analysis::gpu::device::{
 };
 use neat_ai_discovery::analysis::gpu::shaders::{
     ACTIVATION_REDUCE_SHADER, ACTIVATION_SHADER, GPU_INIT_TIMEOUT_SECS, GPU_REDUCTION_THRESHOLD,
-    GPU_SHUTDOWN_TIMEOUT_SECS, HARMFUL_REDUCE_SHADER, HARMFUL_SHADER, HELPFUL_REDUCE_SHADER,
-    HELPFUL_SHADER, RELU_SHADER, WORKGROUP_SIZE,
+    GPU_SHUTDOWN_TIMEOUT_SECS, HELPFUL_REDUCE_SHADER, HELPFUL_SHADER, RELU_SHADER, WORKGROUP_SIZE,
 };
 
 const RECORD: &str = "docs/audits/security-sweep-chunk-9-gpu-wgsl.md";
@@ -64,7 +63,7 @@ struct CallSite {
 /// The seven call sites named in Issue #2291. The eighth (`bias_evaluation.rs:30`,
 /// `bias.wgsl`) was removed with the unreachable GPU bias path (Issue #2316);
 /// the record's row for it describes the code at the sweep's pinned baseline.
-fn call_sites() -> [CallSite; 7] {
+fn call_sites() -> [CallSite; 5] {
     let site = |at, wgsl, source, slice, kinds| CallSite {
         at,
         wgsl,
@@ -84,20 +83,6 @@ fn call_sites() -> [CallSite; 7] {
             "activation_evaluation.rs:53",
             "activation_reduce.wgsl",
             ACTIVATION_REDUCE_SHADER,
-            "STANDARD_BINDINGS",
-            STANDARD,
-        ),
-        site(
-            "harmful_evaluation.rs:38",
-            "harmful.wgsl",
-            HARMFUL_SHADER,
-            "STANDARD_BINDINGS",
-            STANDARD,
-        ),
-        site(
-            "harmful_evaluation.rs:56",
-            "harmful_reduce.wgsl",
-            HARMFUL_REDUCE_SHADER,
             "STANDARD_BINDINGS",
             STANDARD,
         ),

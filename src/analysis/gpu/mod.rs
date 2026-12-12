@@ -13,7 +13,6 @@
 //! ├── device.rs                 <- GPU device management (Issue #272)
 //! ├── analyzer.rs               <- Core GpuAnalyzer struct, initialisation, shared logic
 //! ├── helpful_evaluation.rs     <- Helpful synapse GPU evaluation (Issue #520)
-//! ├── harmful_evaluation.rs     <- Harmful synapse GPU evaluation (Issue #520)
 //! ├── relu_evaluation.rs        <- ReLU activation GPU evaluation (Issue #520)
 //! ├── activation_evaluation.rs  <- Activation function GPU evaluation (Issue #520)
 //! ├── budget.rs                 <- Per-request GPU time budget (Issue #1928)
@@ -40,7 +39,6 @@ pub mod analyzer;
 pub mod breaker;
 pub mod budget;
 pub mod device;
-pub mod harmful_evaluation;
 pub mod heartbeat;
 pub mod helpful_evaluation;
 pub mod inflight;
@@ -94,7 +92,7 @@ pub use queue::recovery::{
 pub use shaders::{
     ACTIVATION_REDUCE_SHADER, ACTIVATION_SHADER,
     GPU_INIT_TIMEOUT_SECS as SHADER_GPU_INIT_TIMEOUT_SECS, GPU_SHUTDOWN_TIMEOUT_SECS,
-    HARMFUL_SHADER, HELPFUL_SHADER, MIN_NEURON_SAMPLE_COUNT, RELU_SHADER, WORKGROUP_SIZE,
+    HELPFUL_SHADER, MIN_NEURON_SAMPLE_COUNT, RELU_SHADER, WORKGROUP_SIZE,
 };
 
 // Re-export test helper function for batch size tests
@@ -154,7 +152,6 @@ mod tests {
         // Note: We check for meaningful content rather than just non-empty,
         // since these are compile-time constants and clippy flags empty checks.
         assert!(HELPFUL_SHADER.contains("@compute"));
-        assert!(HARMFUL_SHADER.contains("@compute"));
         assert!(RELU_SHADER.contains("@compute"));
         assert!(ACTIVATION_SHADER.contains("@compute"));
 
