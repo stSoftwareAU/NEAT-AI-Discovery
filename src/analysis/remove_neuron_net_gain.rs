@@ -106,10 +106,42 @@ pub fn estimate_remove_neuron_net_gain(
     neuron_uuid: &str,
     cost_of_growth: f32,
 ) -> Option<f32> {
-    let influence = estimate_remove_neuron_gain(creature, neuron_uuid)?;
+    estimate_remove_neuron_net_gain_with_measured(
+        creature,
+        counts,
+        neuron_uuid,
+        cost_of_growth,
+        None,
+    )
+}
+
+/// The net-gain rule with a measured error term (Issue #2601).
+///
+/// When the synapse pass measured the predicted loss reduction of removing
+/// every one of the neuron's outgoing synapses (`measured = Some(sum of the
+/// #2597 per-synapse removal gains, positive or not)`), the net gain is
+/// `saving + measured`: the measured term replaces the influence-loss
+/// estimate, because it already prices the neuron's actual downstream
+/// contribution on the same scale as the saving (both are creature-score
+/// units — see `docs/analysis/remove-neuron-gain-scale-1785.md`). Without a
+/// measured term the influence estimate is used, exactly as before.
+pub fn estimate_remove_neuron_net_gain_with_measured(
+    creature: &CreatureJson,
+    counts: &SynapseCounts<'_>,
+    neuron_uuid: &str,
+    cost_of_growth: f32,
+    measured: Option<f32>,
+) -> Option<f32> {
     let (incoming, outgoing) = counts.get(neuron_uuid);
     let saving = calculate_removal_savings(incoming, outgoing, cost_of_growth);
-    Some(removal_net_gain(saving, influence))
+    match measured {
+        Some(measured) if measured.is_finite() => Some(saving + measured),
+        Some(_) => None,
+        None => {
+            let influence = estimate_remove_neuron_gain(creature, neuron_uuid)?;
+            Some(removal_net_gain(saving, influence))
+        }
+    }
 }
 
 /// Whether a sole-op `RemoveNeuron` candidate's net gain clears the removal
@@ -130,6 +162,88 @@ pub fn removal_net_gain_accepted(
         1.0
     };
     net_gain >= removal_net_gain_floor(cost_of_growth) * multiplier
+}
+
+/// The measured-removal proposal (Issue #2601).
+///
+/// Pure decision over the per-source sums the synapse pass already computed:
+/// a hidden neuron whose every outgoing synapse was scored in this pass and
+/// whose summed #2597 removal gains are positive gets one sole-op
+/// `RemoveNeuron` candidate at the owner's `saving + measured` gain. A neuron
+/// with an unscored outgoing synapse yields no candidate and is counted under
+/// [`REMOVAL_UNSCORED_OUTGOING`]; a neuron whose measured term is non-positive
+/// yields no candidate (its removal does not lower loss).
+///
+/// Returns the candidates, the measured terms for the honest-gain applier,
+/// and the unscored-skip count. No extra pass over samples: the sums ride on
+/// the per-synapse scores the harmful path already computed.
+pub fn propose_measured_neuron_removals(
+    creature: &CreatureJson,
+    removal_gain_by_source: &std::collections::HashMap<String, (f32, usize)>,
+) -> (
+    Vec<crate::CoordinatedStructuralCandidateJson>,
+    std::collections::HashMap<String, f32>,
+    usize,
+) {
+    let outgoing_by_source: std::collections::HashMap<&str, usize> =
+        creature
+            .synapses
+            .iter()
+            .fold(std::collections::HashMap::new(), |mut map, synapse| {
+                *map.entry(synapse.from_uuid.as_str()).or_insert(0) += 1;
+                map
+            });
+    let counts = crate::focus::SynapseCounts::new(creature);
+    let cost_of_growth = analysis_cost_of_growth();
+
+    let mut candidates = Vec::new();
+    let mut measured_terms = std::collections::HashMap::new();
+    let mut unscored = 0usize;
+    for (source, (sum, scored)) in removal_gain_by_source {
+        let is_hidden = creature
+            .neurons
+            .iter()
+            .any(|n| n.uuid == *source && n.neuron_type == "hidden");
+        if !is_hidden {
+            continue;
+        }
+        let outgoing = outgoing_by_source
+            .get(source.as_str())
+            .copied()
+            .unwrap_or(0);
+        if *scored < outgoing {
+            if *sum > 0.0 {
+                unscored += 1;
+            }
+            continue;
+        }
+        if *sum <= 0.0 {
+            continue;
+        }
+        let Some(net_gain) = estimate_remove_neuron_net_gain_with_measured(
+            creature,
+            &counts,
+            source,
+            cost_of_growth,
+            Some(*sum),
+        ) else {
+            continue;
+        };
+        let saving = net_gain - sum;
+        measured_terms.insert(source.clone(), *sum);
+        candidates.push(crate::CoordinatedStructuralCandidateJson {
+            remove_neuron_compensation: None,
+            constant_neuron_bias_fold: None,
+            operations: vec![crate::CoordinatedStructuralOpJson::RemoveNeuron {
+                neuron_uuid: source.clone(),
+            }],
+            expected_creature_score_gain: net_gain,
+            comment: Some(format!(
+                "Remove hidden neuron {source}: measured error term {sum:.6} + complexity saving {saving:.6} = {net_gain:.6}"
+            )),
+        });
+    }
+    (candidates, measured_terms, unscored)
 }
 
 #[cfg(test)]
@@ -246,5 +360,149 @@ mod tests {
             estimate_remove_neuron_net_gain(&creature, &counts, "hidden-0", COST_OF_GROWTH)
                 .is_some()
         );
+    }
+}
+
+#[cfg(test)]
+mod measured_proposal_tests {
+    //! Issue #2601: the pure measured-removal decision.
+
+    use super::{
+        estimate_remove_neuron_net_gain, estimate_remove_neuron_net_gain_with_measured,
+        propose_measured_neuron_removals,
+    };
+    use crate::analysis::constants::GAIN_FLOOR_NOISE_BACKSTOP;
+    use crate::{CoordinatedStructuralOpJson, CreatureJson, NeuronJson, SynapseJson};
+    use std::collections::HashMap;
+
+    fn neuron(uuid: &str, neuron_type: &str) -> NeuronJson {
+        NeuronJson {
+            uuid: uuid.to_string(),
+            neuron_type: neuron_type.to_string(),
+            squash: "IDENTITY".to_string(),
+            bias: 0.0,
+        }
+    }
+
+    fn edge(from: &str, to: &str, weight: f32) -> SynapseJson {
+        SynapseJson {
+            from_uuid: from.to_string(),
+            to_uuid: to.to_string(),
+            weight,
+            synapse_type: None,
+        }
+    }
+
+    /// The harmful-vs-useful pair from the #2595 fixture: hidden-H worsens
+    /// loss (removal lowers it), hidden-U is useful despite the larger
+    /// recorded error (removal raises it).
+    fn harmful_and_useful_creature() -> CreatureJson {
+        CreatureJson {
+            input: 3,
+            output: 1,
+            neurons: vec![
+                neuron("hidden-H", "hidden"),
+                neuron("hidden-U", "hidden"),
+                neuron("output-0", "output"),
+            ],
+            synapses: vec![
+                edge("input-0", "hidden-H", 1.0),
+                edge("hidden-H", "output-0", -0.5),
+                edge("input-1", "hidden-U", 1.0),
+                edge("hidden-U", "output-0", 2.0),
+                edge("input-2", "output-0", 1.0),
+            ],
+        }
+    }
+
+    /// The #2595 fixture's per-synapse sums, as the synapse pass would have
+    /// computed them with the #2597 scorer: hidden-H +0.846 (removal lowers
+    /// loss), hidden-U −0.923 (removal raises loss).
+    fn fixture_sums() -> HashMap<String, (f32, usize)> {
+        HashMap::from([
+            ("hidden-H".to_string(), (0.846_153_86, 1)),
+            ("hidden-U".to_string(), (-0.923_076_9, 1)),
+        ])
+    }
+
+    #[test]
+    fn the_harmful_neuron_is_proposed_and_the_useful_one_is_not() {
+        let creature = harmful_and_useful_creature();
+        let (candidates, measured, unscored) =
+            propose_measured_neuron_removals(&creature, &fixture_sums());
+        assert_eq!(unscored, 0);
+        assert_eq!(candidates.len(), 1, "only the harmful neuron is proposed");
+        assert_eq!(measured.len(), 1);
+        assert!(matches!(
+            &candidates[0].operations[0],
+            CoordinatedStructuralOpJson::RemoveNeuron { neuron_uuid } if neuron_uuid == "hidden-H"
+        ));
+        assert!(
+            candidates[0].expected_creature_score_gain > 0.0,
+            "the proposal must carry a positive gain"
+        );
+    }
+
+    #[test]
+    fn the_error_term_and_the_saving_are_reported_separately_and_sum_to_the_gain() {
+        let creature = harmful_and_useful_creature();
+        let (candidates, measured, _) =
+            propose_measured_neuron_removals(&creature, &fixture_sums());
+        let candidate = &candidates[0];
+        let comment = candidate.comment.as_deref().unwrap_or_default();
+        // The comment names the measured term and the saving as separate
+        // values whose sum is the emitted gain.
+        let term = measured["hidden-H"];
+        let saving = candidate.expected_creature_score_gain - term;
+        assert!(
+            comment.contains(&format!("measured error term {term:.6}")),
+            "{comment}"
+        );
+        assert!(
+            comment.contains(&format!("complexity saving {saving:.6}")),
+            "{comment}"
+        );
+        assert!(
+            (term + saving - candidate.expected_creature_score_gain).abs() < 1e-6,
+            "the term and the saving must sum to the emitted gain"
+        );
+    }
+
+    #[test]
+    fn a_neuron_with_an_unscored_outgoing_synapse_is_skipped_and_counted() {
+        let creature = harmful_and_useful_creature();
+        let mut sums = fixture_sums();
+        // hidden-H's one outgoing synapse was not scored (count 0).
+        sums.insert("hidden-H".to_string(), (0.846_153_86, 0));
+        let (candidates, measured, unscored) = propose_measured_neuron_removals(&creature, &sums);
+        assert!(
+            candidates.is_empty(),
+            "no proposal with an unscored outgoing"
+        );
+        assert!(measured.is_empty());
+        assert_eq!(unscored, 1, "the skip is counted under its reason");
+    }
+
+    #[test]
+    fn a_non_positive_sum_yields_no_candidate() {
+        let creature = harmful_and_useful_creature();
+        let mut sums = fixture_sums();
+        sums.insert("hidden-H".to_string(), (-0.01, 1));
+        let (candidates, _, unscored) = propose_measured_neuron_removals(&creature, &sums);
+        assert!(candidates.is_empty());
+        assert_eq!(unscored, 0);
+    }
+
+    #[test]
+    fn without_a_measured_term_the_estimate_is_unchanged() {
+        let creature = harmful_and_useful_creature();
+        let counts = crate::focus::SynapseCounts::new(&creature);
+        let cost = 1e-7;
+        let plain = estimate_remove_neuron_net_gain(&creature, &counts, "hidden-U", cost);
+        let measured_none = estimate_remove_neuron_net_gain_with_measured(
+            &creature, &counts, "hidden-U", cost, None,
+        );
+        assert_eq!(plain, measured_none, "None falls through to the estimate");
+        let _ = GAIN_FLOOR_NOISE_BACKSTOP;
     }
 }

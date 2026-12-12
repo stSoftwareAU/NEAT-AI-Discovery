@@ -30,6 +30,8 @@ pub(super) struct FinaliseParams<'a> {
     pub input: &'a AnalyzeSynapsesInput,
     pub cache: Arc<RecordCache>,
     pub order_map: &'a HashMap<String, usize>,
+    /// Issue #2600: per-pass accounting for the removal population.
+    pub harmful_counts: Arc<crate::analysis::harmful_removal_counts::HarmfulRemovalCounts>,
     /// Issue #1021: MCMC diagnostics summary for inclusion in metadata.
     pub mcmc_summary: crate::analysis::diagnostics::mcmc_diagnostics::McmcDiagnosticsSummary,
     /// Issue #2169: analysis deadline honoured by the collapsible-hidden-neuron scan.
@@ -71,6 +73,7 @@ pub(super) fn finalise_synapse_results(
         params.input,
         params.cache.as_ref(),
         params.order_map,
+        params.harmful_counts.as_ref(),
     );
 
     let no_candidate_reasons = params.diagnostics.no_candidate_summaries();

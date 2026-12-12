@@ -49,6 +49,34 @@ pub const REJECTION_NON_FINITE_OPERATION: &str = "non_finite_operation";
 /// edit — rejected by the batch finalisation gate (Issue #2590).
 pub const REJECTION_ZERO_WEIGHT_PROPOSAL: &str = "zero_weight_proposal";
 
+// Removal-population reasons (Issue #2600): every verdict on a synapse
+// considered for removal, emitted or not.
+
+/// The source neuron had no records to read.
+pub const REMOVAL_SOURCE_RECORDS_MISSING: &str = "removal_source_records_missing";
+
+/// The source and target records matched no samples.
+pub const REMOVAL_NO_MATCHED_SAMPLES: &str = "removal_no_matched_samples";
+
+/// The shared scorer predicted a non-positive reduction.
+pub const REMOVAL_NON_POSITIVE_GAIN: &str = "removal_non_positive_gain";
+
+/// The post-calibration gain floor dropped the candidate.
+pub const REMOVAL_BELOW_GAIN_FLOOR: &str = "removal_below_gain_floor";
+
+/// A non-finite gain was rejected before ranking.
+pub const REMOVAL_NON_FINITE_GAIN: &str = "removal_non_finite_gain";
+
+/// The candidate cap truncated the candidate.
+pub const REMOVAL_TRUNCATED_BY_CAP: &str = "removal_truncated_by_cap";
+
+/// The analysis deadline arrived before the synapse was scored.
+pub const REMOVAL_SKIPPED_BY_DEADLINE: &str = "removal_skipped_by_deadline";
+
+/// A hidden neuron's removal was not proposed because one of its outgoing
+/// synapses was never scored in this pass (Issue #2601).
+pub const REMOVAL_UNSCORED_OUTGOING: &str = "removal_unscored_outgoing_synapse";
+
 /// Target saturation discount collapsed the expected gain to (near) zero.
 pub const REJECTION_SATURATION_DISCOUNTED_TO_ZERO: &str = "saturation_discounted_to_zero";
 
@@ -382,6 +410,14 @@ pub const ALL_REJECTION_REASONS: &[&str] = &[
     REJECTION_NON_FINITE_GAIN,
     REJECTION_NON_FINITE_OPERATION,
     REJECTION_ZERO_WEIGHT_PROPOSAL,
+    REMOVAL_SOURCE_RECORDS_MISSING,
+    REMOVAL_NO_MATCHED_SAMPLES,
+    REMOVAL_NON_POSITIVE_GAIN,
+    REMOVAL_BELOW_GAIN_FLOOR,
+    REMOVAL_NON_FINITE_GAIN,
+    REMOVAL_TRUNCATED_BY_CAP,
+    REMOVAL_SKIPPED_BY_DEADLINE,
+    REMOVAL_UNSCORED_OUTGOING,
     REJECTION_SATURATION_DISCOUNTED_TO_ZERO,
     REJECTION_PESSIMISM_DISCOUNTED_TO_ZERO,
     REJECTION_INTERFERENCE_FILTERED,

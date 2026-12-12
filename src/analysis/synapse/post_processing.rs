@@ -504,6 +504,7 @@ pub(crate) fn apply_post_processing(
     input: &crate::AnalyzeSynapsesInput,
     cache: &RecordCache,
     order_map: &HashMap<String, usize>,
+    harmful_counts: &crate::analysis::harmful_removal_counts::HarmfulRemovalCounts,
 ) -> PostProcessingMetrics {
     // Issue #128: Apply impact-based discounting and set creature-level metrics.
     let impact_scores = compute_impact_scores_for_discounting(&input.creature, cache);
@@ -577,7 +578,8 @@ pub(crate) fn apply_post_processing(
     // helper records its drops on the global counter
     // (`candidates_below_gain_floor_total`).
     let _helpful_floor_dropped = apply_min_expected_gain_floor_for_synapses(helpful_results);
-    let _harmful_floor_dropped = apply_min_expected_gain_floor_for_synapses(harmful_results);
+    let harmful_floor_dropped = apply_min_expected_gain_floor_for_synapses(harmful_results);
+    harmful_counts.record_reason(&harmful_counts.below_gain_floor, harmful_floor_dropped);
     // Issue #1110, #1128: Synapse-analysis-internal coordinated candidates
     // (e.g. `detect_collapsible_hidden_neurons`, `detect_noisy_vs_trusted`)
     // keep the `> 0.0` filter here because their raw pre-calibration gains
@@ -597,10 +599,10 @@ pub(crate) fn apply_post_processing(
     // in the upstream screens: those are comparisons, which reject `NaN` but
     // pass `+∞` straight into a `total_cmp` sort that ranks it above every
     // finite candidate.
+    let harmful_non_finite = reject_non_finite_and_rank_synapse_candidates(harmful_results);
+    harmful_counts.record_reason(&harmful_counts.non_finite_gain, harmful_non_finite as usize);
     let non_finite_gain_drops = reject_non_finite_and_rank_synapse_candidates(helpful_results)
-        .saturating_add(reject_non_finite_and_rank_synapse_candidates(
-            harmful_results,
-        ))
+        .saturating_add(harmful_non_finite)
         .saturating_add(reject_non_finite_and_rank_coordinated_candidates(
             coordinated_structural_results,
         ));
@@ -653,12 +655,19 @@ pub(crate) fn apply_post_processing(
         helpful_results.len() + harmful_results.len() + coordinated_structural_results.len();
 
     if let Some(limit) = input.max_candidates {
+        let harmful_before_cap = harmful_results.len();
         let (h1, h2, c) = truncate_combined_synapse_candidate_sets(
             std::mem::take(helpful_results),
             std::mem::take(harmful_results),
             std::mem::take(coordinated_structural_results),
             limit,
             input.analysis_deadline_ms.is_some(),
+        );
+        // Issue #2600: removals the cap truncated are counted — the pass held
+        // enough candidates, which is abundance evidence, not starvation.
+        harmful_counts.record_reason(
+            &harmful_counts.truncated_by_cap,
+            harmful_before_cap.saturating_sub(h2.len()),
         );
         *helpful_results = h1;
         *harmful_results = h2;
@@ -812,6 +821,8 @@ pub(crate) fn build_metadata(
         target_pass_outcomes: Vec::new(),
         // Issue #1802: set by the orchestrator once the breakdown is final.
         candidate_reconciliation: None,
+        harmful_reconciliation: None,
+        removal_measured_terms: std::collections::HashMap::new(),
     }
 }
 

@@ -167,6 +167,22 @@ pub fn apply_honest_remove_neuron_gain(
     creature: &CreatureJson,
     candidates: &mut [CoordinatedStructuralCandidateJson],
 ) -> usize {
+    apply_honest_remove_neuron_gain_with_measured(
+        creature,
+        candidates,
+        &std::collections::HashMap::new(),
+    )
+}
+
+/// The honest gain applier with the #2601 measured terms: a sole-op
+/// `RemoveNeuron` whose neuron carries a measured term takes
+/// `saving + measured` at the owner, instead of the influence-loss estimate —
+/// the measured candidate is never overwritten by the estimator.
+pub fn apply_honest_remove_neuron_gain_with_measured(
+    creature: &CreatureJson,
+    candidates: &mut [CoordinatedStructuralCandidateJson],
+    measured_terms: &std::collections::HashMap<String, f32>,
+) -> usize {
     let cost_of_growth = super::remove_neuron_net_gain::analysis_cost_of_growth();
     let counts = crate::focus::SynapseCounts::new(creature);
     let mut overridden = 0;
@@ -180,12 +196,16 @@ pub fn apply_honest_remove_neuron_gain(
             continue;
         };
 
-        if let Some(net_gain) = super::remove_neuron_net_gain::estimate_remove_neuron_net_gain(
-            creature,
-            &counts,
-            neuron_uuid,
-            cost_of_growth,
-        ) {
+        let measured = measured_terms.get(neuron_uuid).copied();
+        if let Some(net_gain) =
+            super::remove_neuron_net_gain::estimate_remove_neuron_net_gain_with_measured(
+                creature,
+                &counts,
+                neuron_uuid,
+                cost_of_growth,
+                measured,
+            )
+        {
             candidate.expected_creature_score_gain = net_gain;
             overridden += 1;
         }

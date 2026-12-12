@@ -264,3 +264,93 @@ pub(crate) fn truncate_combined_synapse_candidate_sets(
 
     (helpful_out, harmful_out, coordinated_out)
 }
+
+#[cfg(test)]
+mod removal_cap_tests {
+    //! Issue #2600: removal candidates are not starved behind additions under
+    //! the candidate cap, in both truncation branches.
+
+    use super::truncate_combined_synapse_candidate_sets;
+    use crate::CandidateSynapseJson;
+
+    fn harmful(gain: f32) -> CandidateSynapseJson {
+        CandidateSynapseJson {
+            from_neuron_uuid: "h".to_string(),
+            to_neuron_uuid: "output-0".to_string(),
+            from_neuron_index: None,
+            to_neuron_index: None,
+            weight: 1.0,
+            target_neuron_impact: 1.0,
+            expected_creature_error_reduction: gain,
+            expected_creature_score_gain: gain,
+            improved_count: 10,
+            total_count: 20,
+            improvement_magnitude_ratio: Some(0.5),
+            target_neuron_stats: None,
+            prediction_confidence: 0.5,
+            expected_score_gain_confidence_interval: [0.0, 1.0],
+            comment: None,
+            variant_key: None,
+        }
+    }
+
+    fn helpful(gain: f32) -> CandidateSynapseJson {
+        let mut candidate = harmful(gain);
+        candidate.from_neuron_uuid = "a".to_string();
+        candidate
+    }
+
+    /// Deadline mode: the interleaved queue must keep returning removals with
+    /// competitive gains even when additions alone exceed the cap.
+    #[test]
+    fn deadline_mode_interleaves_removals_past_a_cap_of_additions() {
+        // Three additions at 0.9 + two removals at 0.8, cap 3.
+        let (h, ha, c) = truncate_combined_synapse_candidate_sets(
+            vec![helpful(0.9), helpful(0.9), helpful(0.9)],
+            vec![harmful(0.8), harmful(0.8)],
+            vec![],
+            3,
+            true,
+        );
+        assert_eq!(h.len() + ha.len() + c.len(), 3);
+        // The interleave is helpful, harmful, helpful, harmful, helpful —
+        // the cap keeps the first three: two helpful, one harmful.
+        assert_eq!(h.len(), 2, "two additions survive the cap");
+        assert_eq!(ha.len(), 1, "one removal survives the cap");
+        assert!(ha[0].expected_creature_score_gain >= 0.8);
+    }
+
+    /// Non-deadline mode: the gain sort must keep the removal — its gain is
+    /// competitive with the additions' — and the literal survivor count holds.
+    #[test]
+    fn gain_sort_keeps_a_competitive_removal() {
+        let (h, ha, c) = truncate_combined_synapse_candidate_sets(
+            vec![helpful(1.0), helpful(0.9), helpful(0.7)],
+            vec![harmful(0.95), harmful(0.5)],
+            vec![],
+            3,
+            false,
+        );
+        assert_eq!(h.len() + ha.len() + c.len(), 3);
+        // Sorted: helpful 1.0, harmful 0.95, helpful 0.9 — the removal at
+        // 0.95 beats the third addition.
+        assert_eq!(h.len(), 2);
+        assert_eq!(ha.len(), 1);
+        assert_eq!(ha[0].expected_creature_score_gain, 0.95);
+    }
+
+    /// The deadline-mode count is deterministic: one removal survives, and
+    /// the drop is a cap truncation, not a starvation.
+    #[test]
+    fn deadline_mode_returns_literal_counts() {
+        let (h, ha, _) = truncate_combined_synapse_candidate_sets(
+            vec![helpful(0.9), helpful(0.9)],
+            vec![harmful(0.8)],
+            vec![],
+            2,
+            true,
+        );
+        assert_eq!(h.len(), 1, "helpful, harmful interleave under cap 2");
+        assert_eq!(ha.len(), 1, "the removal is returned");
+    }
+}
