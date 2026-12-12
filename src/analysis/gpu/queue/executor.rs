@@ -22,7 +22,7 @@ use std::sync::atomic::Ordering;
 
 use crate::analysis::gpu::analyzer::GpuAnalyzer;
 use crate::analysis::gpu::budget::GpuTimeBudget;
-use crate::analysis::samples::{HarmfulStats, HelpfulSample, HelpfulStats, ReluStats};
+use crate::analysis::samples::{HelpfulSample, HelpfulStats, ReluStats};
 
 /// The GPU evaluations a queued work request can ask for.
 ///
@@ -45,12 +45,6 @@ pub(crate) trait RequestEvaluator {
         samples_batch: &[&[HelpfulSample]],
         budget: GpuTimeBudget,
     ) -> Result<Vec<HelpfulStats>>;
-
-    fn evaluate_harmful_batch(
-        &self,
-        samples_batch: &[(&[HelpfulSample], f32)],
-        budget: GpuTimeBudget,
-    ) -> Result<Vec<HarmfulStats>>;
 
     fn evaluate_relu(
         &self,
@@ -156,16 +150,6 @@ impl RequestEvaluator for GpuAnalyzer {
     ) -> Result<Vec<HelpfulStats>> {
         self.with_device_error_scopes(|| {
             self.evaluate_helpful_batch_with_budget(samples_batch, budget)
-        })
-    }
-
-    fn evaluate_harmful_batch(
-        &self,
-        samples_batch: &[(&[HelpfulSample], f32)],
-        budget: GpuTimeBudget,
-    ) -> Result<Vec<HarmfulStats>> {
-        self.with_device_error_scopes(|| {
-            self.evaluate_harmful_batch_with_budget(samples_batch, budget)
         })
     }
 
@@ -462,16 +446,12 @@ mod tests {
             queue: None,
             helpful_layout: None,
             helpful_pipeline: None,
-            harmful_layout: None,
-            harmful_pipeline: None,
             relu_layout: None,
             relu_pipeline: None,
             activation_layout: None,
             activation_pipeline: None,
             helpful_reduce_layout: None,
             helpful_reduce_pipeline: None,
-            harmful_reduce_layout: None,
-            harmful_reduce_pipeline: None,
             activation_reduce_layout: None,
             activation_reduce_pipeline: None,
             batch_size: 1,

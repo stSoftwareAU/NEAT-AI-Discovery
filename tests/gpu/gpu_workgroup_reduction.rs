@@ -17,7 +17,7 @@
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use neat_ai_discovery::analysis::GpuAnalyzer;
-use neat_ai_discovery::analysis::samples::{HarmfulContribution, HelpfulContribution};
+use neat_ai_discovery::analysis::samples::HelpfulContribution;
 
 /// Skip test if no GPU available
 macro_rules! skip_without_gpu {
@@ -41,16 +41,6 @@ fn test_helpful_contribution_size() {
     assert_eq!(
         size, 48,
         "HelpfulContribution should be 48 bytes (2 u32 + 10 f32)"
-    );
-}
-
-/// Test that the `HarmfulContribution` struct size is as expected (16 bytes).
-#[test]
-fn test_harmful_contribution_size() {
-    let size = std::mem::size_of::<HarmfulContribution>();
-    assert_eq!(
-        size, 16,
-        "HarmfulContribution should be 16 bytes (2 u32 + 2 f32)"
     );
 }
 
@@ -125,57 +115,6 @@ fn test_helpful_reduction_correctness() {
     eprintln!(
         "Helpful reduction test passed: positive_count={}, negative_count={}, error_sq_sum={:.4}, activation_sq_sum={:.4}",
         stats.positive_count, stats.negative_count, stats.error_sq_sum, stats.activation_sq_sum
-    );
-}
-
-/// Test that reduction works correctly for harmful synapse evaluation.
-#[test]
-#[serial_test::serial]
-fn test_harmful_reduction_correctness() {
-    skip_without_gpu!();
-
-    use neat_ai_discovery::analysis::samples::HelpfulSample;
-
-    let analyzer = GpuAnalyzer::new().expect("GPU analyzer should be created");
-
-    // Create a large batch of samples
-    let sample_count = 10_000;
-    let weight = 0.5;
-    let samples: Vec<HelpfulSample> = (0..sample_count)
-        .map(|i| {
-            let activation = (i as f32 / sample_count as f32) * 2.0 - 1.0;
-            // Create errors that would indicate the synapse is harmful
-            // When activation * weight has same sign as error, the synapse is harmful
-            let error = activation * weight * 0.2;
-            HelpfulSample {
-                activation,
-                avg_error: error,
-                target_value: None,
-                target_activation: None,
-            }
-        })
-        .collect();
-
-    // Run the batch evaluation
-    let results = analyzer
-        .evaluate_harmful_batch(&[(&samples, weight)])
-        .expect("Batch evaluation should succeed");
-
-    assert_eq!(results.len(), 1, "Should have one result for one batch");
-    let stats = &results[0];
-
-    // With our test data where error = activation * weight * 0.2,
-    // the signal (activation * weight) has the same sign as error,
-    // so all non-zero samples should be classified as harmful
-    assert!(
-        stats.harmful_count > 0,
-        "Should have harmful samples: got {}",
-        stats.harmful_count
-    );
-
-    eprintln!(
-        "Harmful reduction test passed: harmful_count={}, helpful_count={}, harmful_error_sum={:.4}",
-        stats.harmful_count, stats.helpful_count, stats.harmful_error_sum
     );
 }
 

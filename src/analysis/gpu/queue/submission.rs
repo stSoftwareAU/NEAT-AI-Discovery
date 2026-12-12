@@ -14,9 +14,7 @@ use crate::analysis::gpu::breaker::{GpuCircuitBreaker, GpuTripReason, gpu_wedged
 use crate::analysis::gpu::budget::GpuTimeBudget;
 use crate::analysis::gpu::heartbeat::{GpuHeartbeat, HeartbeatWatch, global_gpu_heartbeat};
 use crate::analysis::gpu::inflight;
-use crate::analysis::samples::{
-    HarmfulStats, HelpfulSample, HelpfulStats, ReluOrientation, ReluStats,
-};
+use crate::analysis::samples::{HelpfulSample, HelpfulStats, ReluOrientation, ReluStats};
 use crate::analysis::utils::calculate_gpu_batch_timeout;
 
 /// Error for a work request the GPU thread never accepted (Issue #1930).
@@ -243,7 +241,7 @@ impl GpuWorkQueue {
     /// Submit a helpful batch to the GPU thread without blocking (Issue #568).
     ///
     /// Returns a `GpuFuture` that can be collected later, allowing the caller
-    /// to perform CPU work (e.g., preparing harmful samples) while the GPU
+    /// to perform CPU work while the GPU
     /// processes the helpful batch.
     pub(crate) fn submit_helpful_batch(
         &self,
@@ -374,66 +372,6 @@ impl GpuWorkQueue {
             send_deadline,
             self.breaker,
             "helpful batch evaluation",
-            timeout_secs,
-        )
-    }
-
-    /// Submit a batch of harmful evaluations and wait for results.
-    ///
-    /// The `deadline` parameter is used to calculate an adaptive timeout (60s-5min).
-    pub fn evaluate_harmful_batch(
-        &self,
-        samples_with_weights: Vec<(Arc<Vec<HelpfulSample>>, f32)>,
-        deadline: &Option<std::time::SystemTime>,
-    ) -> Result<Vec<HarmfulStats>> {
-        // Issue #1930: never start another multi-minute wait on a wedged GPU.
-        self.breaker.check()?;
-
-        if samples_with_weights.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let (response_tx, response_rx) = bounded(1);
-        let timeout = calculate_gpu_batch_timeout(deadline);
-        let timeout_secs = timeout.as_secs();
-        let send_deadline = Instant::now() + timeout;
-        // Issue #1928: the worker's inner waits share this request's budget,
-        // which expires a safety margin before the caller stops waiting.
-        let budget = GpuTimeBudget::from_caller_timeout(timeout);
-        // Issue #1929: the guard lives exactly as long as this caller waits, so
-        // the worker can tell an abandoned request from a live one.
-        let (_caller_guard, liveness) = caller_liveness_pair();
-
-        tracing::debug!(
-            batch_count = samples_with_weights.len(),
-            "GPU queue: enqueuing harmful batch"
-        );
-        // Issue #2339: send and wait share one deadline, so a full queue with
-        // a silent GPU does not cost this caller two independent timeouts.
-        send_until_deadline(
-            &self.work_tx,
-            GpuWorkRequest::HarmfulBatch {
-                samples_with_weights,
-                response_tx,
-                budget,
-                liveness,
-            },
-            send_deadline,
-            self.breaker,
-            global_gpu_heartbeat(),
-            crate::config::gpu_stall_window(),
-            "harmful batch evaluation",
-            timeout_secs,
-        )?;
-
-        // Issue #1933: bounded wait — a GPU thread that stops publishing
-        // progress is declared wedged within the stall window rather than
-        // costing this caller the whole batch timeout.
-        await_gpu_response(
-            &response_rx,
-            send_deadline,
-            self.breaker,
-            "harmful batch evaluation",
             timeout_secs,
         )
     }
@@ -742,18 +680,6 @@ mod tests {
         assert!(stats.is_empty(), "empty batch yields no stats");
     }
 
-    /// Issue #1548: the harmful batch API accepts `Arc`-shared samples; the
-    /// empty-input fast path returns empty stats without a GPU.
-    #[test]
-    fn evaluate_harmful_batch_empty_returns_empty() {
-        let (queue, _work_rx) = test_queue();
-        let batch: Vec<(Arc<Vec<HelpfulSample>>, f32)> = Vec::new();
-        let stats = queue
-            .evaluate_harmful_batch(batch, &None)
-            .expect("empty harmful batch should succeed");
-        assert!(stats.is_empty(), "empty harmful batch yields no stats");
-    }
-
     /// Issue #1928: a submitted request carries a bounded budget that expires
     /// strictly before the caller's own timeout, so the worker gives up first
     /// and the GPU thread stays joinable.
@@ -863,10 +789,6 @@ mod tests {
             "evaluate_helpful_batch",
         );
         assert_suppressed(
-            queue.evaluate_harmful_batch(vec![(Arc::new(samples.clone()), 1.0)], &None),
-            "evaluate_harmful_batch",
-        );
-        assert_suppressed(
             queue.evaluate_relu_gpu(&samples, 0.0, &None),
             "evaluate_relu_gpu",
         );
@@ -899,7 +821,6 @@ mod tests {
 
         assert!(queue.submit_helpful_batch(Vec::new(), &None).is_err());
         assert!(queue.evaluate_helpful_batch(Vec::new(), &None).is_err());
-        assert!(queue.evaluate_harmful_batch(Vec::new(), &None).is_err());
         assert!(queue.evaluate_relu_gpu(&[], 0.0, &None).is_err());
         assert!(
             queue
@@ -1021,7 +942,7 @@ mod tests {
     /// Issue #2339 follow-up: a response already sitting in the channel when
     /// the deadline has already passed must still be read, not discarded as a
     /// timeout. This is the race the earlier review raised at c67df0c9 —
-    /// overlapped CPU work (e.g. `prepare_harmful_samples`) outlasting the
+    /// overlapped CPU work outlasting the
     /// batch timeout after the GPU already answered.
     #[test]
     fn a_response_already_in_the_channel_wins_over_an_expired_deadline() {

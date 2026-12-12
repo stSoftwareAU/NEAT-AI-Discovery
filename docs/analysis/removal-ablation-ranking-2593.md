@@ -11,7 +11,10 @@ how three rankings compare with the actual ablation loss:
 
 1. **vote** — the `src/shaders/harmful.wgsl` sign vote fraction
    `(harmful_count − helpful_count) / total_count`, which is what
-   `process_harmful_batch_from_prepared` emits today;
+   `process_harmful_batch_from_prepared` emitted at the time of the study.
+   **Removed by #2598** — the shader, its pipelines, the queue request, the
+   stats structs and the test-only mirror are deleted; this column is a
+   historical record only.
 2. **scorer** — `compute_synapse_improvement_and_count` called with the
    synapse weight negated (the loss-aware removal prediction #2597 moves the
    harmful path to);
@@ -107,11 +110,10 @@ fixture fails it until the rows (and this table) are updated deliberately.
 | 100 000 | 377 µs | 4.41 ms |
 
 The activation-domain path costs ~10–15× the value-domain path (a `tanh`
-evaluation per sample per weight). The sign-vote mirror is the same order of
-complexity as the value-domain row, so replacing the vote with the scorer
-does not change the asymptotic per-synapse cost; the shader batch stays
-submitted but its stats are no longer read after #2597 (#2598 removes the
-GPU plumbing entirely).
+evaluation per sample per weight). The retired sign-vote mirror was the same
+order of complexity as the value-domain row, so replacing the vote with the
+scorer did not change the asymptotic per-synapse cost; #2598 then removed
+the GPU plumbing entirely.
 
 ## 5. Notes
 

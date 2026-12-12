@@ -120,8 +120,6 @@ The on-disk inventory is therefore 29 Rust files and 7 WGSL shaders.
 | `src/analysis/gpu/shaders.rs` | 392 | finding filed — #2311 (`GPU_INIT_TIMEOUT_SECS` L143 duplicates `device.rs:54` as an independent literal with no equality pin); `WORKGROUP_SIZE` pinned to the 8 embedded kernels by the naga test (L280 at the baseline; `RELU_REDUCE_SHADER` and its `ALL_SHADERS` entry since removed by #2309), the other constants bounded by const asserts |
 | `src/shaders/activation.wgsl` | 232 | finding filed — #2308 (`is_finite_value` at L35 is a float self-comparison fast-math may fold, so the L223 output guard can pass an overflowed Inf/NaN as `valid`); `sample_count` guard L195, no barrier, unused `epsilon` refuted |
 | `src/shaders/activation_reduce.wgsl` | 101 | audited, no finding — zero-padded load L76–L80 keeps every read in bounds and adds a neutral element; barriers L83/L94 sit under uniform control flow |
-| `src/shaders/harmful.wgsl` | 64 | audited, no finding — `length` guard L40 before any access, no barrier, `epsilon` comparisons at L50 reject NaN, no division |
-| `src/shaders/harmful_reduce.wgsl` | 92 | audited, no finding — zero-padded load L67–L71; barriers L74/L85 sit under uniform control flow |
 | `src/shaders/helpful.wgsl` | 96 | audited, no finding — `length` guard L48 before any access, no barrier, `epsilon` comparisons at L67/L74/L79 reject NaN, no division |
 | `src/shaders/helpful_reduce.wgsl` | 116 | audited, no finding — zero-padded load L91–L95; barriers L98/L109 sit under uniform control flow |
 | `src/shaders/relu.wgsl` | 89 | finding filed — #2308 (the L63 `is_finite_value` input skip); `length` guard L45, no barrier, `epsilon` guards L73/L81, unused `threshold` refuted |
@@ -131,7 +129,6 @@ The on-disk inventory is therefore 29 Rust files and 7 WGSL shaders.
 | Path | Lines | Outcome |
 | --- | --- | --- |
 | `src/analysis/gpu/activation_evaluation.rs` | 718 | finding filed — #2313 (the `map_async` callback `.expect` at L297 and L666 panics when a timed-out wait drops its receivers, and the batched path aborts when two or more configs are still mapping), #2314 (a set of 4,793,491+ samples exceeds the 128 MiB binding limit at `create_bind_group` L160 and L495, and wgpu 30 panics instead of returning `Err`); the casts at L146/L179/L224/L456/L480/L583, the staging buffers at L266/L278/L528/L540 and the map-wait propagation at L302/L674 are refuted |
-| `src/analysis/gpu/harmful_evaluation.rs` | 453 | finding filed — #2313 (the `map_async` callback `.expect` at L376 panics when a timed-out wait drops its receivers, and aborts when two or more maps are still outstanding), #2314 (a set of 8,388,609+ samples exceeds the 128 MiB binding limit at `create_bind_group` L217, and wgpu 30 panics instead of returning `Err`); the casts at L206/L245/L255/L274, the staging buffers at L320/L334 and the map-wait propagation at L383 are refuted |
 | `src/analysis/gpu/helpful_evaluation.rs` | 591 | finding filed — #2313 (the `map_async` callback `.expect` at L446 panics when a timed-out wait drops its receivers, and aborts when two or more maps are still outstanding), #2314 (a set of 2,796,203+ samples exceeds the 128 MiB binding limit at `create_bind_group` L124, and wgpu 30 panics instead of returning `Err`); the casts at L295/L349/L365/L374/L382, the `copy_size` readback chain L374→L405→L426→L441/L461 and the map-wait propagation at L455 are refuted |
 | `src/analysis/gpu/relu_evaluation.rs` | 242 | finding filed — #2313 (the `map_async` callback `.expect` at L185 panics when a timed-out wait drops its receiver), #2314 (a set of 3,355,444+ samples exceeds the 128 MiB binding limit at `create_bind_group` L128, and wgpu 30 panics instead of returning `Err`); the casts at L117/L166, the staging buffer at L148 and the map-wait propagation at L190 are refuted |
 | `src/analysis/gpu/sample_limits.rs` | 210 | audited, no finding — `checked_mul` (L33) bails before the `as u64` widening (L39), both `max_storage_buffer_binding_size` (L41) and `max_buffer_size` (L49) are checked per binding, and the dispatch count (L58–L59) is bounded by `max_compute_workgroups_per_dimension`; every caller passes the live `device.limits()` and the batched paths check the `max_sample_len` their per-slot buffers are sized to (refuted candidates in the evaluation refuted region); read at `3f103b9`, added after the baseline |
@@ -199,18 +196,16 @@ side drifts.
 
 | Struct | Rust file:line | WGSL file:line | Rust size/align | WGSL size/align | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| `GpuHelpfulSample` | `src/analysis/samples/gpu_types.rs:13` | `helpful.wgsl:1`, `relu.wgsl:1`, `activation.wgsl:1`, `bias.wgsl:4` (`HelpfulSample`); `harmful.wgsl:1` (`HarmfulSample`) | 8 / 4 | 8 / 4 | parity |
+| `GpuHelpfulSample` | `src/analysis/samples/gpu_types.rs:13` | `helpful.wgsl:1`, `relu.wgsl:1`, `activation.wgsl:1`, `bias.wgsl:4` (`HelpfulSample`) | 8 / 4 | 8 / 4 | parity |
 | `HelpfulContribution` | `src/analysis/samples/gpu_types.rs:30` | `helpful.wgsl:6`, `helpful_reduce.wgsl:11` | 48 / 4 | 48 / 4 | parity |
 | `HelpfulUniforms` | `src/analysis/samples/gpu_types.rs:48` | `helpful.wgsl:21` | 16 / 4 | 16 / 4 | parity |
-| `HarmfulContribution` | `src/analysis/samples/gpu_types.rs:58` | `harmful.wgsl:6`, `harmful_reduce.wgsl:11` | 16 / 4 | 16 / 4 | parity |
-| `HarmfulUniforms` | `src/analysis/samples/gpu_types.rs:68` | `harmful.wgsl:13` | 16 / 4 | 16 / 4 | parity |
 | `ReluContribution` | `src/analysis/samples/gpu_types.rs:78` | `relu.wgsl:6` | 40 / 4 | 40 / 4 | parity |
 | `ReluUniforms` | `src/analysis/samples/gpu_types.rs:94` | `relu.wgsl:19` | 16 / 4 | 16 / 4 | parity |
 | `BiasResult` | `src/analysis/samples/gpu_types.rs:104` | `bias.wgsl:9` | 16 / 4 | 16 / 4 | parity |
 | `BiasUniforms` | `src/analysis/samples/gpu_types.rs:126` | `bias.wgsl:16` | 32 / 4 | 32 / 4 | parity |
 | `ActivationOutput` | `src/analysis/samples/gpu_types.rs:140` | `activation.wgsl:6`, `activation_reduce.wgsl:11` | 28 / 4 | 28 / 4 | parity (see decision) |
 | `ActivationUniforms` | `src/analysis/samples/gpu_types.rs:153` | `activation.wgsl:16` | 28 / 4 | 28 / 4 | parity (see decision) |
-| `ReductionUniforms` | `src/analysis/samples/gpu_types.rs:166` | `helpful_reduce.wgsl:26`, `harmful_reduce.wgsl:18`, `activation_reduce.wgsl:21` | 16 / 4 | 16 / 4 | parity |
+| `ReductionUniforms` | `src/analysis/samples/gpu_types.rs:166` | `helpful_reduce.wgsl:26`, `activation_reduce.wgsl:21` | 16 / 4 | 16 / 4 | parity |
 
 WGSL paths are under `src/shaders/`. Every struct-typed `array<T>` global
 (`samples`, `contributions`, `outputs`, `partial_sums`, `results`, the
@@ -271,8 +266,6 @@ would clamp or read zero rather than read out of bounds.
 | `activation.wgsl` (232) | L192 | `activation.wgsl:195` (`idx >= uniforms.sample_count`) | n/a — no barrier, so the early `return` is safe | `is_finite_value` (L35) skips non-finite input (L210) and gates `valid = 1u` on the output (L223); the non-constant divisions are in `logistic`/`swish`/`softsign` with denominators `1 + exp(..)` / `1 + abs(x)` ≥ 1 (`bent_identity` divides by the constant `2.0`); `epsilon` (L21) unread (refuted) | finding — #2308 (the self-comparison guard is foldable under fast-math) |
 | `activation_reduce.wgsl` (101) | L67 | zero-padding `activation_reduce.wgsl:76`–`:80` | yes — L83 at function scope, L94 in a constant-bound loop after the non-uniform `if` closes | sums only; the zero pad is the additive identity; `valid` sums ≤ 256 per workgroup, no u32 overflow; no division | clean |
 | `bias.wgsl` (303) | L207 | `in_range` `bias.wgsl:216` (gates L224, L247, L287); sample load `bias.wgsl:233`; `tile_end` `bias.wgsl:248` | yes — L244/L283 sit in the tile-loop body outside `if (in_range)`; the loop bound `tile_count` (L228) derives only from a uniform | `is_finite_value` (L38) skips at L253, L264, L273; the NaN pad (L239) is never read because `tile_end` stops the inner loop at the real sample count; `epsilon` (L22) unread (refuted); L228 ceil-div cannot wrap (refuted) | finding — #2308 |
-| `harmful.wgsl` (64) | L37 | `harmful.wgsl:40` (`idx >= uniforms.length`) | n/a — no barrier | `abs(..) > uniforms.epsilon` on activation and error (L50) is false for NaN, so a NaN sample contributes zeros; inputs pre-filtered finite on the host; no division | clean |
-| `harmful_reduce.wgsl` (92) | L58 | zero-padding `harmful_reduce.wgsl:67`–`:71` | yes — L74 at function scope, L85 in a constant-bound loop | sums only; flag sums ≤ 256 per workgroup; no division | clean |
 | `helpful.wgsl` (96) | L45 | `helpful.wgsl:48` (`idx >= uniforms.length`) | n/a — no barrier | `epsilon` comparisons at L67, L74 and L79 are false for NaN; inputs pre-filtered finite on the host; no division | clean |
 | `helpful_reduce.wgsl` (116) | L82 | zero-padding `helpful_reduce.wgsl:91`–`:95` | yes — L98 at function scope, L109 in a constant-bound loop | sums only; flag sums ≤ 256 per workgroup; no division | clean |
 | `matching.wgsl` (135) | L79 | `matching.wgsl:82` (`idx >= uniforms.from_count`); error reads gated by `error_idx < total_errors` (L106) | n/a — no barrier | `avg_error` division L118 guarded by `error_count > 0u` (L117); non-finite skips via `is_finite_value` (L47) | dead — never compiled into a pipeline; deleted by #2309 |
@@ -376,7 +369,7 @@ and #2238 and are not repeated here.
 
 | Constant | Defined at | Value | Checked against | Verdict |
 | --- | --- | --- | --- | --- |
-| `WORKGROUP_SIZE` | `shaders.rs:122` | `256` | naga test `test_compute_entry_points_declare_workgroup_size` (`shaders.rs:280`) asserts `[WORKGROUP_SIZE, 1, 1]` for every entry point in `ALL_SHADERS`; the 8 `@workgroup_size(256)` kernels agree (10 at the baseline, before #2309 deleted `matching.wgsl` and `relu_reduce.wgsl`) (`tests/issue_2291_chunk_09a_2b_shader_layer_sweep.rs`); const asserts L313–L316 (64..=1024, power of two) | pinned — refuted |
+| `WORKGROUP_SIZE` | `shaders.rs:122` | `256` | naga test `test_compute_entry_points_declare_workgroup_size` (`shaders.rs:280`) asserts `[WORKGROUP_SIZE, 1, 1]` for every entry point in `ALL_SHADERS`; the 5 `@workgroup_size(256)` kernels agree (10 at the baseline; #2309 deleted `matching.wgsl` and `relu_reduce.wgsl`, and #2598 deleted `harmful.wgsl` and `harmful_reduce.wgsl`) (`tests/issue_2291_chunk_09a_2b_shader_layer_sweep.rs`); const asserts L313–L316 (64..=1024, power of two) | pinned — refuted |
 | `GPU_REDUCTION_THRESHOLD` | `shaders.rs:195` | `10_000` | const asserts `shaders.rs:369` (`>= 256`, one workgroup) and `:373` (`<= 100_000`) | bounded — refuted |
 | `GPU_SHUTDOWN_TIMEOUT_SECS` | `shaders.rs:156` | `10` | const asserts `shaders.rs:326`–`:327` (5..=30) | bounded — refuted |
 | `GPU_BUFFER_MAP_TIMEOUT_MARGIN_SECS` | `device.rs:44` | `5` | const assert `device.rs:621` (`> 0`) | bounded — refuted |
@@ -445,7 +438,6 @@ there does not count.
 | `ACTIVATION_SHADER` | L92 | unused | tests use the `gpu::shaders` path |
 | `SHADER_GPU_INIT_TIMEOUT_SECS` | L93 | unused | alias of the shaders copy; only the `mod.rs:162` self-assert names it |
 | `GPU_SHUTDOWN_TIMEOUT_SECS` | L93 | unused | `queue/scheduling.rs` imports the `gpu::shaders` path |
-| `HARMFUL_SHADER` | L94 | unused | tests use the `gpu::shaders` path |
 | `HELPFUL_SHADER` | L94 | unused | tests use the `gpu::shaders` path |
 | `MIN_NEURON_SAMPLE_COUNT` | L94 | unused | callers use `analysis::constants` |
 | `RELU_SHADER` | L94 | unused | tests use the `gpu::shaders` path |
@@ -865,8 +857,6 @@ checks are unconditional.
 | `evaluate_activation_gpu_with_budget` | `src/analysis/gpu/activation_evaluation.rs:93` | `src/analysis/gpu/activation_evaluation.rs:110` "GPU device unavailable for activation analysis" | `src/analysis/gpu/activation_evaluation.rs:114` "GPU queue not initialised for activation analysis" | `src/analysis/gpu/activation_evaluation.rs:118` "GPU activation layout not initialised" | `src/analysis/gpu/activation_evaluation.rs:122` "GPU activation pipeline not initialised" | `src/analysis/gpu/activation_evaluation.rs:203` "GPU activation reduce layout not initialised" / `src/analysis/gpu/activation_evaluation.rs:207` "GPU activation reduce pipeline not initialised" |
 | `evaluate_activations_batched_gpu` | `src/analysis/gpu/activation_evaluation.rs:382` | `src/analysis/gpu/activation_evaluation.rs:416` "GPU device unavailable for activation analysis" | `src/analysis/gpu/activation_evaluation.rs:420` "GPU queue not initialised for batched activation analysis" | `src/analysis/gpu/activation_evaluation.rs:424` "GPU activation layout not initialised" | `src/analysis/gpu/activation_evaluation.rs:428` "GPU activation pipeline not initialised" | `src/analysis/gpu/activation_evaluation.rs:576` "GPU activation reduce layout not initialised" / `src/analysis/gpu/activation_evaluation.rs:580` "GPU activation reduce pipeline not initialised" |
 | `evaluate_activations_batched_gpu_with_budget` | `src/analysis/gpu/activation_evaluation.rs:396` | `src/analysis/gpu/activation_evaluation.rs:416` "GPU device unavailable for activation analysis" | `src/analysis/gpu/activation_evaluation.rs:420` "GPU queue not initialised for batched activation analysis" | `src/analysis/gpu/activation_evaluation.rs:424` "GPU activation layout not initialised" | `src/analysis/gpu/activation_evaluation.rs:428` "GPU activation pipeline not initialised" | `src/analysis/gpu/activation_evaluation.rs:576` "GPU activation reduce layout not initialised" / `src/analysis/gpu/activation_evaluation.rs:580` "GPU activation reduce pipeline not initialised" |
-| `evaluate_harmful_batch` | `src/analysis/gpu/harmful_evaluation.rs:80` | `src/analysis/gpu/harmful_evaluation.rs:103` "GPU device unavailable for batched harmful analysis" | `src/analysis/gpu/harmful_evaluation.rs:107` "GPU queue not initialised for batched harmful analysis" | `src/analysis/gpu/harmful_evaluation.rs:111` "GPU layout not initialised for batched harmful analysis" | `src/analysis/gpu/harmful_evaluation.rs:115` "GPU pipeline not initialised for batched harmful analysis" | `src/analysis/gpu/harmful_evaluation.rs:120` "GPU harmful reduce layout not initialised" / `src/analysis/gpu/harmful_evaluation.rs:124` "GPU harmful reduce pipeline not initialised" |
-| `evaluate_harmful_batch_with_budget` | `src/analysis/gpu/harmful_evaluation.rs:90` | `src/analysis/gpu/harmful_evaluation.rs:103` "GPU device unavailable for batched harmful analysis" | `src/analysis/gpu/harmful_evaluation.rs:107` "GPU queue not initialised for batched harmful analysis" | `src/analysis/gpu/harmful_evaluation.rs:111` "GPU layout not initialised for batched harmful analysis" | `src/analysis/gpu/harmful_evaluation.rs:115` "GPU pipeline not initialised for batched harmful analysis" | `src/analysis/gpu/harmful_evaluation.rs:120` "GPU harmful reduce layout not initialised" / `src/analysis/gpu/harmful_evaluation.rs:124` "GPU harmful reduce pipeline not initialised" |
 | `evaluate_helpful_batch` | `src/analysis/gpu/helpful_evaluation.rs:206` | `src/analysis/gpu/helpful_evaluation.rs:232` "GPU device unavailable for batched helpful analysis" | `src/analysis/gpu/helpful_evaluation.rs:236` "GPU queue not initialised for batched helpful analysis" | `src/analysis/gpu/helpful_evaluation.rs:240` "GPU layout not initialised for batched helpful analysis" | `src/analysis/gpu/helpful_evaluation.rs:244` "GPU pipeline not initialised for batched helpful analysis" | `src/analysis/gpu/helpful_evaluation.rs:249` "GPU helpful reduce layout not initialised" / `src/analysis/gpu/helpful_evaluation.rs:253` "GPU helpful reduce pipeline not initialised" |
 | `evaluate_helpful_batch_with_budget` | `src/analysis/gpu/helpful_evaluation.rs:219` | `src/analysis/gpu/helpful_evaluation.rs:232` "GPU device unavailable for batched helpful analysis" | `src/analysis/gpu/helpful_evaluation.rs:236` "GPU queue not initialised for batched helpful analysis" | `src/analysis/gpu/helpful_evaluation.rs:240` "GPU layout not initialised for batched helpful analysis" | `src/analysis/gpu/helpful_evaluation.rs:244` "GPU pipeline not initialised for batched helpful analysis" | `src/analysis/gpu/helpful_evaluation.rs:249` "GPU helpful reduce layout not initialised" / `src/analysis/gpu/helpful_evaluation.rs:253` "GPU helpful reduce pipeline not initialised" |
 
@@ -892,13 +882,11 @@ property.
 | `GpuAnalyzer::evaluate_relu_gpu` | `evaluate_relu_gpu_with_budget` | `src/analysis/gpu/relu_evaluation.rs:58` |
 | `GpuAnalyzer::evaluate_activation_gpu` | `evaluate_activation_gpu_with_budget` | `src/analysis/gpu/activation_evaluation.rs:82` |
 | `GpuAnalyzer::evaluate_activations_batched_gpu` | `evaluate_activations_batched_gpu_with_budget` | `src/analysis/gpu/activation_evaluation.rs:387` |
-| `GpuAnalyzer::evaluate_harmful_batch` | `evaluate_harmful_batch_with_budget` | `src/analysis/gpu/harmful_evaluation.rs:84` |
 | `GpuAnalyzer::evaluate_helpful_batch` | `evaluate_helpful_batch_with_budget` | `src/analysis/gpu/helpful_evaluation.rs:210` |
 | `GpuEvaluator::evaluate_relu` | `evaluate_relu_gpu` | `src/analysis/gpu/analyzer.rs:104` |
 | `GpuEvaluator::evaluate_activation` | `evaluate_activation_gpu` | `src/analysis/gpu/analyzer.rs:114` |
 | `GpuEvaluator::evaluate_activations_batched` | `evaluate_activations_batched_gpu` | `src/analysis/gpu/analyzer.rs:122` |
 | `RequestEvaluator::evaluate_helpful_batch` | `evaluate_helpful_batch_with_budget` | `src/analysis/gpu/queue/executor.rs:72` |
-| `RequestEvaluator::evaluate_harmful_batch` | `evaluate_harmful_batch_with_budget` | `src/analysis/gpu/queue/executor.rs:80` |
 | `RequestEvaluator::evaluate_relu` | `evaluate_relu_gpu_with_budget` | `src/analysis/gpu/queue/executor.rs:89` |
 | `RequestEvaluator::evaluate_activation` | `evaluate_activation_gpu_with_budget` | `src/analysis/gpu/queue/executor.rs:100` |
 | `RequestEvaluator::evaluate_activations_batched` | `evaluate_activations_batched_gpu_with_budget` | `src/analysis/gpu/queue/executor.rs:115` |
@@ -915,7 +903,6 @@ above and adds no `Ok` path of its own. The inherent wrappers pass
 | `evaluate_activation_gpu_with_budget` | `samples.is_empty()` | `src/analysis/gpu/activation_evaluation.rs:102` | `Ok((0.0, 0.0, 0.0, 0))` | benign: the trailing `0` is the sample count, so no caller can mistake it for a measured result |
 | `evaluate_activations_batched_gpu_with_budget` | `activation_configs.is_empty()` | `src/analysis/gpu/activation_evaluation.rs:403` | `Ok(Vec::new())` | benign: one result per config, and there are none |
 | `evaluate_activations_batched_gpu_with_budget` | `samples.is_empty()` | `src/analysis/gpu/activation_evaluation.rs:407` | `Ok(vec![(0.0, 0.0, 0.0, 0); activation_configs.len()])` | benign: one zero-count tuple per config, same shape as the single-config path |
-| `evaluate_harmful_batch_with_budget` | `samples_batch.is_empty()` | `src/analysis/gpu/harmful_evaluation.rs:95` | `Ok(Vec::new())` | benign: one result per candidate, and there are none |
 | `evaluate_helpful_batch_with_budget` | `samples_batch.is_empty()` | `src/analysis/gpu/helpful_evaluation.rs:224` | `Ok(Vec::new())` | benign: one result per candidate, and there are none |
 
 Each short-circuit sits before the `None` checks, so an empty input answers `Ok`
@@ -1041,7 +1028,6 @@ This slice (Issue #2243, first of #2114) sweeps `queue/submission.rs` and `queue
 | --- | --- | --- | --- | --- | --- |
 | `submit_helpful_batch` (L178) | `src/analysis/gpu/queue/submission.rs:187` | a pre-resolved `GpuFuture` whose `collect` yields `Ok(Vec::new())` (L189–L199) | yes, L185 | **yes** — one `HelpfulStats` per sample set, so an empty answer has length 0 and any non-empty request has length ≥ 1 | — |
 | `evaluate_helpful_batch` (L250) | `src/analysis/gpu/queue/submission.rs:258` | `Ok(Vec::new())` | yes, L256 | **yes** — per-set length, as above | — |
-| `evaluate_harmful_batch` (L313) | `src/analysis/gpu/queue/submission.rs:321` | `Ok(Vec::new())` | yes, L319 | **yes** — one `HarmfulStats` per set | — |
 | `evaluate_relu_gpu` (L373) | `src/analysis/gpu/queue/submission.rs:382` | `Ok((ReluStats::new(Positive), ReluStats::new(Negative), 0.0))` (L383–L387) | yes, L380 | **no** — identical to a GPU answer in which no sample fed either orientation and the baseline error is zero | unreachable: the only caller, `evaluate_relu_candidates_split` (`src/analysis/synapse/relu_evaluation.rs:42`, via `GpuEvaluator::evaluate_relu` at `execution.rs:585`–`:591`), submits only when the error-split subset holds `MIN_NEURON_SAMPLE_COUNT` samples (`relu_evaluation.rs:81`, `:128`); a zero answer is rejected by `ReluStats::evaluate` (`src/analysis/samples/statistics.rs:300`), so both yield no candidate |
 | `evaluate_activation_gpu` (L434) | `src/analysis/gpu/queue/submission.rs:445` | `Ok((0.0, 0.0, 0.0, 0))` | yes, L443 | **no** — the fourth element is `improved_count`, which the GPU path always returns as `0` (`src/analysis/gpu/activation_evaluation.rs:355`), so no field separates "no samples" from "all sums zero" | unreachable: `evaluate_activation_candidate` (`src/analysis/synapse/activation_evaluation.rs:48`) and `evaluate_activation_for_subset` (`src/analysis/synapse/activation_subset_evaluation.rs:48`) return `Ok(None)` below `MIN_NEURON_SAMPLE_COUNT` before submitting |
 | `evaluate_activations_batched_gpu` (L505) | `src/analysis/gpu/queue/submission.rs:515` | `Ok(Vec::new())` for empty `activation_configs` | yes, L512 | **yes** — one tuple per config, so only an empty config list gives length 0 | — |
@@ -1761,13 +1747,10 @@ that region; pinned by `tests/issue_2249_chunk9_ledger_complete.rs`.
 - [x] `src/analysis/gpu/shaders.rs` — shaders — finding filed — #2311
 - [x] `src/shaders/activation.wgsl` — shaders — finding filed — #2308
 - [x] `src/shaders/activation_reduce.wgsl` — shaders — audited, no finding
-- [x] `src/shaders/harmful.wgsl` — shaders — audited, no finding
-- [x] `src/shaders/harmful_reduce.wgsl` — shaders — audited, no finding
 - [x] `src/shaders/helpful.wgsl` — shaders — audited, no finding
 - [x] `src/shaders/helpful_reduce.wgsl` — shaders — audited, no finding
 - [x] `src/shaders/relu.wgsl` — shaders — finding filed — #2308
 - [x] `src/analysis/gpu/activation_evaluation.rs` — evaluation — finding filed — #2313, #2314
-- [x] `src/analysis/gpu/harmful_evaluation.rs` — evaluation — finding filed — #2313, #2314
 - [x] `src/analysis/gpu/helpful_evaluation.rs` — evaluation — finding filed — #2313, #2314
 - [x] `src/analysis/gpu/relu_evaluation.rs` — evaluation — finding filed — #2313, #2314
 - [x] `src/analysis/gpu/sample_limits.rs` — evaluation — audited, no finding (gap, #2249)
