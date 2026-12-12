@@ -965,9 +965,9 @@ dependencies = [
 
 [[package]]
 name = "indexmap"
-version = "2.14.2"
+version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
+checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.2",
@@ -1238,8 +1238,8 @@ dependencies = [
 
 [[package]]
 name = "neat-compact-f32"
-version = "0.33.0"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?branch=issue-908-no-zero-weight-manufacture#c74cfc0d2bd44e65b45b8f2be34b8817bf25f572"
+version = "0.31.14"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?branch=issue-908-no-zero-weight-manufacture#69a9f19949b147a80e5456457abac797b150406b"
 
 [[package]]
 name = "neat_ai_discovery"
