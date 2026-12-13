@@ -69,7 +69,7 @@ pub(crate) fn build_compute_pipeline(
 
 /// Standard 3-binding layout: storage read-only, storage read-write, uniform.
 ///
-/// Used by helpful, harmful, `ReLU`, activation, and their reduction pipelines.
+/// Used by helpful, `ReLU`, activation, and their reduction pipelines.
 pub(crate) const STANDARD_BINDINGS: [BufferBindingSpec; 3] = [
     BufferBindingSpec {
         ty: wgpu::BufferBindingType::Storage { read_only: true },

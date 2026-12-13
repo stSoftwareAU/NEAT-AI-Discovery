@@ -34,9 +34,7 @@ use std::time::{Duration, Instant};
 use super::executor::{EvaluatorFactory, RequestEvaluator};
 use crate::analysis::gpu::budget::GpuTimeBudget;
 use crate::analysis::gpu::heartbeat::{GpuHeartbeat, STEP_SUB_BATCH_SUBMITTED};
-use crate::analysis::samples::{
-    HarmfulStats, HelpfulSample, HelpfulStats, ReluOrientation, ReluStats,
-};
+use crate::analysis::samples::{HelpfulSample, HelpfulStats, ReluOrientation, ReluStats};
 
 /// Upper bound on any blocking behaviour, whatever the test asks for.
 ///
@@ -274,22 +272,6 @@ impl RequestEvaluator for FakeGpuEvaluator {
         // One all-zero result per sample set, same shape as the real evaluator
         // (Issue #2243).
         self.respond(budget, vec![HelpfulStats::default(); samples_batch.len()])
-    }
-
-    fn evaluate_harmful_batch(
-        &self,
-        samples_batch: &[(&[HelpfulSample], f32)],
-        budget: GpuTimeBudget,
-    ) -> Result<Vec<HarmfulStats>> {
-        // One all-zero result per sample set, same shape as the real evaluator
-        // (Issue #2243). `HarmfulStats` is `Default` but not `Clone`.
-        self.respond(
-            budget,
-            samples_batch
-                .iter()
-                .map(|_| HarmfulStats::default())
-                .collect(),
-        )
     }
 
     fn evaluate_relu(

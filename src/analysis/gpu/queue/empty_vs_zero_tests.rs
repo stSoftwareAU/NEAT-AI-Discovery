@@ -184,47 +184,6 @@ fn evaluate_helpful_batch_empty_vs_zero_are_distinguishable() {
 }
 
 // =============================================================================
-// 3. `evaluate_harmful_batch` (submission.rs:321) — distinguishable: yes
-// =============================================================================
-
-#[test]
-fn evaluate_harmful_batch_empty_vs_zero_are_distinguishable() {
-    let harness = Harness::spawn();
-
-    let empty = harness
-        .queue
-        .evaluate_harmful_batch(Vec::new(), &None)
-        .expect("empty batch must succeed");
-    assert!(empty.is_empty(), "case (a): empty input yields no stats");
-    assert_eq!(
-        harness.probe.calls(),
-        0,
-        "case (a) never reaches the device"
-    );
-
-    let one = harness
-        .queue
-        .evaluate_harmful_batch(vec![(Arc::new(vec![sample()]), 1.0)], &None)
-        .expect("non-empty batch must be answered");
-    assert_eq!(one.len(), 1, "case (b): one set in, one stat out");
-    assert_eq!(one[0].harmful_count, 0, "the fake answer is all-zero");
-    assert_eq!(one[0].helpful_count, 0, "the fake answer is all-zero");
-    assert_eq!(
-        harness.probe.calls(),
-        1,
-        "case (b) reaches the device exactly once"
-    );
-
-    assert_ne!(
-        empty.len(),
-        one.len(),
-        "distinguishable: yes — lengths differ (0 vs 1)"
-    );
-
-    harness.stop();
-}
-
-// =============================================================================
 // 4. `evaluate_relu_gpu` (submission.rs:382) — indistinguishable: no
 // =============================================================================
 

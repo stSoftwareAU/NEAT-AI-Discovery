@@ -87,7 +87,7 @@ use std::time::{Instant, SystemTime};
 use self::staleness::{CallerGuard, CallerLiveness};
 use crate::analysis::gpu::breaker::GpuCircuitBreaker;
 use crate::analysis::gpu::budget::GpuTimeBudget;
-use crate::analysis::samples::{HarmfulStats, HelpfulSample, HelpfulStats, ReluStats};
+use crate::analysis::samples::{HelpfulSample, HelpfulStats, ReluStats};
 
 // =============================================================================
 // GPU Future — non-blocking handle for pending GPU results (Issue #568)
@@ -157,20 +157,6 @@ pub(crate) enum GpuWorkRequest {
         samples: Vec<Arc<Vec<HelpfulSample>>>,
         /// Channel to send results back.
         response_tx: Sender<Result<Vec<HelpfulStats>>>,
-        /// Time this request may spend in the worker (Issue #1928).
-        budget: GpuTimeBudget,
-        /// Whether the submitter is still waiting (Issue #1929).
-        liveness: CallerLiveness,
-    },
-    /// Batch of harmful synapse evaluations.
-    /// Each item is (samples, weight) pair.
-    HarmfulBatch {
-        /// (samples, weight) pairs for each evaluation.
-        ///
-        /// Issue #1548: samples are `Arc`-shared to avoid a deep copy on submit.
-        samples_with_weights: Vec<(Arc<Vec<HelpfulSample>>, f32)>,
-        /// Channel to send results back.
-        response_tx: Sender<Result<Vec<HarmfulStats>>>,
         /// Time this request may spend in the worker (Issue #1928).
         budget: GpuTimeBudget,
         /// Whether the submitter is still waiting (Issue #1929).
@@ -305,13 +291,6 @@ mod tests {
         assert!(empty.is_empty());
     }
 
-    /// Test that empty harmful batch returns empty results without GPU.
-    #[test]
-    fn test_empty_harmful_batch_returns_empty_vec() {
-        let empty: Vec<(Vec<HelpfulSample>, f32)> = Vec::new();
-        assert!(empty.is_empty());
-    }
-
     /// Test that empty `ReLU` samples returns default stats without GPU.
     #[test]
     fn test_empty_relu_samples_returns_defaults() {
@@ -410,14 +389,6 @@ mod tests {
         let (tx, _rx) = bounded::<Result<Vec<HelpfulStats>>>(1);
         let _helpful = GpuWorkRequest::HelpfulBatch {
             samples: vec![],
-            response_tx: tx,
-            budget: GpuTimeBudget::unbounded(),
-            liveness: caller_liveness_pair().1,
-        };
-
-        let (tx, _rx) = bounded::<Result<Vec<HarmfulStats>>>(1);
-        let _harmful = GpuWorkRequest::HarmfulBatch {
-            samples_with_weights: vec![],
             response_tx: tx,
             budget: GpuTimeBudget::unbounded(),
             liveness: caller_liveness_pair().1,

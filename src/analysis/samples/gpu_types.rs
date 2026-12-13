@@ -52,26 +52,6 @@ pub struct HelpfulUniforms {
     pub pad1: f32,
 }
 
-/// GPU contribution data for harmful synapse evaluation.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub struct HarmfulContribution {
-    pub harmful_flag: u32,
-    pub helpful_flag: u32,
-    pub error_magnitude: f32,
-    pub pad0: f32,
-}
-
-/// GPU shader uniforms for harmful synapse evaluation.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub struct HarmfulUniforms {
-    pub length: u32,
-    pub pad0: u32,
-    pub epsilon: f32,
-    pub weight: f32,
-}
-
 /// GPU contribution data for `ReLU` activation evaluation.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

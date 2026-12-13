@@ -1,5 +1,5 @@
-//! Contract tests for the chunk 9 evaluation sweep, helpful + harmful halves
-//! (Issue #2237).
+//! Contract tests for the chunk 9 evaluation sweep, helpful half live
+//! (Issue #2237); the harmful half of the record is retired by #2598.
 //!
 //! Pins what the slice writes into the evaluation region of the chunk 9
 //! record against the real code it describes: the first-failing set lengths
@@ -18,14 +18,11 @@ use std::path::PathBuf;
 use neat_ai_discovery::analysis::gpu::GPU_MAX_BATCH_ALLOC_BYTES;
 use neat_ai_discovery::analysis::gpu::is_device_lost_error;
 use neat_ai_discovery::analysis::gpu::shaders::WORKGROUP_SIZE;
-use neat_ai_discovery::analysis::samples::{
-    GpuHelpfulSample, HarmfulContribution, HelpfulContribution,
-};
+use neat_ai_discovery::analysis::samples::{GpuHelpfulSample, HelpfulContribution};
 use neat_ai_discovery::analysis::utils::cap_gpu_batch_size_by_bytes;
 
 const RECORD: &str = "docs/audits/security-sweep-chunk-9-gpu-wgsl.md";
 const HELPFUL: &str = "src/analysis/gpu/helpful_evaluation.rs";
-const HARMFUL: &str = "src/analysis/gpu/harmful_evaluation.rs";
 
 const SHARED: &str = "#### Dispatch and binding limits — shared verdict (Issue #2237)";
 const HELPFUL_TABLE: &str = "#### `helpful_evaluation.rs` (Issue #2237)";
@@ -184,7 +181,6 @@ fn limit_table_matches_wgpu_default_limits_and_struct_strides() {
     let binding = limits.max_storage_buffer_binding_size;
     let buffer = limits.max_buffer_size;
     let helpful = std::mem::size_of::<HelpfulContribution>();
-    let harmful = std::mem::size_of::<HarmfulContribution>();
     let sample = std::mem::size_of::<GpuHelpfulSample>();
     let dispatch =
         u64::from(limits.max_compute_workgroups_per_dimension) * u64::from(WORKGROUP_SIZE) + 1;
@@ -214,29 +210,18 @@ fn limit_table_matches_wgpu_default_limits_and_struct_strides() {
         &format!("{sample} B"),
         first_failing_len(binding, sample),
     );
-    expect(
-        "harmful",
-        &format!("{harmful} B"),
-        first_failing_len(binding, harmful),
-    );
-    expect(
-        "harmful",
-        &format!("{harmful} B"),
-        first_failing_len(buffer, harmful),
-    );
-    for module in ["helpful", "harmful"] {
-        expect(module, "256 per workgroup", dispatch);
-    }
+    expect("helpful", "256 per workgroup", dispatch);
 
     // The verdict the table records: the contribution binding, not the
-    // dispatch limit, trips first in both modules.
-    for stride in [helpful, harmful] {
-        assert!(first_failing_len(binding, stride) < dispatch);
-    }
+    // dispatch limit, trips first in the helpful module (the harmful half is
+    // retired by #2598).
+    assert!(first_failing_len(binding, helpful) < dispatch);
     let first: Vec<&Vec<String>> = rows
         .iter()
         .filter(|r| r[5].contains("trips first"))
         .collect();
+    // Two rows in the frozen record — helpful (live) and harmful (historical,
+    // retired by #2598).
     assert_eq!(first.len(), 2, "one first-tripping row per module");
     assert!(
         first
@@ -310,13 +295,19 @@ fn helpful_and_harmful_tables_give_checks_1_to_6_a_verdict() {
     let doc = read(RECORD);
     // The slice writes only inside its own region, so concurrent PRs do not clash.
     let own = evaluation_region(&doc);
-    for heading in [SHARED, HELPFUL_TABLE, HARMFUL_TABLE] {
+    for heading in [SHARED, HELPFUL_TABLE] {
         assert!(
             own.contains(heading),
             "`{heading}` must sit in the evaluation region"
         );
     }
-    for heading in [HELPFUL_TABLE, HARMFUL_TABLE] {
+    // The harmful table stays in the record as a historical audit, marked
+    // retired (Issue #2598).
+    assert!(
+        own.contains(HARMFUL_TABLE),
+        "the retired harmful table must stay in the record"
+    );
+    for heading in [HELPFUL_TABLE] {
         let rows = table_rows(section(&doc, heading));
         assert_eq!(rows.len(), 6, "{heading}: one row per check 1–6");
         for (i, row) in rows.iter().enumerate() {
@@ -401,7 +392,7 @@ fn ledger_and_refuted_regions_carry_the_slice_rows() {
     }
 
     // Every finding a module table names is linked from the ledger.
-    for heading in [HELPFUL_TABLE, HARMFUL_TABLE] {
+    for heading in [HELPFUL_TABLE] {
         for row in table_rows(section(&doc, heading)) {
             if row[1].starts_with("finding") {
                 for n in issue_refs(&row[1]) {
@@ -439,7 +430,7 @@ fn ledger_and_refuted_regions_carry_the_slice_rows() {
 fn helpful_and_harmful_inventory_rows_are_no_longer_pending() {
     let doc = read(RECORD);
     let evaluation = section(&doc, "### evaluation");
-    for file in [HELPFUL, HARMFUL] {
+    for file in std::iter::once(HELPFUL) {
         let cited = format!("| `{file}` |");
         let row = evaluation
             .lines()

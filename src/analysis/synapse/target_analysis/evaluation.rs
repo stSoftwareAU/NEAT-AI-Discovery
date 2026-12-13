@@ -669,26 +669,13 @@ pub(crate) fn collect_and_process_helpful_results(
 pub(crate) fn process_harmful_batch_from_prepared(
     target_uuid: &str,
     harmful_work: &[PreparedHarmfulWork<'_>],
-    gpu: &GpuWorkQueue,
     ctx: &TargetAnalysisContext,
     cache: &RecordCache,
     results: &mut TargetAnalysisResults,
 ) -> Result<()> {
-    // Issue #1548: share samples with the GPU queue via an Arc refcount clone
-    // instead of deep-copying each sample Vec for queue ownership.
-    let batch_input: Vec<(Arc<Vec<HelpfulSample>>, f32)> = harmful_work
-        .iter()
-        .map(|w| (Arc::clone(&w.samples), w.weight))
-        .collect();
-
-    // Issue #2598 deletes the unreferenced GPU sign-vote plumbing; until then
-    // the batch stays submitted so the shader keeps being exercised, but its
-    // stats are no longer read by any production decision.
-    let _batch_stats = {
-        let _timing = TimingScope::shader(&ctx.timing_collector, "harmful");
-        gpu.evaluate_harmful_batch(batch_input, &ctx.deadline)?
-    };
-
+    // Issue #2598: the GPU sign-vote shader, pipelines and queue request are
+    // gone — the decision has been the CPU scorer since #2597, and nothing
+    // submitted a harmful batch any more.
     let mut harmful_candidates = Vec::with_capacity(harmful_work.len());
     let target_stats = cache
         .get(target_uuid)
@@ -698,11 +685,15 @@ pub(crate) fn process_harmful_batch_from_prepared(
 
     let target_squash = ctx.neuron_squash_map.get(target_uuid).copied();
 
+    let counts = ctx.harmful_counts.as_ref();
+    let mut skipped_by_deadline = 0usize;
     for work in harmful_work {
         // Issue #2597: respect the analysis deadline between synapses, in
         // addition to the per-target deadline check in the caller.
         if deadline_passed(&ctx.deadline) {
-            break;
+            // Issue #2600: every skipped synapse is counted.
+            skipped_by_deadline += 1;
+            continue;
         }
         // Issue #1164: harmful (synapse-removal) candidates intentionally do
         // not consult or update the within-batch failure tracker. The tracker
@@ -730,9 +721,29 @@ pub(crate) fn process_harmful_batch_from_prepared(
                 target_squash,
             );
 
+        // Issue #2601: keep the predicted removal gain for every scored
+        // existing synapse, positive or not, grouped by source neuron — the
+        // hidden-neuron removal proposal sums these at finalisation. Inputs
+        // are not removable neurons, so their entries are never read.
+        if ctx
+            .neuron_type_map
+            .get(work.from_uuid)
+            .is_some_and(|t| *t == "hidden")
+        {
+            let entry = results
+                .removal_gain_by_source
+                .entry(work.from_uuid.to_string())
+                .or_insert((0.0, 0));
+            entry.0 += neuron_error_improvement;
+            entry.1 += 1;
+        }
         if neuron_error_improvement <= 0.0 {
+            counts.record_reason(&counts.non_positive_gain, 1);
             continue;
         }
+        // Emitted-at-decision is not a final verdict: post-processing may yet
+        // drop the candidate under a named reason (floor, non-finite, cap).
+        // The final emission count is recorded at finalisation.
 
         let confidence_metrics =
             compute_confidence_metrics(&work.samples, neuron_error_improvement, None);
@@ -760,6 +771,9 @@ pub(crate) fn process_harmful_batch_from_prepared(
         });
     }
 
+    if skipped_by_deadline > 0 {
+        counts.record_reason(&counts.skipped_by_deadline, skipped_by_deadline);
+    }
     results.harmful.extend(harmful_candidates);
     Ok(())
 }

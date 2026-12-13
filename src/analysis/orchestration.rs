@@ -1226,9 +1226,10 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
     // and final gain floor act on it, so downstream scoring, sorting, and
     // filtering all operate on the honest value rather than the placeholder.
     if let Some(syn) = synapse_result.as_mut() {
-        let overridden = super::discovery_dispatch::apply_honest_remove_neuron_gain(
+        let overridden = super::discovery_dispatch::apply_honest_remove_neuron_gain_with_measured(
             &input.creature,
             &mut syn.coordinated_structural_candidates,
+            &syn.metadata.removal_measured_terms,
         );
         if overridden > 0 {
             tracing::debug!(

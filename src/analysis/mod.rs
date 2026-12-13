@@ -59,6 +59,7 @@ pub mod failure_cache_handshake;
 pub mod fingerprint_skip_escape;
 pub mod gpu;
 pub mod gpu_wedged;
+mod harmful_removal_counts;
 pub mod insufficient_recording;
 pub mod merge_redundant_neuron;
 pub mod module_tiering;

@@ -104,6 +104,10 @@ pub(crate) fn analyze_synapses_with_cache_impl(
         Arc::new(crate::analysis::evaluation_drops::EvaluationDropCounters::new());
     // Issue #1802: per-pass candidate reconciliation ledger for this surface.
     let ledger = Arc::new(crate::analysis::candidate_reconciliation::CandidateLedger::new());
+    // Issue #2600: per-pass accounting for the removal population, sharing
+    // the same lifetime and model as the additive ledger.
+    let harmful_counts =
+        Arc::new(crate::analysis::harmful_removal_counts::HarmfulRemovalCounts::default());
     let saturation_aborted = Arc::new(AtomicBool::new(false));
     let ctx = Arc::new(target_analysis::TargetAnalysisContext {
         ordered_neurons: Arc::new(lookups.ordered_neurons),
@@ -125,6 +129,7 @@ pub(crate) fn analyze_synapses_with_cache_impl(
         acceptance_tracker,
         temperature: input.temperature,
         mcmc_tracker: mcmc_tracker.clone(),
+        harmful_counts: harmful_counts.clone(),
         within_batch_failures: within_batch_failures.clone(),
         evaluation_drops: evaluation_drops.clone(),
         ledger: ledger.clone(),
@@ -202,6 +207,9 @@ pub(crate) fn analyze_synapses_with_cache_impl(
         );
     }
     let mcmc_summary = mcmc_tracker.build_summary();
+    // Issue #2601: the per-source sums are read after finalisation; take them
+    // out before the collectors move into the finaliser.
+    let removal_gain_by_source = collectors.removal_gain_by_source.clone();
     let mut result = finalise_synapse_results(FinaliseParams {
         collectors,
         completed_count,
@@ -211,6 +219,7 @@ pub(crate) fn analyze_synapses_with_cache_impl(
         input,
         cache,
         order_map: &ctx.order_map,
+        harmful_counts: harmful_counts.clone(),
         mcmc_summary,
         deadline,
     })?;
@@ -244,10 +253,45 @@ pub(crate) fn analyze_synapses_with_cache_impl(
     // against the ledger. Every helpful work item that entered result collection
     // must have a recorded verdict; an unaccounted residual is warned about,
     // surfaced as `unaccounted_drop`, and fails CI under strict mode.
+    // Issue #2601: propose removing a hidden neuron when the pass predicts
+    // that removing all of its outgoing synapses lowers loss — the pure
+    // decision over the per-source sums the harmful path already computed.
+    {
+        let (proposals, measured_terms, unscored) =
+            crate::analysis::remove_neuron_net_gain::propose_measured_neuron_removals(
+                &input.creature,
+                &removal_gain_by_source,
+            );
+        for _ in 0..unscored {
+            result
+                .metadata
+                .rejection_breakdown
+                .record(crate::analysis::diagnostics::rejection_reasons::REMOVAL_UNSCORED_OUTGOING);
+        }
+        result
+            .metadata
+            .removal_measured_terms
+            .extend(measured_terms);
+        result.coordinated_structural_candidates.extend(proposals);
+    }
+
+    // Issue #2600: fold the removal-population reasons into the same
+    // breakdown, then reconcile the surface — considered equals emitted plus
+    // every named reason, asserted under strict mode in debug builds. The
+    // emitted count is the final list, after the floor, the finite gate and
+    // the cap have each recorded their drops.
+    harmful_counts.record_emitted(result.harmful_synapses.len());
+    harmful_counts.fold(&mut result.metadata.rejection_breakdown);
     result.metadata.candidate_reconciliation =
         Some(crate::analysis::candidate_reconciliation::reconcile(
             crate::analysis::candidate_reconciliation::SURFACE_SYNAPSE,
             &ledger,
+            &mut result.metadata.rejection_breakdown,
+        ));
+    result.metadata.harmful_reconciliation =
+        Some(crate::analysis::candidate_reconciliation::reconcile(
+            crate::analysis::harmful_removal_counts::SURFACE_HARMFUL,
+            harmful_counts.ledger(),
             &mut result.metadata.rejection_breakdown,
         ));
     Ok(result)

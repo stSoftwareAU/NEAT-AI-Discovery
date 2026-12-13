@@ -14,10 +14,10 @@ mod thresholds;
 
 // Re-export all public items for backward compatibility
 pub use gpu_types::{
-    ActivationOutput, ActivationUniforms, GpuHelpfulSample, HarmfulContribution, HarmfulUniforms,
-    HelpfulContribution, HelpfulUniforms, ReductionUniforms, ReluContribution, ReluUniforms,
+    ActivationOutput, ActivationUniforms, GpuHelpfulSample, HelpfulContribution, HelpfulUniforms,
+    ReductionUniforms, ReluContribution, ReluUniforms,
 };
-pub use statistics::{HarmfulStats, HelpfulStats, NeuronStats, ReluOrientation, ReluStats};
+pub use statistics::{HelpfulStats, NeuronStats, ReluOrientation, ReluStats};
 pub use thresholds::{
     compute_dynamic_constant_source_threshold, compute_source_std_dev,
     compute_source_variance_discount, constant_source_effect_threshold_from_env,
@@ -100,14 +100,6 @@ mod tests {
         assert!(stats.samples.is_empty());
         assert_eq!(stats.activation_sq_sum, 0.0);
         assert_eq!(stats.error_activation_sum, 0.0);
-    }
-
-    #[test]
-    fn test_harmful_stats_default() {
-        let stats = HarmfulStats::default();
-        assert_eq!(stats.harmful_count, 0);
-        assert_eq!(stats.helpful_count, 0);
-        assert_eq!(stats.harmful_error_sum, 0.0);
     }
 
     #[test]
@@ -281,18 +273,6 @@ mod tests {
             pad0: 0,
             epsilon: 0.0,
             pad1: 0.0,
-        });
-        let _ = bytemuck::bytes_of(&HarmfulContribution {
-            harmful_flag: 0,
-            helpful_flag: 0,
-            error_magnitude: 0.0,
-            pad0: 0.0,
-        });
-        let _ = bytemuck::bytes_of(&HarmfulUniforms {
-            length: 0,
-            pad0: 0,
-            epsilon: 0.0,
-            weight: 0.0,
         });
         let _ = bytemuck::bytes_of(&ReluContribution {
             positive_activation_sq: 0.0,

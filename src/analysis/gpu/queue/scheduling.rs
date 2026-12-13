@@ -65,14 +65,6 @@ fn fail_queued_request(request: GpuWorkRequest, msg: &str) {
                 tracing::trace!("GPU queue: caller gone before panic response could be sent");
             }
         }
-        GpuWorkRequest::HarmfulBatch { response_tx, .. } => {
-            if response_tx
-                .send(Err(anyhow!("GPU thread panicked: {msg}")))
-                .is_err()
-            {
-                tracing::trace!("GPU queue: caller gone before panic response could be sent");
-            }
-        }
         GpuWorkRequest::ReluEval { response_tx, .. } => {
             if response_tx
                 .send(Err(anyhow!("GPU thread panicked: {msg}")))

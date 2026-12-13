@@ -191,6 +191,17 @@ pub struct SynapseAnalysisMetadata {
     /// *positively* confirm the invariant held rather than inferring it from the
     /// absence of an `unaccounted_drop` breakdown entry.
     pub candidate_reconciliation: Option<crate::analysis::candidate_reconciliation::Reconciliation>,
+
+    /// Removal-population reconciliation outcome (Issue #2600).
+    ///
+    /// `Some` on every pass that reached breakdown finalisation, carrying the
+    /// considered / accounted counts for the synapse-removal population, whose
+    /// verdicts were previously uncounted.
+    pub harmful_reconciliation: Option<crate::analysis::candidate_reconciliation::Reconciliation>,
+
+    /// Issue #2601: measured removal error terms keyed by hidden neuron UUID,
+    /// carried to the net-gain owner within the pass (never on the FFI wire).
+    pub removal_measured_terms: std::collections::HashMap<String, f32>,
 }
 
 /// Metadata about neuron analysis for diagnostics and observability.

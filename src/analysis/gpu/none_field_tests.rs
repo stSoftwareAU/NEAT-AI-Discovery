@@ -25,16 +25,12 @@ pub(super) fn all_none_analyzer() -> GpuAnalyzer {
         queue: None,
         helpful_layout: None,
         helpful_pipeline: None,
-        harmful_layout: None,
-        harmful_pipeline: None,
         relu_layout: None,
         relu_pipeline: None,
         activation_layout: None,
         activation_pipeline: None,
         helpful_reduce_layout: None,
         helpful_reduce_pipeline: None,
-        harmful_reduce_layout: None,
-        harmful_reduce_pipeline: None,
         activation_reduce_layout: None,
         activation_reduce_pipeline: None,
         batch_size: 64,
@@ -75,7 +71,6 @@ fn every_inherent_entry_point_errs_when_the_device_is_none() {
     let gpu = all_none_analyzer();
     let s = samples();
     let batch: [&[HelpfulSample]; 2] = [&s, &s];
-    let harmful: [(&[HelpfulSample], f32); 2] = [(&s, 0.5), (&s, -0.5)];
     let budget = GpuTimeBudget::unbounded;
 
     assert_device_err("evaluate_relu_gpu", gpu.evaluate_relu_gpu(&s, 0.0));
@@ -98,14 +93,6 @@ fn every_inherent_entry_point_errs_when_the_device_is_none() {
     assert_device_err(
         "evaluate_activations_batched_gpu_with_budget",
         gpu.evaluate_activations_batched_gpu_with_budget(&s, &CONFIGS, budget()),
-    );
-    assert_device_err(
-        "evaluate_harmful_batch",
-        gpu.evaluate_harmful_batch(&harmful),
-    );
-    assert_device_err(
-        "evaluate_harmful_batch_with_budget",
-        gpu.evaluate_harmful_batch_with_budget(&harmful, budget()),
     );
     assert_device_err("evaluate_helpful_batch", gpu.evaluate_helpful_batch(&batch));
     assert_device_err(

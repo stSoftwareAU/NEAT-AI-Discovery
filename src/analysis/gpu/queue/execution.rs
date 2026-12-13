@@ -67,7 +67,6 @@ const GPU_RECV_TIMEOUT: Duration = Duration::from_secs(30);
 fn request_label(request: &GpuWorkRequest) -> &'static str {
     match request {
         GpuWorkRequest::HelpfulBatch { .. } => "helpful_batch",
-        GpuWorkRequest::HarmfulBatch { .. } => "harmful_batch",
         GpuWorkRequest::ReluEval { .. } => "relu_eval",
         GpuWorkRequest::ActivationEval { .. } => "activation_eval",
         GpuWorkRequest::ActivationBatchEval { .. } => "activation_batch_eval",
@@ -167,42 +166,6 @@ fn execute_request<E: RequestEvaluator>(
 
             if response_tx.send(result).is_err() {
                 tracing::trace!("GPU queue: receiver dropped for helpful batch result");
-            }
-        }
-        GpuWorkRequest::HarmfulBatch {
-            samples_with_weights,
-            response_tx,
-            budget,
-            ..
-        } => {
-            let sample_count: usize = samples_with_weights.iter().map(|(v, _)| v.len()).sum();
-            let start = if track_metrics {
-                Some(Instant::now())
-            } else {
-                None
-            };
-
-            let batch_refs: Vec<(&[HelpfulSample], f32)> = samples_with_weights
-                .iter()
-                .map(|(samples, weight)| (samples.as_slice(), *weight))
-                .collect();
-            let result = analyzer.evaluate_harmful_batch(&batch_refs, *budget);
-            let result = reclassify_budget_timeout(result, budget);
-
-            if let Some(start) = start {
-                let metrics = global_gpu_metrics();
-                metrics.record_batch(sample_count);
-                metrics.record_gpu_busy_us(start.elapsed().as_micros() as u64);
-            }
-
-            if let Err(ref e) = result
-                && routes_to_recovery(analyzer, e)
-            {
-                return Err(recovery_error(e));
-            }
-
-            if response_tx.send(result).is_err() {
-                tracing::trace!("GPU queue: receiver dropped for harmful batch result");
             }
         }
         GpuWorkRequest::ReluEval {
@@ -623,14 +586,6 @@ fn send_error_to_request(request: &GpuWorkRequest, error_msg: &str) {
                 tracing::trace!("GPU queue: receiver dropped for helpful batch error response");
             }
         }
-        GpuWorkRequest::HarmfulBatch { response_tx, .. } => {
-            if response_tx
-                .send(Err(anyhow::anyhow!("{error_msg}")))
-                .is_err()
-            {
-                tracing::trace!("GPU queue: receiver dropped for harmful batch error response");
-            }
-        }
         GpuWorkRequest::ReluEval { response_tx, .. } => {
             if response_tx
                 .send(Err(anyhow::anyhow!("{error_msg}")))
@@ -702,7 +657,7 @@ mod tests {
     use crate::analysis::gpu::device::{
         GPU_BUFFER_MAP_TIMEOUT_MARGIN_SECS, GpuWaitKind, wait_timeout_error,
     };
-    use crate::analysis::samples::{HarmfulStats, HelpfulStats};
+    use crate::analysis::samples::HelpfulStats;
     use crossbeam_channel::bounded;
 
     use super::super::staleness::caller_liveness_pair;
@@ -830,19 +785,6 @@ mod tests {
     }
 
     #[test]
-    fn test_send_error_to_request_handles_dropped_harmful_receiver() {
-        let (tx, rx) = bounded::<Result<Vec<HarmfulStats>>>(1);
-        drop(rx);
-        let request = GpuWorkRequest::HarmfulBatch {
-            samples_with_weights: vec![],
-            response_tx: tx,
-            budget: GpuTimeBudget::unbounded(),
-            liveness: caller_liveness_pair().1,
-        };
-        send_error_to_request(&request, "test error");
-    }
-
-    #[test]
     fn test_send_error_to_request_handles_dropped_relu_receiver() {
         let (tx, rx) = bounded::<Result<(ReluStats, ReluStats, f32)>>(1);
         drop(rx);
@@ -940,14 +882,6 @@ mod tests {
             Ok(vec![HelpfulStats::default()])
         }
 
-        fn evaluate_harmful_batch(
-            &self,
-            _samples_batch: &[(&[HelpfulSample], f32)],
-            _budget: GpuTimeBudget,
-        ) -> Result<Vec<HarmfulStats>> {
-            unreachable!("only the helpful path is exercised here")
-        }
-
         fn evaluate_relu(
             &self,
             _samples: &[HelpfulSample],
@@ -1039,17 +973,6 @@ mod tests {
                 liveness: caller_liveness_pair().1,
             }),
             "helpful_batch"
-        );
-
-        let (tx, _rx) = bounded::<Result<Vec<HarmfulStats>>>(1);
-        assert_eq!(
-            request_label(&GpuWorkRequest::HarmfulBatch {
-                samples_with_weights: vec![],
-                response_tx: tx,
-                budget: GpuTimeBudget::unbounded(),
-                liveness: caller_liveness_pair().1,
-            }),
-            "harmful_batch"
         );
 
         let (tx, _rx) = bounded::<Result<(ReluStats, ReluStats, f32)>>(1);

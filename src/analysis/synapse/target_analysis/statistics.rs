@@ -286,20 +286,30 @@ pub(crate) fn prepare_harmful_samples<'a>(
     existing_synapses: &[&'a SynapseJson],
     cache: &RecordCache,
     target_map_ref: &TargetMap,
+    counts: &crate::analysis::harmful_removal_counts::HarmfulRemovalCounts,
 ) -> Vec<PreparedHarmfulWork<'a>> {
     let mut harmful_work = Vec::with_capacity(existing_synapses.len());
 
     for synapse in existing_synapses {
+        // Issue #2600: the removal population is counted — every existing
+        // synapse enters the ledger here, at the batch-formation point, and
+        // each early drop records its named reason.
+        counts.record_considered(1);
         let from_records_arc = match cache.get(&synapse.from_uuid) {
             Ok(records) => records,
-            Err(_) => continue,
+            Err(_) => {
+                counts.record_reason(&counts.source_records_missing, 1);
+                continue;
+            }
         };
         if from_records_arc.is_empty() {
+            counts.record_reason(&counts.source_records_missing, 1);
             continue;
         }
         let from_records = from_records_arc.as_ref();
         let samples = target_map_ref.build_samples_from(from_records);
         if samples.is_empty() {
+            counts.record_reason(&counts.no_matched_samples, 1);
             continue;
         }
 

@@ -72,36 +72,3 @@ fn oversized_helpful_set_returns_err_and_gpu_survives() {
         .expect("GPU analyser should still work after an oversized batch was rejected");
     assert_eq!(recovered.len(), 1);
 }
-
-#[test]
-#[serial_test::serial]
-fn oversized_harmful_set_returns_err_and_gpu_survives() {
-    skip_without_gpu!();
-
-    let gpu = GpuAnalyzer::new().expect("GPU analyser should initialise on a GPU-equipped machine");
-
-    // 8,388,609 samples * 16 bytes/sample HarmfulContribution binding exceeds
-    // the default max_storage_buffer_binding_size of 134,217,728 bytes (128 MiB).
-    let oversized = make_samples(8_388_609);
-    let batch: Vec<(&[HelpfulSample], f32)> = vec![(&oversized, 1.0)];
-
-    let result = gpu.evaluate_harmful_batch(&batch);
-    let err = match result {
-        Ok(_) => panic!("oversized harmful sample set must be rejected, not panic"),
-        Err(err) => err,
-    };
-    let message = format!("{err:#}");
-    assert!(
-        message.contains("max_storage_buffer_binding_size"),
-        "error should name the offending limit, got: {message}"
-    );
-
-    // The GPU thread must survive the rejected oversized request: a normal
-    // batch submitted afterwards should still succeed.
-    let small = make_samples(1024);
-    let small_batch: Vec<(&[HelpfulSample], f32)> = vec![(&small, 1.0)];
-    let recovered = gpu
-        .evaluate_harmful_batch(&small_batch)
-        .expect("GPU analyser should still work after an oversized batch was rejected");
-    assert_eq!(recovered.len(), 1);
-}

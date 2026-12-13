@@ -223,7 +223,7 @@ paper.
 | [Add Neurons](#add-neurons) | `neuron/` | — | `addNeuron` | 🟢 Active | Fahlman & Lebiere 1990; Chen et al. 2016; Wu et al. 2020; Evci et al. 2022 |
 | [Add Synapses](#add-synapses) | `synapse/` | #413 | `addSynapse` | 🟡 Fixed | Evci et al. 2022 (GradMax) |
 | [Remove Low-Impact](#remove-low-impact-neurons) | `neuron/` | — | `removeNeuron` | 🟢 Active | LeCun et al. 1989; Molchanov et al. 2017 |
-| [Remove Harmful Synapse](#remove-harmful-synapse) | `synapse/` | #416 | `removeSynapse` | 🟢 Active | Hassibi & Stork 1993 (OBS); Molchanov et al. 2017 |
+| [Remove Harmful Synapse](#remove-harmful-synapse) | `synapse/` | #416 | `removeSynapse` | 🟢 Active — scored by the #2597 loss-aware scorer; removals are counted per reason (#2600), hidden-neuron removals are proposed from the same scores (#2601), and the confirmed-win report is pinned (#2602) | Hassibi & Stork 1993 (OBS); Molchanov et al. 2017 |
 | [Remove Neuron (Error)](#remove-neuron-high-error) | `focus/` | #414 | `removeNeuron` | ⛔ Disabled | LeCun et al. 1989; Zhou et al. 2018 |
 | [Batch-Successful Grouping](#batch-successful-grouping) | `recommendation/batch_successful/` | #965 | `coordinatedStructural` (multiple) | ⛔ Disabled by default | Harik & Goldberg 1997; González et al. 2016 |
 
@@ -1924,6 +1924,12 @@ Target: 15–20% success rate (up from 10%).
 
 ### Remove Low-Impact Neurons
 
+> **Issue #2601**: the analysis path now also proposes a sole-op `RemoveNeuron`
+> for a hidden neuron when the same pass predicts that removing all of its
+> outgoing synapses lowers loss — the measured error term is added to the
+> complexity saving by the net-gain rule, so a neuron that worsens loss is
+> proposed while a useful high-error neuron is not.
+
 **Source**: `src/analysis/neuron/`
 
 **Purpose**: Remove neurons that contribute less than the cost of their
@@ -2007,7 +2013,11 @@ precision (see `docs/analysis/removal-ablation-ranking-2593.md`). Removal
 candidates no longer receive the add-synapse failure-cache correction: a
 failed addition is not evidence that a removal will fail.
 
-**Current status**: 🟢 Active (Issue #416 fixed, Issue #2597 applied)
+**Issue #2598**: The sign-vote shader, its pipelines, the queue request and
+their stats plumbing were deleted entirely — the removal decision is pure
+CPU scoring, and no documentation describes the shader as live.
+
+**Current status**: 🟢 Active (Issue #416 fixed, Issues #2597/#2598 applied)
 
 **Output**: Emitted as `harmfulSynapses` in the analysis result with
 `removeSynapse` operations.
@@ -2251,7 +2261,7 @@ All 7 operation types are implemented in NEAT-AI's
 | **coordinated-structural** | — | — | — | 🟢 Active |
 | **change-squash** | 2 | 9 | 18.2% | 🟡 Fixed (#417) |
 | **remove-low-impact** | 65 | 304 | 17.6% | 🟢 Active |
-| **remove-harmful-synapse** | — | — | — | 🟢 Active (#416) |
+| **remove-harmful-synapse** | — | — | — | 🟢 Active (#416) — **no production rate has been measured yet**; the synthetic confirmed-win rate is pinned at 5/5 by #2602 |
 | **remove-neuron (high error)** | 0 | 2 | 0.0% | ⛔ Disabled (#414) |
 | **dead-neuron-removal** | — | — | — | 🟢 Active |
 | **redundant-path-pruning** | — | — | — | 🟢 Active |

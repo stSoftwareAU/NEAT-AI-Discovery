@@ -64,6 +64,8 @@ pub(super) struct MergedResults {
     pub(super) harmful_results: Vec<CandidateSynapseJson>,
     pub(super) coordinated_structural_results: Vec<crate::CoordinatedStructuralCandidateJson>,
     pub(super) error_values_for_distribution: Vec<f32>,
+    /// Issue #2601: per-source removal-gain sums, merged across targets.
+    pub(super) removal_gain_by_source: std::collections::HashMap<String, (f32, usize)>,
     pub(super) analysis_timed_out: bool,
     pub(super) metadata: Arc<AtomicMetadata>,
 }
@@ -79,12 +81,19 @@ impl MergedResults {
         let mut harmful_results = Vec::new();
         let mut coordinated_structural_results = Vec::new();
         let mut error_values_for_distribution = Vec::new();
+        let mut removal_gain_by_source: std::collections::HashMap<String, (f32, usize)> =
+            std::collections::HashMap::new();
 
         for result in per_target.into_iter().flatten() {
             helpful_results.extend(result.helpful);
             harmful_results.extend(result.harmful);
             coordinated_structural_results.extend(result.coordinated);
             error_values_for_distribution.extend(result.error_values);
+            for (source, (sum, count)) in result.removal_gain_by_source {
+                let entry = removal_gain_by_source.entry(source).or_insert((0.0, 0));
+                entry.0 += sum;
+                entry.1 += count;
+            }
         }
 
         Self {
@@ -92,6 +101,7 @@ impl MergedResults {
             harmful_results,
             coordinated_structural_results,
             error_values_for_distribution,
+            removal_gain_by_source,
             analysis_timed_out: timed_out,
             metadata,
         }

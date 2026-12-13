@@ -576,3 +576,46 @@ mod tests {
         assert!(rate < 1e-300, "got {rate}");
     }
 }
+#[test]
+fn every_module_gets_at_least_one_candidate_even_with_zero_successes() {
+    // Issue #2600: a removal-emitting module with no recorded success
+    // must still receive a budget of at least one candidate, before and
+    // after the global cap.
+    let mut tracker = ModuleOutcomeTracker::default();
+    let names: Vec<String> = (0..5).map(|i| format!("module-{i}")).collect();
+    let config = CandidateBudgetConfig::default();
+
+    // No recorded attempts: neutral allocation, base candidates each —
+    // the invariant under test is the at-least-one floor.
+    let budgets = allocate_candidate_budgets(&names, &tracker, &config);
+    for name in &names {
+        assert!(
+            budgets.get(name).copied().unwrap_or(0) >= 1,
+            "{name} without history"
+        );
+    }
+
+    // A module with many recorded failures still gets at least one.
+    for _ in 0..50 {
+        tracker.record("module-3", false);
+    }
+    let budgets = allocate_candidate_budgets(&names, &tracker, &config);
+    assert!(
+        budgets.get("module-3").copied().unwrap_or(0) >= 1,
+        "a zero-success removal module must keep a budget"
+    );
+
+    // The guarantee survives a global cap smaller than the module count.
+    let tiny = CandidateBudgetConfig {
+        global_max_candidates: 2,
+        ..config
+    };
+    let many: Vec<String> = (0..12).map(|i| format!("m-{i}")).collect();
+    let budgets = allocate_candidate_budgets(&many, &tracker, &tiny);
+    for name in &many {
+        assert!(
+            budgets.get(name).copied().unwrap_or(0) >= 1,
+            "{name} under a tiny cap"
+        );
+    }
+}

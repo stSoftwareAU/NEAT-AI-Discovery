@@ -11,7 +11,7 @@ use anyhow::{Result, bail};
 
 use crate::analysis::gpu::shaders::WORKGROUP_SIZE;
 use crate::analysis::samples::{
-    ActivationOutput, GpuHelpfulSample, HarmfulContribution, HelpfulContribution, ReluContribution,
+    ActivationOutput, GpuHelpfulSample, HelpfulContribution, ReluContribution,
 };
 
 /// Check that a sample set of `sample_count` elements fits within `limits` for
@@ -80,19 +80,6 @@ pub fn check_helpful_set_fits(sample_count: usize, limits: &wgpu::Limits) -> Res
     )
 }
 
-/// Pre-allocation guard for the harmful-synapse evaluation path.
-pub fn check_harmful_set_fits(sample_count: usize, limits: &wgpu::Limits) -> Result<()> {
-    check_sample_set_fits(
-        "harmful",
-        sample_count,
-        &[
-            ("samples", size_of::<GpuHelpfulSample>()),
-            ("contributions", size_of::<HarmfulContribution>()),
-        ],
-        limits,
-    )
-}
-
 /// Pre-allocation guard for the `ReLU` activation evaluation path.
 pub fn check_relu_set_fits(sample_count: usize, limits: &wgpu::Limits) -> Result<()> {
     check_sample_set_fits(
@@ -128,7 +115,6 @@ mod tests {
     #[test]
     fn gpu_struct_sizes_match_boundary_assumptions() {
         assert_eq!(size_of::<HelpfulContribution>(), 48);
-        assert_eq!(size_of::<HarmfulContribution>(), 16);
         assert_eq!(size_of::<ReluContribution>(), 40);
         assert_eq!(size_of::<ActivationOutput>(), 28);
         assert_eq!(size_of::<GpuHelpfulSample>(), 8);
@@ -139,14 +125,6 @@ mod tests {
         let limits = wgpu::Limits::default();
         assert!(check_helpful_set_fits(2_796_202, &limits).is_ok());
         let err = check_helpful_set_fits(2_796_203, &limits).unwrap_err();
-        assert!(err.to_string().contains("max_storage_buffer_binding_size"));
-    }
-
-    #[test]
-    fn harmful_set_at_binding_limit_boundary() {
-        let limits = wgpu::Limits::default();
-        assert!(check_harmful_set_fits(8_388_608, &limits).is_ok());
-        let err = check_harmful_set_fits(8_388_609, &limits).unwrap_err();
         assert!(err.to_string().contains("max_storage_buffer_binding_size"));
     }
 
@@ -203,7 +181,6 @@ mod tests {
     fn zero_samples_is_always_ok() {
         let limits = wgpu::Limits::default();
         assert!(check_helpful_set_fits(0, &limits).is_ok());
-        assert!(check_harmful_set_fits(0, &limits).is_ok());
         assert!(check_relu_set_fits(0, &limits).is_ok());
         assert!(check_activation_set_fits(0, &limits).is_ok());
     }

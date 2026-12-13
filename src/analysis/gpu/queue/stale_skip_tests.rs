@@ -23,9 +23,7 @@ use crate::analysis::gpu::device::{
     GPU_BUFFER_MAP_TIMEOUT_MARGIN_SECS, GpuWaitKind, wait_timeout_error,
 };
 use crate::analysis::gpu::heartbeat::GpuHeartbeat;
-use crate::analysis::samples::{
-    HarmfulStats, HelpfulSample, HelpfulStats, ReluOrientation, ReluStats,
-};
+use crate::analysis::samples::{HelpfulSample, HelpfulStats, ReluOrientation, ReluStats};
 use crate::observability::global_gpu_metrics;
 
 /// What the stub evaluator returns from every evaluation.
@@ -108,14 +106,6 @@ impl RequestEvaluator for CountingEvaluator {
         _samples_batch: &[&[HelpfulSample]],
         _budget: GpuTimeBudget,
     ) -> Result<Vec<HelpfulStats>> {
-        self.record(Vec::new())
-    }
-
-    fn evaluate_harmful_batch(
-        &self,
-        _samples_batch: &[(&[HelpfulSample], f32)],
-        _budget: GpuTimeBudget,
-    ) -> Result<Vec<HarmfulStats>> {
         self.record(Vec::new())
     }
 
@@ -564,14 +554,6 @@ fn recovery_stops_when_budget_expires_between_attempts() {
 fn budget_capped_timeout_reclassified_in_every_arm() {
     let budget = nearly_exhausted_budget(Instant::now());
     let probes = vec![
-        probe("harmful_batch", budget, |response_tx, budget, liveness| {
-            GpuWorkRequest::HarmfulBatch {
-                samples_with_weights: vec![],
-                response_tx,
-                budget,
-                liveness,
-            }
-        }),
         probe("relu_eval", budget, |response_tx, budget, liveness| {
             GpuWorkRequest::ReluEval {
                 samples: vec![],

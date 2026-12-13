@@ -30,16 +30,11 @@ fn the_request_evaluator_delegation_errs_when_the_device_is_none() {
     let gpu = all_none_analyzer();
     let s = samples();
     let batch: [&[HelpfulSample]; 2] = [&s, &s];
-    let harmful: [(&[HelpfulSample], f32); 2] = [(&s, 0.5), (&s, -0.5)];
     let budget = GpuTimeBudget::unbounded;
 
     assert_scoped_device_err(
         "RequestEvaluator::evaluate_helpful_batch",
         RequestEvaluator::evaluate_helpful_batch(&gpu, &batch, budget()),
-    );
-    assert_scoped_device_err(
-        "RequestEvaluator::evaluate_harmful_batch",
-        RequestEvaluator::evaluate_harmful_batch(&gpu, &harmful, budget()),
     );
     assert_scoped_device_err(
         "RequestEvaluator::evaluate_relu",
