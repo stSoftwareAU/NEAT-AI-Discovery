@@ -258,10 +258,10 @@ bump_deps::extract_lock_versions() {
             # Only source-proven first-party GitHub repositories bypass the
             # external publication-age gate. Similar hosts/owners do not.
             if (name != "" && version != "" &&
-                source !~ /^git[+]https:\/\/github[.]com\/stSoftwareAU\/[A-Za-z0-9_.-]+([?][^#]*)?#[A-Fa-f0-9]+$/) {
+                pkg_source !~ /^git[+]https:\/\/github[.]com\/stSoftwareAU\/[A-Za-z0-9_.-]+([?][^#]*)?#[A-Fa-f0-9]+$/) {
                 printf "%s\t%s\n", name, version
             }
-            name = ""; version = ""; source = ""
+            name = ""; version = ""; pkg_source = ""
         }
         /^\[\[package\]\]/ { emit(); in_pkg = 1; next }
         /^\[/ { emit(); in_pkg = 0; next }
@@ -270,7 +270,7 @@ bump_deps::extract_lock_versions() {
                 value = substr($0, RSTART + 1, RLENGTH - 2)
                 if ($0 ~ /^name[[:space:]]*=/) name = value
                 else if ($0 ~ /^version[[:space:]]*=/) version = value
-                else source = value
+                else pkg_source = value
             }
         }
         END { emit() }
