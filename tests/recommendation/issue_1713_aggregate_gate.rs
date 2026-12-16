@@ -14,7 +14,7 @@
 //! 1. A neuron whose output feeds an aggregate selection is gated out.
 //! 2. Gating is narrow — an otherwise-identical neuron feeding a pure `f(x)`
 //!    neuron still produces candidates.
-//! 3. All selection/aggregate targets (MAX/MIN/IF/MEAN/HYPOT) trigger the gate.
+//! 3. All selection/aggregate targets (MAX/MIN/IF/MEAN) trigger the gate.
 //! 4. A neuron feeding an aggregate *and* a pure neuron is still gated out
 //!    (the aggregate path poisons the estimate).
 
@@ -163,7 +163,8 @@ fn test_branch_feeding_pure_neuron_still_produces_candidates() {
 
 #[test]
 fn test_all_aggregate_targets_trigger_gate() {
-    for agg in ["MAXIMUM", "MINIMUM", "IF", "MEAN", "HYPOT", "HYPOTV2"] {
+    // HYPOT/HYPOTv2 are retired in neat-core and no longer aggregates (Issue #2611).
+    for agg in ["MAXIMUM", "MINIMUM", "IF", "MEAN"] {
         let creature = make_creature(
             vec![
                 neuron("input-1", "input", "IDENTITY"),

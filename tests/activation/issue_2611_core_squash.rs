@@ -16,7 +16,10 @@ fn core_fix_isru_and_bent_identity_large_inputs_reach_discovery() {
 
     let bent = apply_scalar_squash("BENT_IDENTITY", 1e20).unwrap();
     assert!(bent.is_finite());
-    assert!(((bent - 1.5e20) / 1.5e20).abs() < 1e-3, "BENT(1e20) = {bent}");
+    assert!(
+        ((bent - 1.5e20) / 1.5e20).abs() < 1e-3,
+        "BENT(1e20) = {bent}"
+    );
 
     let isru_fn = target_simulation_fn("ISRU").unwrap();
     let bent_fn = target_simulation_fn("BENT_IDENTITY").unwrap();
@@ -47,8 +50,8 @@ fn mixed_case_and_upper_case_names_resolve_identically() {
             let first = apply_scalar_squash(group[0], x)
                 .unwrap_or_else(|| panic!("{} must resolve", group[0]));
             for name in &group[1..] {
-                let v = apply_scalar_squash(name, x)
-                    .unwrap_or_else(|| panic!("{name} must resolve"));
+                let v =
+                    apply_scalar_squash(name, x).unwrap_or_else(|| panic!("{name} must resolve"));
                 assert_eq!(first, v, "{name}({x}) differs from {}", group[0]);
                 let via_fn = target_simulation_fn(name).unwrap()(x);
                 assert_eq!(first, via_fn);
