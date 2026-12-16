@@ -1242,8 +1242,19 @@ version = "0.38.0"
 source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.38.0#8de7623455ac7a5386d0a4df626206c5b366da6b"
 
 [[package]]
+name = "neat-core"
+version = "0.38.0"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.38.0#8de7623455ac7a5386d0a4df626206c5b366da6b"
+dependencies = [
+ "neat-compact-f32",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "neat_ai_discovery"
-version = "0.74.382"
+version = "0.74.383"
 dependencies = [
  "anyhow",
  "arrow",
@@ -1255,6 +1266,7 @@ dependencies = [
  "lz4_flex",
  "naga",
  "neat-compact-f32",
+ "neat-core",
  "parking_lot",
  "parquet",
  "pollster",

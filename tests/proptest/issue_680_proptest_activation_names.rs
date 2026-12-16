@@ -50,7 +50,7 @@ const SCALAR_SQUASH_NAMES: &[&str] = &[
 ];
 
 /// All known aggregate squash names.
-const AGGREGATE_SQUASH_NAMES: &[&str] = &["IF", "MAXIMUM", "MINIMUM", "MEAN", "HYPOT", "HYPOTV2"];
+const AGGREGATE_SQUASH_NAMES: &[&str] = &["IF", "MAXIMUM", "MINIMUM", "MEAN"];
 
 // =============================================================================
 // 1. normalise_squash_name Properties
