@@ -50,7 +50,8 @@ const SCALAR_SQUASH_NAMES: &[&str] = &[
 ];
 
 /// All known aggregate squash names.
-const AGGREGATE_SQUASH_NAMES: &[&str] = &["IF", "MAXIMUM", "MINIMUM", "MEAN"];
+// HYPOT/HYPOTv2 and MEAN are retired in NEAT-AI-core (Issue #2611).
+const AGGREGATE_SQUASH_NAMES: &[&str] = &["IF", "MAXIMUM", "MINIMUM"];
 
 // =============================================================================
 // 1. normalise_squash_name Properties
