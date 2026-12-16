@@ -70,7 +70,7 @@ const RESCALE_CANDIDATES: &[f32] = &[
 const COORDINATED_BOOST: f32 = 1.5;
 
 /// Returns true if the candidate neuron's output feeds a downstream aggregate
-/// (MAX/MIN/IF/MEAN) selection neuron (Issue #1713).
+/// (MAX/MIN/IF) selection neuron (Issue #1713).
 ///
 /// The expected-error-reduction estimator simulates each candidate neuron in
 /// isolation as `f(x)` and compares MAE against that neuron's *own* target. That
