@@ -1,4 +1,4 @@
-//! Issue #2611: squash maths and the name table are owned by neat-core.
+//! Issue #2611: squash maths and the name table are owned by NEAT-AI-core (`neat_compact_f32::squash`).
 //!
 //! These tests exercise `neat_ai_discovery::activations` and prove that core's behaviour
 //! (including its fixes) reaches Discovery, and that Discovery's case-insensitive lookup

@@ -76,8 +76,8 @@ pub fn is_threshold_activation(squash: &str) -> bool {
 
 /// Get the target simulation function for a squash name.
 ///
-/// This delegates to `crate::activations::target_simulation_fn`, which applies neat-core's
-/// squash formulas and name table (aliases included) with case-insensitive lookup.
+/// This delegates to `crate::activations::target_simulation_fn`, which applies neat-compact-f32's
+/// squash maths (owned by NEAT-AI-core) and name table (aliases included) with case-insensitive lookup.
 #[inline]
 pub fn get_target_activation_fn(squash: &str) -> Option<fn(f32) -> f32> {
     crate::activations::target_simulation_fn(squash)

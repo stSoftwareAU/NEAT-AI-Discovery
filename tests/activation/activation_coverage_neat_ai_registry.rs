@@ -45,7 +45,7 @@ const ALL_SCALAR_NAMES: &[&str] = &[
 ];
 
 /// All known aggregate squash names.
-const ALL_AGGREGATE_NAMES: &[&str] = &["IF", "MAXIMUM", "MINIMUM", "MEAN"];
+const ALL_AGGREGATE_NAMES: &[&str] = &["IF", "MAXIMUM", "MINIMUM"];
 
 #[test]
 fn all_scalar_squashes_are_recognised_and_computable() {
@@ -171,11 +171,16 @@ fn unknown_name_is_not_recognised() {
     );
 }
 
-/// HYPOT/HYPOTv2 are retired in neat-core and are no longer recognised (Issue #2611).
+/// HYPOT/HYPOTv2 and MEAN are retired in NEAT-AI-core and are no longer recognised (Issue #2611).
 #[test]
-fn retired_hypot_names_are_not_recognised() {
-    use neat_ai_discovery::activations::{apply_scalar_squash, is_known_squash_name};
+fn retired_hypot_and_mean_names_are_not_recognised() {
+    use neat_ai_discovery::activations::{
+        apply_scalar_squash, is_aggregate_squash, is_known_squash_name,
+    };
     assert!(!is_known_squash_name("HYPOT"));
     assert!(!is_known_squash_name("HYPOTV2"));
     assert!(apply_scalar_squash("HYPOT", 1.0).is_none());
+    assert!(!is_known_squash_name("MEAN"));
+    assert!(!is_aggregate_squash("MEAN"));
+    assert!(apply_scalar_squash("MEAN", 1.0).is_none());
 }

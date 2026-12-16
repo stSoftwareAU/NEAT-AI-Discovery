@@ -604,7 +604,7 @@ when available. Different squash functions use different impact formulas:
 | `ARCTAN` | `(-π/2, π/2)` | `Some(π/2)` |
 | `RELU6` | `[0, 6]` | `Some(6.0)` |
 | `IDENTITY`, `RELU`, `LEAKYRELU`, `ELU`, `SELU`, `CUBE`, `SQUARE`, ... | unbounded | `None` |
-| `MINIMUM`, `MAXIMUM`, `IF`, `MEAN` | aggregate (selection stats handle these) | `None` |
+| `MINIMUM`, `MAXIMUM`, `IF` | aggregate (selection stats handle these) | `None` |
 
 The bounding formula for a per-synapse contribution `c` into a child neuron with
 emit magnitude `M` and currently-accumulated `child_impact`:

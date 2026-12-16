@@ -1,12 +1,14 @@
 //! Activation (squash) functions and name handling.
 //!
-//! The squash formulas and the squash name table are owned by `neat-core`
-//! (`neat_core::squash` and `neat_core::creature::parse_squash_name`), so Discovery
-//! cannot drift from the NEAT-AI TypeScript/WASM behaviour (Issue #2611).
+//! The squash formulas and the squash name table are owned by NEAT-AI-core's
+//! dependency-free `neat-compact-f32` crate (`neat_compact_f32::squash`, which
+//! `neat-core` re-exports). Discovery uses it instead of `neat-core` so it does not
+//! pick up neat-core's `serde_json` float parsing, and so it cannot drift from the
+//! NEAT-AI TypeScript/WASM behaviour (Issue #2611).
 //!
 //! This module only adds:
 //! - case-insensitive, trimmed name lookup on top of core's case-sensitive table,
-//! - the scalar/aggregate split (aggregate neurons such as MINIMUM/MAXIMUM/IF/MEAN
+//! - the scalar/aggregate split (aggregate neurons such as MINIMUM/MAXIMUM/IF
 //!   cannot be expressed as a pure `f(value)`, so they are treated as non-scalar),
 //! - the emit-magnitude bounds used by the impact calculation, and
 //! - the approximate inverses used when a target value is missing.
@@ -15,7 +17,7 @@
 //! - Discovery records store `value` (pre-activation) and `activation` (post-squash) for
 //!   each neuron, and analysis uses **value-domain** errors (see README), so we re-apply
 //!   the target squash when simulating candidate contributions.
-//! - HYPOT/HYPOTv2 are retired in core and are no longer recognised.
+//! - HYPOT/HYPOTv2 and MEAN are retired in core and are no longer recognised.
 //! - SOFTMAX is recognised as core's logistic surrogate.
 
 #![allow(clippy::cast_possible_truncation)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
@@ -23,9 +25,10 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use neat_core::creature::{parse_squash_name, squash_name_from};
-pub use neat_core::squash::SquashType;
-use neat_core::squash::{SELU_ALPHA, SELU_LAMBDA, apply_squash};
+pub use neat_compact_f32::squash::SquashType;
+use neat_compact_f32::squash::{
+    SELU_ALPHA, SELU_LAMBDA, apply_squash, squash_name, squash_type_from_name,
+};
 
 /// Uppercase, canonical-ish name for an activation.
 ///
@@ -50,7 +53,7 @@ fn uppercase_name_table() -> &'static HashMap<String, SquashType> {
         let mut map = HashMap::new();
         for code in 0..=u8::MAX {
             let ty = SquashType::from(code);
-            map.entry(squash_name_from(ty).to_ascii_uppercase())
+            map.entry(squash_name(ty).to_ascii_uppercase())
                 .or_insert(ty);
         }
         map
@@ -64,10 +67,10 @@ fn uppercase_name_table() -> &'static HashMap<String, SquashType> {
 /// retired names (eg HYPOT).
 pub fn parse_squash(name: &str) -> Option<SquashType> {
     let trimmed = name.trim();
-    if let Ok(ty) = parse_squash_name(trimmed) {
+    if let Some(ty) = squash_type_from_name(trimmed) {
         return Some(ty);
     }
-    if let Ok(ty) = parse_squash_name(&normalise_squash_name(name)) {
+    if let Some(ty) = squash_type_from_name(&normalise_squash_name(name)) {
         return Some(ty);
     }
     uppercase_name_table()
@@ -90,7 +93,7 @@ pub fn is_aggregate_squash(name: &str) -> bool {
 
 /// Apply a scalar squash `f(x)` for the given activation name.
 ///
-/// Returns `None` for aggregate squashes (eg MINIMUM/MAXIMUM/IF/MEAN) because they are not
+/// Returns `None` for aggregate squashes (eg MINIMUM/MAXIMUM/IF) because they are not
 /// representable as a simple scalar function of a pre-activation value.
 pub fn apply_scalar_squash(name: &str, x: f32) -> Option<f32> {
     target_simulation_fn(name).map(|f| f(x))
@@ -116,7 +119,7 @@ fn simulation_fn_for(ty: SquashType) -> Option<fn(f32) -> f32> {
             BipolarSigmoid, Bipolar, Step, Complement, Absolute, Square, Cube, Sqrt, StdInverse,
             Exponential, LogSigmoid, Isru
         ],
-        aggregate: [Minimum, Maximum, If, Mean]
+        aggregate: [Minimum, Maximum, If]
     )
 }
 
@@ -147,7 +150,7 @@ pub fn target_simulation_fn(name: &str) -> Option<fn(f32) -> f32> {
 ///
 /// - `Some(M)` where `M > 0` is the largest `|f(x)|` the squash can produce.
 /// - `None` for unbounded squashes (IDENTITY, RELU, ELU, LEAKYRELU, SELU, EXPONENTIAL,
-///   SOFTPLUS, CUBE, SQUARE, etc.) and aggregate squashes (MIN/MAX/IF/MEAN — handled by
+///   SOFTPLUS, CUBE, SQUARE, etc.) and aggregate squashes (MIN/MAX/IF — handled by
 ///   selection statistics instead).
 ///
 /// # Notes
@@ -176,7 +179,7 @@ pub fn squash_emit_magnitude(name: &str) -> Option<f32> {
         // RELU6: [0, 6]
         SquashType::Relu6 => Some(6.0),
         // LOGSIGMOID: (-∞, 0]; unbounded below — treat as unbounded.
-        // Unbounded scalar squashes and aggregate squashes (MIN/MAX/IF/MEAN, handled by
+        // Unbounded scalar squashes and aggregate squashes (MIN/MAX/IF, handled by
         // selection stats) have no emit ceiling.
         _ => None,
     }
@@ -376,6 +379,8 @@ mod tests {
         assert!(target_simulation_fn("MAXIMUM").is_none());
         assert!(target_simulation_fn("IF").is_none());
         assert!(target_simulation_fn("MEAN").is_none());
+        // MEAN is retired in core.
+        assert!(!is_known_squash_name("MEAN"));
         assert!(target_simulation_fn("HYPOT").is_none());
     }
 
