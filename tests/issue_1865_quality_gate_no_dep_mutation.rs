@@ -12,8 +12,10 @@
 //! records every invocation, and asserts the gate verifies the tree without
 //! ever upgrading or re-resolving it.
 
+mod common;
+
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -34,24 +36,6 @@ fn copy_quality_gate(root: &Path) {
         fs::copy(repo.join(rel), dest).expect("copy gate script");
     }
     fs::create_dir_all(root.join("docs")).expect("create docs");
-}
-
-/// Link the host's real `jq` into `dir`, if one is on this process's `PATH`.
-///
-/// `jq` is a genuine dependency of the gate's cleanup helper, so the
-/// restricted `PATH` used below must not depend on where the host installed
-/// it (for example `/usr/local/bin` or `/opt/homebrew/bin`). When no `jq` is
-/// found nothing is linked and the gate fails loudly, naming `jq`.
-fn link_host_jq(dir: &Path) {
-    let Some(path) = std::env::var_os("PATH") else {
-        return;
-    };
-    if let Some(jq) = std::env::split_paths(&path)
-        .map(|d| d.join("jq"))
-        .find(|candidate| candidate.is_file())
-    {
-        symlink(&jq, dir.join("jq")).expect("link host jq into stub bin dir");
-    }
 }
 
 /// Write an executable stub script into `dir`.
@@ -75,7 +59,7 @@ fn quality_gate_never_mutates_the_dependency_graph() {
     }
     let bin = tmp.path().join("bin");
     fs::create_dir_all(&bin).expect("create stub bin dir");
-    link_host_jq(&bin);
+    common::runlib_support::link_host_jq(&bin);
     let log = tmp.path().join("cargo-invocations.log");
 
     // Stub `cargo`: record the sub-command line, succeed, mutate nothing.

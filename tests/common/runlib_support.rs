@@ -4,9 +4,11 @@
 //! `tests/issue_2055_runlib_cargo_home_path.rs` each drive the real script in a
 //! sandbox of its own, but both need the same four things: the platform's
 //! library basename, an executable stub, an absolute path for a system utility,
-//! and the set of utilities the script shells out to. Only those primitives are
-//! shared — the two `Sandbox` types stay separate, because what they are proving
-//! differs and one parameterised harness would obscure both.
+//! and the set of utilities the script shells out to. It also hosts
+//! `link_host_jq`, used by the `quality.sh` gate tests (Issue #2612). Apart
+//! from that, only those primitives are shared — the two `Sandbox` types stay
+//! separate, because what they are proving differs and one parameterised
+//! harness would obscure both.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -151,5 +153,25 @@ pub fn link_system_tools(dir: &Path) {
             let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
             std::os::unix::fs::symlink(path, dir.join(tool)).expect("link system tool");
         }
+    }
+}
+
+/// Link the host's real `jq` into `dir`, if one is on this process's `PATH`.
+///
+/// `jq` is a genuine dependency of the gate's cleanup helper, so the
+/// restricted `PATH` (`<stubs>:/usr/bin:/bin`) that the `quality.sh` gate
+/// tests run under must not depend on where the host installed it (for
+/// example `/usr/local/bin` or `/opt/homebrew/bin`). When no `jq` is found
+/// nothing is linked and the gate fails loudly, naming `jq`.
+#[allow(dead_code)]
+pub fn link_host_jq(dir: &Path) {
+    let Some(path) = std::env::var_os("PATH") else {
+        return;
+    };
+    if let Some(jq) = std::env::split_paths(&path)
+        .map(|d| d.join("jq"))
+        .find(|candidate| candidate.is_file())
+    {
+        std::os::unix::fs::symlink(&jq, dir.join("jq")).expect("link host jq into stub bin dir");
     }
 }
