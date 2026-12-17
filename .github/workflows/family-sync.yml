@@ -134,12 +134,18 @@ jobs:
           set -euo pipefail
           ./bump-deps.sh
           if git diff --quiet -- Cargo.toml Cargo.lock fuzz/Cargo.toml fuzz/Cargo.lock; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
+            changed=false
           else
             # The refreshed graph is tested where it arrives. bump-deps already
             # enforced external quarantine, lock integrity and cargo-deny.
             cargo test --lib --tests --all-features -- --test-threads=2
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+            changed=true
+          fi
+          echo "changed=$changed"
+          # Outside Actions (a local pre-push run of this step) GITHUB_OUTPUT is
+          # unset; write it only when set, as quality/lint_scope.sh does.
+          if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+            echo "changed=$changed" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Commit and push refreshed scripts and dependencies
