@@ -12,6 +12,8 @@
 //! The script tests build their fixtures inside `tempfile::tempdir()`. The
 //! quality-gate test runs copies of the gate and its helpers in a private root.
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -321,6 +323,7 @@ fn quality_gate_syncs_then_checks_the_fuzz_lockfile() {
     copy_quality_gate(&root);
     let bin = tmp.path().join("bin");
     fs::create_dir_all(&bin).expect("create stub bin dir");
+    common::runlib_support::link_host_jq(&bin);
     let log = tmp.path().join("cargo-invocations.log");
 
     // Reject metadata on the stale fixture so the gate must sync before checking.

@@ -171,7 +171,8 @@ pub fn removal_net_gain_accepted(
 /// whose summed #2597 removal gains are positive gets one sole-op
 /// `RemoveNeuron` candidate at the owner's `saving + measured` gain. A neuron
 /// with an unscored outgoing synapse yields no candidate and is counted under
-/// [`REMOVAL_UNSCORED_OUTGOING`]; a neuron whose measured term is non-positive
+/// [`REMOVAL_UNSCORED_OUTGOING`](crate::analysis::diagnostics::rejection_reasons::REMOVAL_UNSCORED_OUTGOING);
+/// a neuron whose measured term is non-positive
 /// yields no candidate (its removal does not lower loss).
 ///
 /// Returns the candidates, the measured terms for the honest-gain applier,
