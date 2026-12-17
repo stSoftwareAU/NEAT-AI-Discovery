@@ -11,7 +11,9 @@
 //! - the scalar/aggregate split (aggregate neurons such as MINIMUM/MAXIMUM/IF
 //!   cannot be expressed as a pure `f(value)`, so they are treated as non-scalar),
 //! - the emit-magnitude bounds used by the impact calculation, and
-//! - the approximate inverses used when a target value is missing.
+//! - the approximate inverses used when a target value is missing, derived by bisection
+//!   over core's forward `apply_squash` (core has no inverse), so no per-squash formula
+//!   lives here.
 //!
 //! Notes:
 //! - Discovery records store `value` (pre-activation) and `activation` (post-squash) for
@@ -26,9 +28,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 pub use neat_compact_f32::squash::SquashType;
-use neat_compact_f32::squash::{
-    SELU_ALPHA, SELU_LAMBDA, apply_squash, squash_name, squash_type_from_name,
-};
+use neat_compact_f32::squash::{apply_squash, squash_name, squash_type_from_name};
 
 /// Uppercase, canonical-ish name for an activation.
 ///
@@ -185,141 +185,139 @@ pub fn squash_emit_magnitude(name: &str) -> Option<f32> {
     }
 }
 
+/// Pre-activation interval `[x_lo, x_hi]` the inverse of a squash may return.
+///
+/// Pure data: it encodes the saturation guards and, for GELU/MISH/SWISH, the left edge of
+/// the increasing branch. Returns `None` for squashes that are not (usefully) invertible.
+///
+/// The match is exhaustive on purpose (no `_` arm): a new core variant must be classified.
+fn inverse_bracket(ty: SquashType) -> Option<(f32, f32)> {
+    match ty {
+        SquashType::HardTanh => Some((-1.0, 1.0)),
+        SquashType::Relu6 => Some((0.0, 6.0)),
+        // atanh(0.999), the historical +/-0.999 guard.
+        SquashType::Tanh => Some((-3.800_201, 3.800_201)),
+        // Historical 0.001..0.999 guard.
+        SquashType::Logistic => Some((-6.906_755, 6.906_755)),
+        SquashType::Softsign => Some((-999.0, 999.0)),
+        SquashType::BipolarSigmoid => Some((-7.600_402, 7.600_402)),
+        SquashType::Isru => Some((-22.344, 22.344)),
+        // Historical (y + 1).max(0.001) guard.
+        SquashType::Elu | SquashType::Selu => Some((-6.907_755, f32::MAX)),
+        // Upper bound stays below core's cutoff where softplus stops rising.
+        SquashType::Softplus => Some((-6.907_255, 700.0)),
+        // Lower bound stays above core's floor; upper is the historical y <= -0.001 guard.
+        SquashType::LogSigmoid => Some((-700.0, 6.907_255)),
+        // Just right of each function's minimum, so the branch is increasing.
+        SquashType::Gelu => Some((-0.7517, f32::MAX)),
+        SquashType::Mish => Some((-1.1923, f32::MAX)),
+        SquashType::Swish => Some((-1.2784, f32::MAX)),
+        SquashType::ArcTan
+        | SquashType::LeakyRelu
+        | SquashType::Identity
+        | SquashType::Complement => Some((f32::MIN, f32::MAX)),
+        SquashType::Relu
+        | SquashType::Sine
+        | SquashType::Cosine
+        | SquashType::Tan
+        | SquashType::Gaussian
+        | SquashType::BentIdentity
+        | SquashType::Bipolar
+        | SquashType::Step
+        | SquashType::Absolute
+        | SquashType::Square
+        | SquashType::Cube
+        | SquashType::Sqrt
+        | SquashType::StdInverse
+        | SquashType::Exponential
+        | SquashType::Minimum
+        | SquashType::Maximum
+        | SquashType::If => None,
+    }
+}
+
+/// Invert core's forward `apply_squash` for `ty` by bisection inside its bracket.
+fn invert_monotone(ty: SquashType, y: f32) -> f32 {
+    if y.is_nan() {
+        return y;
+    }
+    let Some((x_lo, x_hi)) = inverse_bracket(ty) else {
+        return y;
+    };
+    let f_lo = apply_squash(ty, x_lo);
+    let f_hi = apply_squash(ty, x_hi);
+    let increasing = f_hi >= f_lo;
+    // Saturate at the range the bracket actually attains.
+    let y = y.clamp(f_lo.min(f_hi), f_lo.max(f_hi));
+    // f32 -> totally ordered i32 key (and back); the casts are bit reinterpretations.
+    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
+    let key = |x: f32| {
+        let b = x.to_bits() as i32;
+        if b < 0 { b ^ i32::MAX } else { b }
+    };
+    let unkey = |k: i32| f32::from_bits((if k < 0 { k ^ i32::MAX } else { k }) as u32);
+    let reached = |x: f32| {
+        let f = apply_squash(ty, x);
+        if increasing { f >= y } else { f <= y }
+    };
+    // Bisect for the smallest x in [x_lo, x_hi] that reaches y (x_hi always does).
+    let (mut lo, mut hi) = (i64::from(key(x_lo)), i64::from(key(x_hi)));
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if reached(unkey(mid as i32)) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    unkey(lo as i32)
+}
+
 /// Returns an approximate inverse function for monotonic activations (Issue #906).
 ///
 /// When `target_value` is missing but `target_activation` is available, the inverse function
 /// computes `target_value ≈ inverse(target_activation)` so that saturation-aware simulation
 /// can proceed without falling back to the linear model.
 ///
-/// Only activations where a reasonable inverse exists are supported:
-/// - Monotonic, bounded activations with closed-form inverses (TANH, LOGISTIC, SOFTSIGN, etc.)
-/// - Piecewise-linear activations (`HARD_TANH`, ELU, `LEAKYRELU`, SELU, `RELU6`)
-/// - Approximately invertible activations (GELU, MISH, SWISH via Newton's method)
+/// The inverse is derived from core's forward `apply_squash` by bisection inside a per-squash
+/// bracket (see `inverse_bracket`), so it can never disagree with core's forward maths. The
+/// target is clamped to the range the bracket attains, so saturated or unreachable targets
+/// resolve to the bracket edge. Each call costs at most 34 forward evaluations.
 ///
-/// Non-monotonic activations (SINE, GAUSSIAN, SQUARE, ABSOLUTE) return `None`.
-///
-/// Core has no inverse with this clamping contract, so the inverse maths lives here; the
-/// Newton loops take their forward value from core's `apply_squash`.
+/// Supported: TANH, LOGISTIC, SOFTSIGN, `BIPOLAR_SIGMOID`, ISRU, ARCTAN, LOGSIGMOID,
+/// `HARD_TANH`, `RELU6`, ELU, `LEAKYRELU`, SELU, SOFTPLUS, GELU, MISH, SWISH, IDENTITY and
+/// COMPLEMENT. Non-monotonic activations (SINE, GAUSSIAN, SQUARE, ABSOLUTE) return `None`.
 pub fn approximate_inverse_fn(name: &str) -> Option<fn(f32) -> f32> {
-    match parse_squash(name)? {
-        // Piecewise-linear: identity in valid range
-        SquashType::HardTanh => Some(|y| y.clamp(-1.0, 1.0)),
-        SquashType::Relu6 => Some(|y| y.clamp(0.0, 6.0)),
-
-        // Closed-form inverses for monotonic bounded activations
-        SquashType::Tanh => Some(|y| y.clamp(-0.999, 0.999).atanh()),
-        SquashType::Logistic => Some(|y| {
-            let y = y.clamp(0.001, 0.999);
-            (y / (1.0 - y)).ln()
-        }),
-        SquashType::Softsign => Some(|y| {
-            let y = y.clamp(-0.999, 0.999);
-            y / (1.0 - y.abs())
-        }),
-        SquashType::BipolarSigmoid => Some(|y| {
-            // bipolar_sigmoid(x) = 2*sigmoid(x) - 1 = tanh(x/2)
-            // inverse: 2*atanh(y)
-            let y = y.clamp(-0.999, 0.999);
-            2.0 * y.atanh()
-        }),
-        SquashType::Isru => Some(|y| {
-            // ISRU(x) = x/sqrt(1+x^2), inverse: y/sqrt(1-y^2)
-            let y = y.clamp(-0.999, 0.999);
-            y / (1.0 - y * y).sqrt()
-        }),
-        SquashType::ArcTan => Some(f32::tan),
-        SquashType::LogSigmoid => Some(|y| {
-            // logsigmoid(x) = -ln(1+exp(-x)) = y => 1+exp(-x) = exp(-y) => x = -ln(exp(-y)-1)
-            // For y in (-inf, 0), exp(-y) > 1 so exp(-y)-1 > 0
-            let y = y.min(-0.001);
-            -((-y).exp() - 1.0).max(1e-10).ln()
-        }),
-
-        // Piecewise-invertible activations
-        SquashType::Elu => Some(|y| {
-            if y >= 0.0 {
-                y
-            } else {
-                (y + 1.0).max(0.001).ln()
+    let ty = parse_squash(name)?;
+    inverse_bracket(ty)?;
+    macro_rules! dispatch {
+        ($($s:ident),* $(,)?) => {
+            match ty {
+                $(SquashType::$s => Some((|y| invert_monotone(SquashType::$s, y)) as fn(f32) -> f32),)*
+                _ => None,
             }
-        }),
-        SquashType::LeakyRelu => Some(|y| if y >= 0.0 { y } else { y / 0.01 }),
-        SquashType::Selu => Some(|y| {
-            if y >= 0.0 {
-                y / SELU_LAMBDA
-            } else {
-                (y / (SELU_LAMBDA * SELU_ALPHA) + 1.0).max(0.001).ln()
-            }
-        }),
-        SquashType::Softplus => Some(|y| {
-            // softplus(x) = ln(1+exp(x)), inverse: ln(exp(y)-1)
-            let y = y.max(0.001);
-            (y.exp() - 1.0).max(1e-10).ln()
-        }),
-
-        // Newton's method for approximately invertible activations (4 iterations)
-        SquashType::Gelu => Some(|y| {
-            let mut x = if y >= 0.0 {
-                y
-            } else if y > -0.2 {
-                y * 1.5
-            } else {
-                -1.0
-            };
-            for _ in 0..4 {
-                let x3 = x * x * x;
-                let tanh_arg = 0.797_884_6_f32 * (x + 0.044_715_f32 * x3);
-                let tanh_val = tanh_arg.tanh();
-                let gelu_x = apply_squash(SquashType::Gelu, x);
-                let sech2 = 1.0 - tanh_val * tanh_val;
-                let d_tanh_arg = 0.797_884_6_f32 * (1.0 + 3.0 * 0.044_715_f32 * x * x);
-                let derivative = 0.5 * (1.0 + tanh_val) + 0.5 * x * sech2 * d_tanh_arg;
-                if derivative.abs() > 1e-10 {
-                    x -= (gelu_x - y) / derivative;
-                }
-            }
-            x
-        }),
-        SquashType::Mish => Some(|y| {
-            let mut x = y;
-            for _ in 0..4 {
-                let exp_x = x.exp();
-                let softplus = (1.0 + exp_x).ln();
-                let tanh_sp = softplus.tanh();
-                let mish_x = apply_squash(SquashType::Mish, x);
-                let sigmoid = exp_x / (1.0 + exp_x);
-                let derivative = tanh_sp + x * (1.0 - tanh_sp * tanh_sp) * sigmoid;
-                if derivative.abs() > 1e-10 {
-                    x -= (mish_x - y) / derivative;
-                }
-            }
-            x
-        }),
-        SquashType::Swish => Some(|y| {
-            let mut x = y;
-            for _ in 0..4 {
-                let sigmoid = if x >= 0.0 {
-                    1.0 / (1.0 + (-x).exp())
-                } else {
-                    let exp_x = x.exp();
-                    exp_x / (1.0 + exp_x)
-                };
-                let swish_x = apply_squash(SquashType::Swish, x);
-                let derivative = sigmoid + x * sigmoid * (1.0 - sigmoid);
-                if derivative.abs() > 1e-10 {
-                    x -= (swish_x - y) / derivative;
-                }
-            }
-            x
-        }),
-
-        // IDENTITY: trivially invertible
-        SquashType::Identity => Some(|y| y),
-        // COMPLEMENT/INVERSE: self-inverse (1-(1-x) = x)
-        SquashType::Complement => Some(|y| 1.0 - y),
-
-        _ => None,
+        };
     }
+    dispatch!(
+        HardTanh,
+        Relu6,
+        Tanh,
+        Logistic,
+        Softsign,
+        BipolarSigmoid,
+        Isru,
+        ArcTan,
+        LogSigmoid,
+        Elu,
+        LeakyRelu,
+        Selu,
+        Softplus,
+        Gelu,
+        Mish,
+        Swish,
+        Identity,
+        Complement
+    )
 }
 
 #[cfg(test)]

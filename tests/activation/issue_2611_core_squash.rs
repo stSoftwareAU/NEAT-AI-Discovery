@@ -5,7 +5,8 @@
 //! still resolves every name.
 
 use neat_ai_discovery::activations::{
-    SquashType, apply_scalar_squash, is_aggregate_squash, parse_squash, target_simulation_fn,
+    SquashType, apply_scalar_squash, approximate_inverse_fn, is_aggregate_squash, parse_squash,
+    target_simulation_fn,
 };
 
 #[test]
@@ -75,4 +76,75 @@ fn softmax_is_core_logistic_surrogate() {
 fn parse_squash_is_trimmed_and_case_insensitive() {
     assert_eq!(parse_squash(" tanh "), Some(SquashType::Tanh));
     assert_eq!(parse_squash("NOT_A_SQUASH"), None);
+}
+
+#[test]
+fn inverse_follows_core_softsign_limit() {
+    let inv = approximate_inverse_fn("SOFTSIGN").unwrap();
+    // Core clamps SOFTSIGN to 0.99, so the smallest pre-activation reaching it is about 99.
+    let x = inv(0.995);
+    assert!((x - 99.0).abs() < 1.0, "inverse(0.995) = {x}");
+    let half = inv(0.5);
+    assert!((half - 1.0).abs() < 1e-4, "inverse(0.5) = {half}");
+}
+
+#[test]
+fn inverse_of_arctan_saturates_with_the_right_sign() {
+    let inv = approximate_inverse_fn("ARCTAN").unwrap();
+    let hi = inv(1.6);
+    assert!(hi > 1e6, "inverse(1.6) = {hi}");
+    let lo = inv(-1.6);
+    assert!(lo < -1e6, "inverse(-1.6) = {lo}");
+    let mid = inv(0.5);
+    assert!((mid - 0.5_f32.tan()).abs() < 1e-4, "inverse(0.5) = {mid}");
+}
+
+#[test]
+fn inverse_round_trips_core_forward_for_every_invertible_squash() {
+    let names = [
+        "HARD_TANH",
+        "RELU6",
+        "TANH",
+        "LOGISTIC",
+        "SOFTSIGN",
+        "BIPOLAR_SIGMOID",
+        "ISRU",
+        "ARCTAN",
+        "LOGSIGMOID",
+        "ELU",
+        "LEAKYRELU",
+        "SELU",
+        "SOFTPLUS",
+        "GELU",
+        "MISH",
+        "SWISH",
+        "IDENTITY",
+        "COMPLEMENT",
+    ];
+    for name in names {
+        let fwd = target_simulation_fn(name).unwrap_or_else(|| panic!("{name} forward"));
+        let inv = approximate_inverse_fn(name).unwrap_or_else(|| panic!("{name} inverse"));
+        for x in [-0.5_f32, 0.0, 0.5, 1.0, 2.0] {
+            if name == "RELU6" && x < 0.0 {
+                continue;
+            }
+            let y = fwd(x);
+            let back = fwd(inv(y));
+            assert!(
+                (back - y).abs() < 1e-5 * (1.0 + y.abs()),
+                "{name}: x={x} y={y} fwd(inv(y))={back}"
+            );
+        }
+    }
+}
+
+#[test]
+fn inverse_keeps_the_saturation_guards() {
+    let inv = |n: &str, y: f32| approximate_inverse_fn(n).unwrap()(y);
+    assert!((inv("TANH", 1.0) - 3.800_201).abs() < 1e-3);
+    assert!((inv("LOGISTIC", 0.0) + 6.906_755).abs() < 1e-3);
+    assert_eq!(inv("HARD_TANH", 5.0), 1.0);
+    assert_eq!(inv("HARD_TANH", -5.0), -1.0);
+    assert_eq!(inv("RELU6", 0.0), 0.0);
+    assert!((inv("ELU", -1.0) + 6.907_755).abs() < 1e-3);
 }
