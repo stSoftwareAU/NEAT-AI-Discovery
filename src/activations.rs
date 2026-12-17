@@ -27,8 +27,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-pub use neat_compact_f32::squash::SquashType;
-use neat_compact_f32::squash::{apply_squash, squash_name, squash_type_from_name};
+use neat_compact_f32::squash::{SquashType, apply_squash, squash_name, squash_type_from_name};
 
 /// Uppercase, canonical-ish name for an activation.
 ///
@@ -60,12 +59,12 @@ fn uppercase_name_table() -> &'static HashMap<String, SquashType> {
     })
 }
 
-/// Parse a squash name into core's [`SquashType`].
+/// Parse a squash name into core's `SquashType`.
 ///
 /// Core owns the name table (canonical names and aliases); this only adds Discovery's
 /// historical case-insensitivity and whitespace trimming. Returns `None` for unknown or
 /// retired names (eg HYPOT).
-pub fn parse_squash(name: &str) -> Option<SquashType> {
+fn parse_squash(name: &str) -> Option<SquashType> {
     let trimmed = name.trim();
     if let Some(ty) = squash_type_from_name(trimmed) {
         return Some(ty);

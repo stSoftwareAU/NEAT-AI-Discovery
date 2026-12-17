@@ -5,7 +5,7 @@
 //! still resolves every name.
 
 use neat_ai_discovery::activations::{
-    SquashType, apply_scalar_squash, approximate_inverse_fn, is_aggregate_squash, parse_squash,
+    apply_scalar_squash, approximate_inverse_fn, is_aggregate_squash, is_known_squash_name,
     target_simulation_fn,
 };
 
@@ -74,8 +74,11 @@ fn softmax_is_core_logistic_surrogate() {
 
 #[test]
 fn parse_squash_is_trimmed_and_case_insensitive() {
-    assert_eq!(parse_squash(" tanh "), Some(SquashType::Tanh));
-    assert_eq!(parse_squash("NOT_A_SQUASH"), None);
+    assert!(is_known_squash_name(" tanh "));
+    let padded = apply_scalar_squash(" tanh ", 0.5).expect("tanh resolves");
+    assert_eq!(Some(padded), apply_scalar_squash("TANH", 0.5));
+    assert!((padded - 0.5_f32.tanh()).abs() < 1e-6);
+    assert!(!is_known_squash_name("NOT_A_SQUASH"));
 }
 
 #[test]
