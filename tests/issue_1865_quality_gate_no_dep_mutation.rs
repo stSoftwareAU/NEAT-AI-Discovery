@@ -12,6 +12,8 @@
 //! records every invocation, and asserts the gate verifies the tree without
 //! ever upgrading or re-resolving it.
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -57,6 +59,7 @@ fn quality_gate_never_mutates_the_dependency_graph() {
     }
     let bin = tmp.path().join("bin");
     fs::create_dir_all(&bin).expect("create stub bin dir");
+    common::runlib_support::link_host_jq(&bin);
     let log = tmp.path().join("cargo-invocations.log");
 
     // Stub `cargo`: record the sub-command line, succeed, mutate nothing.
