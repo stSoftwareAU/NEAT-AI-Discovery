@@ -249,13 +249,12 @@ fn invert_monotone(ty: SquashType, y: f32) -> f32 {
     let increasing = f_hi >= f_lo;
     // Saturate at the range the bracket actually attains.
     let y = y.clamp(f_lo.min(f_hi), f_lo.max(f_hi));
-    // f32 -> totally ordered i32 key (and back); the casts are bit reinterpretations.
-    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
+    // f32 -> totally ordered i32 key (and back), via bit reinterpretation.
     let key = |x: f32| {
-        let b = x.to_bits() as i32;
+        let b = x.to_bits().cast_signed();
         if b < 0 { b ^ i32::MAX } else { b }
     };
-    let unkey = |k: i32| f32::from_bits((if k < 0 { k ^ i32::MAX } else { k }) as u32);
+    let unkey = |k: i32| f32::from_bits((if k < 0 { k ^ i32::MAX } else { k }).cast_unsigned());
     let reached = |x: f32| {
         let f = apply_squash(ty, x);
         if increasing { f >= y } else { f <= y }
