@@ -114,13 +114,13 @@ flowchart LR
 - Existing suites: `cargo test -q --test issue_2181_fan_in_non_finite_correlation_ranking` passed (4), and `cargo test -q --test focus` passed (187). No existing test was edited.
 - `docs/BENCHMARKS.md` lists both new suites, and the suite counts are corrected to 50 (the second count was already stale at 47). `cargo test -q --test issue_1685_doc_link_integrity` passed (9).
 - `cargo clippy -q --all-targets --all-features -- -D warnings` was clean on the final head.
-- Full `./quality.sh`: the one run failed in `issue_1685_doc_link_integrity` (missing BENCHMARKS.md rows). That is fixed above and the test now passes, but the full gate was not rerun.
+- Full `./quality.sh`: the first run failed in `issue_1685_doc_link_integrity` (missing BENCHMARKS.md rows), which is fixed above. A second run on the final code passed clippy, docs and every test suite (331 `test result: ok`, no failures), then hit the run's 840 s cap during "Building release library", so the later stages did not run.
 
-<!-- vibe-quality-gate-skipped reason="budget: the first ./quality.sh run failed only on the BENCHMARKS.md doc-link test, which was fixed and passes on its own; there was not enough runway for a second 15-minute full run" -->
+<!-- vibe-quality-gate-skipped reason="budget: second ./quality.sh run passed every test suite, then hit the 840 s run cap during the release-library build; the stages after it did not run" -->
 
 Not done or not checked:
 
 - Allocation counts and peak memory.
 - An enclosing fan-in sweep above 1,024 inputs.
 - Running the timings on a quiet machine.
-- A second full `./quality.sh` run.
+- The `./quality.sh` stages after "Building release library".
