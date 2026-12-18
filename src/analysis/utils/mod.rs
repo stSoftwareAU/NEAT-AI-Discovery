@@ -9,11 +9,13 @@
 //! - `platform` - Platform-specific setup (Linux XDG, Mesa warnings) (Issue #267)
 //! - `deadline` - Deadline handling and logging utilities (Issue #268)
 //! - `variant_generation` - Parameterised candidate variant generation (Issue #806)
+//! - `top_k` - Partial top-k selection with stable-sort semantics (Issue #2614)
 
 pub mod deadline;
 pub mod lock_contention;
 pub mod memory;
 pub mod platform;
+pub mod top_k;
 pub mod variant_generation;
 
 // ============================================================================

@@ -1,0 +1,57 @@
+//! Partial top-k selection with stable-sort semantics (Issue #2614).
+
+use std::cmp::Ordering;
+
+/// Return the first `k` items of `items` stably sorted by `cmp`, without
+/// sorting the tail.
+///
+/// Gives exactly the result of `items.sort_by(cmp); items.truncate(k)` for any
+/// `cmp` that is a total order: items `cmp` calls equal keep their original
+/// relative order, because the selection breaks such ties on original position.
+#[must_use]
+pub fn select_top_k_by<T, F>(mut items: Vec<T>, k: usize, mut cmp: F) -> Vec<T>
+where
+    F: FnMut(&T, &T) -> Ordering,
+{
+    if items.len() <= k {
+        items.sort_by(&mut cmp);
+        return items;
+    }
+    if k == 0 {
+        items.clear();
+        return items;
+    }
+    let mut indexed: Vec<(usize, T)> = items.into_iter().enumerate().collect();
+    let mut by_key_then_position =
+        |a: &(usize, T), b: &(usize, T)| cmp(&a.1, &b.1).then_with(|| a.0.cmp(&b.0));
+    indexed.select_nth_unstable_by(k - 1, &mut by_key_then_position);
+    indexed.truncate(k);
+    indexed.sort_unstable_by(by_key_then_position);
+    indexed.into_iter().map(|(_, item)| item).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select_top_k_by;
+
+    #[test]
+    fn keeps_earlier_item_among_equal_keys() {
+        let items = vec![(1, 'a'), (0, 'b'), (1, 'c'), (0, 'd'), (2, 'e')];
+        let got = select_top_k_by(items, 3, |a, b| a.0.cmp(&b.0));
+        assert_eq!(got, vec![(0, 'b'), (0, 'd'), (1, 'a')]);
+    }
+
+    #[test]
+    fn k_at_least_len_returns_all_stably_sorted() {
+        let items = vec![(1, 'a'), (0, 'b'), (1, 'c')];
+        let got = select_top_k_by(items, 5, |a, b| a.0.cmp(&b.0));
+        assert_eq!(got, vec![(0, 'b'), (1, 'a'), (1, 'c')]);
+    }
+
+    #[test]
+    fn k_zero_returns_empty() {
+        let items = vec![(1, 'a'), (0, 'b')];
+        let got = select_top_k_by(items, 0, |a, b| a.0.cmp(&b.0));
+        assert!(got.is_empty());
+    }
+}
