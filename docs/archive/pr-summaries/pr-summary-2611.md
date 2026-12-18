@@ -66,7 +66,7 @@ flowchart LR
 
 - **met** — `src/activations.rs` contains no per-squash formula. — evidence: `src/activations.rs::approximate_inverse_fn`, `src/activations.rs::invert_monotone`, `src/activations.rs::simulation_fn_for`; `tests/activation/issue_2611_core_squash.rs::inverse_round_trips_core_forward_for_every_invertible_squash` — reviewer: met
 - **met** — Discovery's prediction tests pass; any value that changes is explained by a known core fix. — evidence: `tests/activation/issue_2611_core_squash.rs::core_fix_isru_and_bent_identity_large_inputs_reach_discovery`, `tests/activation/issue_2611_core_squash.rs::inverse_follows_core_softsign_limit`, `tests/activation/issue_2611_core_squash.rs::inverse_keeps_the_saturation_guards`, the Evidence table; `cargo test` for `activation`, `synapse`, `recommendation` and the lib passed — reviewer: partial — reason: the reviewer said the inverse changes come from no core fix. Each one occurs where the old f32 closed form disagreed with core's forward maths: a target core cannot emit, or a value the old form overflowed on. The inverse now follows core's forward function, as the Evidence table shows. The reviewer also had no test runs to see.
-- **met** — `./quality.sh` passes. — evidence: full `./quality.sh` on the final code (`967922c`) — reviewer: partial — reason: the reviewer saw only the diff and no gate run. Every stage passed on the final code: shell gates, `cargo deny`, fmt, clippy, type checks, all 330 test binaries and `cargo doc -D warnings`. The tool's background limit stopped the run at its last step, `cargo build --release --lib`, which then passed when run on its own (exit 0).
+- **met** — `./quality.sh` passes. — evidence: full `./quality.sh` on the final code (`fe5f27c`), run end to end in the foreground, exit 0 ("All quality checks passed!") — reviewer: partial — reason: the reviewer saw only the diff and no gate run; the gate was run here on the final code and passed every stage, including `cargo build --release --lib`, with no files changed by its formatter or fuzz-lockfile sync.
 - **unrequested** — SOFTMAX recognised, and HYPOT/HYPOTV2/MEAN no longer recognised (so they no longer trigger the #1713 aggregate gate) — reviewer: unrequested — reason: these follow core's name table, which the issue asks Discovery to use
 - **unrequested** — the bisection inverse changes edge values (ARCTAN, SOFTPLUS, LOGSIGMOID, GELU/MISH/SWISH) and costs up to 34 forward evaluations per call — reviewer: unrequested — reason: this is how the first criterion is met without restating core's maths. The values are explained in Evidence, and the cost only applies when `target_value` is missing.
 - **unrequested** — docs drop HYPOT/MEAN in `docs/IMPACT_CALCULATION.md` and `src/analysis/detection/squash_weight_rescale.rs::feeds_downstream_aggregate`, and reword the `src/analysis/activation/simulation.rs` doc — reviewer: unrequested — reason: these docs would otherwise be false after the name-table change
@@ -102,7 +102,7 @@ flowchart LR
   - `--test recommendation issue_1713`: 4 passed.
   - clippy `--all-targets --all-features -D warnings`: clean.
   - `cargo doc -D warnings`: clean.
-  - `./quality.sh`: every stage passed on `967922c`; its last step, the release library build, was run separately and passed.
+  - `./quality.sh`: passed end to end on `fe5f27c` (exit 0), release library build included.
 
 Not done or not checked:
 - GELU/MISH/SWISH bracket monotonicity is checked only at the round-trip sample points.
