@@ -127,14 +127,14 @@ fn rank_positive_and_negative_ties_break_on_uuid() {
 
 #[test]
 fn rank_duplicate_keys_keep_input_order() {
-    // 20 identical keys, more than the window: the first 15 by position win.
-    let scores: Vec<(String, f32)> = (0..20).map(|_| ("dup".to_string(), 0.7)).collect();
+    // 40 identical keys — beyond 2 × the window, so partial selection runs: the first 15 by position win.
+    let scores: Vec<(String, f32)> = (0..40).map(|_| ("dup".to_string(), 0.7)).collect();
     let got = assert_rank_agrees(&scores, "duplicate keys");
     let payloads: Vec<u32> = got.iter().map(|(_, _, p)| *p).collect();
     assert_eq!(payloads, (0..15).collect::<Vec<u32>>());
 
     // Duplicates with -0.7 / 0.7 (same |corr|, same uuid): position order, bits kept.
-    let mixed: Vec<(String, f32)> = (0..20)
+    let mixed: Vec<(String, f32)> = (0..40)
         .map(|i| ("dup".to_string(), if i % 2 == 0 { 0.7 } else { -0.7 }))
         .collect();
     let got = assert_rank_agrees(&mixed, "duplicate keys, mixed sign");
@@ -284,8 +284,8 @@ fn cap_non_finite_improvements() {
 
 #[test]
 fn cap_exact_ties_and_duplicate_keys_keep_input_order() {
-    // 40 candidates with an identical key but distinct payloads.
-    let candidates: Vec<FanInCandidate> = (0..40)
+    // 70 candidates (beyond 2 × the cap) with an identical key but distinct payloads.
+    let candidates: Vec<FanInCandidate> = (0..70)
         .map(|i| candidate(2.0, "t", ["a", "b"], i))
         .collect();
     let got = assert_cap_agrees(&candidates, "all keys equal");
