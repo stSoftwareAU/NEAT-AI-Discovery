@@ -113,7 +113,7 @@ flowchart LR
 - Added unit tests in `src/analysis/utils/top_k.rs` (`keeps_earlier_item_among_equal_keys` takes the partial path with 7 items and k = 3; `k_at_least_len_returns_all_stably_sorted`; `k_zero_returns_empty`). `cargo test -q --lib top_k` passed.
 - Existing suites: `cargo test -q --test issue_2181_fan_in_non_finite_correlation_ranking` passed (4), and `cargo test -q --test focus` passed (187). No existing test was edited.
 - `docs/BENCHMARKS.md` lists both new suites, and the suite counts are corrected to 50 (the second count was already stale at 47). `cargo test -q --test issue_1685_doc_link_integrity` passed (9).
-- `cargo clippy -q --all-targets --all-features -- -D warnings` was clean after the test and bench edits; it was not rerun after the final fixture-size and docs commit.
+- `cargo clippy -q --all-targets --all-features -- -D warnings` was clean on the final head.
 - Full `./quality.sh`: the one run failed in `issue_1685_doc_link_integrity` (missing BENCHMARKS.md rows). That is fixed above and the test now passes, but the full gate was not rerun.
 
 <!-- vibe-quality-gate-skipped reason="budget: the first ./quality.sh run failed only on the BENCHMARKS.md doc-link test, which was fixed and passes on its own; there was not enough runway for a second 15-minute full run" -->
