@@ -8,13 +8,17 @@ use std::cmp::Ordering;
 /// Gives exactly the result of `items.sort_by(cmp); items.truncate(k)` for any
 /// `cmp` that is a total order: items `cmp` calls equal keep their original
 /// relative order, because the selection breaks such ties on original position.
+/// Lists no longer than `2 * k` are stably sorted in full and truncated, longer
+/// ones are partially selected.
 #[must_use]
 pub fn select_top_k_by<T, F>(mut items: Vec<T>, k: usize, mut cmp: F) -> Vec<T>
 where
     F: FnMut(&T, &T) -> Ordering,
 {
-    if items.len() <= k {
+    // SIMPLE-ON-PURPOSE: a plain stable sort when the list is at most twice k — benches/issue_2614_partial_selection.rs measured partial selection slower there (n=16, k=15) — upgrade when a bench shows partial selection winning below 2k
+    if items.len() <= k.saturating_mul(2) {
         items.sort_by(&mut cmp);
+        items.truncate(k);
         return items;
     }
     if k == 0 {
@@ -36,7 +40,15 @@ mod tests {
 
     #[test]
     fn keeps_earlier_item_among_equal_keys() {
-        let items = vec![(1, 'a'), (0, 'b'), (1, 'c'), (0, 'd'), (2, 'e')];
+        let items = vec![
+            (1, 'a'),
+            (0, 'b'),
+            (1, 'c'),
+            (0, 'd'),
+            (2, 'e'),
+            (2, 'f'),
+            (1, 'g'),
+        ];
         let got = select_top_k_by(items, 3, |a, b| a.0.cmp(&b.0));
         assert_eq!(got, vec![(0, 'b'), (0, 'd'), (1, 'a')]);
     }
