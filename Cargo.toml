@@ -1,6 +1,6 @@
 [package]
 name = "neat_ai_discovery"
-version = "0.74.383"
+version = "0.74.384"
 edition = "2024"
 # NEAT-AI family floor 1.99 (NEAT-AI-core#747). AtomicUsize::try_update
 # (src/cancellation.rs) needs >= 1.95 (Issue #2395). Keep equal to the
@@ -17,7 +17,8 @@ name = "neat_ai_discovery"
 crate-type = ["cdylib", "rlib"]  # cdylib for .so/.dylib, rlib for Rust integration.
 
 [dependencies]
-neat-compact-f32 = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.46.3" }
+# Squash maths and the squash name table are owned by core (Issue #2611).
+neat-compact-f32 = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.46.13" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 anyhow = "1.0"

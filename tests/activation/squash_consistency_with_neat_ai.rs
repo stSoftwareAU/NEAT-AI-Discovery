@@ -302,7 +302,8 @@ fn test_hard_tanh_consistency() {
 #[test]
 fn test_softsign_consistency() {
     for x in [-100.0, -1.0, 0.0, 1.0, 100.0] {
-        assert_squash_eq("SOFTSIGN", x, neat_ai_softsign(x));
+        // Core clamps SOFTSIGN to the JS ActivationRange of +/-0.99 (Issue #2611).
+        assert_squash_eq("SOFTSIGN", x, neat_ai_softsign(x).clamp(-0.99, 0.99));
     }
 }
 
