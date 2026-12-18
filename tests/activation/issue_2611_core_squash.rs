@@ -151,3 +151,28 @@ fn inverse_keeps_the_saturation_guards() {
     assert_eq!(inv("RELU6", 0.0), 0.0);
     assert!((inv("ELU", -1.0) + 6.907_755).abs() < 1e-3);
 }
+
+#[test]
+fn core_output_clamps_and_non_finite_handling_reach_discovery() {
+    let value = |name: &str, x: f32| apply_scalar_squash(name, x).unwrap();
+
+    // Core #2151 output clamps: the old local formulas were unbounded.
+    assert_eq!(value("CUBE", 200.0), 1e6);
+    assert_eq!(value("SQUARE", 2000.0), 1e6);
+    assert_eq!(value("TAN", 1.57), 1000.0);
+
+    // SELU caps the pre-activation at 709 (core SELU_PREACTIVATION_CAP).
+    let selu = value("SELU", 1000.0);
+    assert!((selu - 744.9).abs() < 1.0, "SELU(1000) = {selu}");
+
+    // LogSigmoid floor matches core's TypeScript behaviour.
+    let logsigmoid = value("LOGSIGMOID", -800.0);
+    assert!(
+        (logsigmoid + 9.007e15).abs() < 1e13,
+        "LOGSIGMOID(-800) = {logsigmoid}"
+    );
+
+    // Non-finite inputs follow core.
+    assert_eq!(value("SQRT", f32::INFINITY), f32::INFINITY);
+    assert!(value("GAUSSIAN", f32::NAN).is_nan());
+}
