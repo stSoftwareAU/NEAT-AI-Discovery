@@ -90,7 +90,7 @@ fn rank_literal_expected_order() {
 
 #[test]
 fn rank_non_finite_and_threshold_edges() {
-    assert!(0.299_999_98_f32 < REFERENCE_THRESHOLD);
+    const { assert!(0.299_999_98_f32 < REFERENCE_THRESHOLD) };
     let scores = named(&[
         ("nan", f32::NAN),
         ("neg-nan", -f32::NAN),
@@ -310,8 +310,9 @@ fn cap_literal_expected_order() {
 // detect_fan_in_candidates, end to end
 // ===========================================================================
 
-// 64 samples and small-integer data keep every f32 sum exact, so the
-// correlations do not depend on `HashMap` iteration order.
+// 64 samples of small integers with an integer mean (see `zero_mod_64`) keep
+// every f32 sum exact, so correlations do not depend on `HashMap` iteration
+// order and the comparison can be bit for bit.
 const SAMPLES: u32 = 64;
 const QUALIFYING_INPUTS: usize = 22;
 const NOISE_INPUTS: usize = 3;
@@ -337,16 +338,31 @@ fn neuron(uuid: &str, neuron_type: &str) -> NeuronJson {
 
 type Records = Vec<(String, Vec<DiscoverRecord>)>;
 
+/// Nudge elements by one so the sum is a multiple of `SAMPLES` (integer mean).
+fn zero_mod_64(series: &mut [f32]) {
+    let sum = series.iter().sum::<f32>() as i64;
+    let rem = sum.rem_euclid(i64::from(SAMPLES));
+    let (step, count) = if rem <= i64::from(SAMPLES) / 2 {
+        (-1.0, rem)
+    } else {
+        (1.0, i64::from(SAMPLES) - rem)
+    };
+    for v in series.iter_mut().take(usize::try_from(count).unwrap()) {
+        *v += step;
+    }
+}
+
 /// One target error series plus per-input activation series.
 fn fan_in_fixture() -> (Vec<String>, Vec<Vec<f32>>, Vec<f32>) {
     let mut rng = SplitMix64::new(2614);
-    let errors: Vec<f32> = (0..SAMPLES).map(|_| (rng.below(17) as f32) - 8.0).collect();
+    let mut errors: Vec<f32> = (0..SAMPLES).map(|_| (rng.below(17) as f32) - 8.0).collect();
+    zero_mod_64(&mut errors);
     let mut uuids = Vec::new();
     let mut acts = Vec::new();
     for i in 0..QUALIFYING_INPUTS + NOISE_INPUTS {
         uuids.push(format!("input-{i:02}"));
         let amplitude = 4 + i;
-        let series = errors
+        let mut series: Vec<f32> = errors
             .iter()
             .map(|&e| {
                 let noise = (rng.below(2 * amplitude + 1) as f32) - amplitude as f32;
@@ -357,6 +373,7 @@ fn fan_in_fixture() -> (Vec<String>, Vec<Vec<f32>>, Vec<f32>) {
                 }
             })
             .collect();
+        zero_mod_64(&mut series);
         acts.push(series);
     }
     (uuids, acts, errors)
