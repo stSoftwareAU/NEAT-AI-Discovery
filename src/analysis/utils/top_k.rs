@@ -7,17 +7,29 @@ use std::cmp::Ordering;
 /// The result is exactly what `items.sort_by(|a, b| key(b).total_cmp(&key(a)))`
 /// followed by `items.truncate(limit)` produces: keys are ordered by
 /// `f32::total_cmp` (so `-0.0` ranks below `0.0` and NaNs have a fixed place),
-/// and equal keys keep their input order. When the cap bites, only the
-/// survivors are sorted: an O(n) selection on `(key, input ordinal)` pairs,
-/// then an O(k log k) stable sort. `key` must be pure (it is called more than
-/// once per item).
+/// and equal keys keep their input order. Three paths, chosen by the input:
+/// - already best-first (including all-tied): a stable sort would leave the
+///   items unchanged, so only truncate;
+/// - at least half survive (`len <= 2 * limit`): a full stable sort, then truncate;
+/// - otherwise an O(n) selection on `(key, input ordinal)` pairs, then an
+///   O(k log k) stable sort of the survivors.
+///
+/// `key` must be pure (it is called more than once per item).
 pub fn retain_top_by_desc_key<T>(items: &mut Vec<T>, limit: usize, key: impl Fn(&T) -> f32) {
-    if items.len() <= limit {
-        items.sort_by(|a, b| key(b).total_cmp(&key(a)));
+    let desc = |a: &T, b: &T| key(b).total_cmp(&key(a));
+    // Already best-first (including all-tied): a stable sort would leave it unchanged.
+    if items.is_sorted_by(|a, b| desc(a, b) != Ordering::Greater) {
+        items.truncate(limit);
         return;
     }
     if limit == 0 {
         items.clear();
+        return;
+    }
+    // SIMPLE-ON-PURPOSE: at least half survive, so a full stable sort is cheaper than select + retain. Upgrade when a benchmark shows the select path winning at that retention.
+    if items.len() <= limit.saturating_mul(2) {
+        items.sort_by(desc);
+        items.truncate(limit);
         return;
     }
     // Rank by key (descending), then by input ordinal: a strict total order.
@@ -36,7 +48,7 @@ pub fn retain_top_by_desc_key<T>(items: &mut Vec<T>, limit: usize, key: impl Fn(
         keep
     });
     // Survivors are still in input order, so a stable sort reproduces the full sort's prefix.
-    items.sort_by(|a, b| key(b).total_cmp(&key(a)));
+    items.sort_by(desc);
 }
 
 #[cfg(test)]
@@ -170,6 +182,43 @@ mod tests {
         let asc: Vec<f32> = (0..25).map(|i| i as f32).collect();
         assert_all_limits(&items_from_keys(&desc));
         assert_all_limits(&items_from_keys(&asc));
+    }
+
+    #[test]
+    fn descending_with_ties_at_cutoff_matches_legacy() {
+        // Already best-first, so the sorted fast path runs; ties straddle every cutoff.
+        let items = items_from_keys(&[5.0, 5.0, 4.0, 4.0, 4.0, 3.0, 3.0, 2.0, 2.0, 2.0, 1.0, 1.0]);
+        for limit in 0..=items.len() + 1 {
+            assert_matches_legacy(&items, limit);
+        }
+        assert_matches_legacy(&items, usize::MAX);
+    }
+
+    #[test]
+    fn sorted_except_last_element_matches_legacy() {
+        // Descending except the final element, which outranks the rest: must not take the fast path.
+        let mut keys: Vec<f32> = (1..=12).rev().map(|i| i as f32).collect();
+        keys.push(12.5);
+        let items = items_from_keys(&keys);
+        for limit in 0..=items.len() + 1 {
+            assert_matches_legacy(&items, limit);
+        }
+        assert_matches_legacy(&items, usize::MAX);
+
+        let tied = items_from_keys(&[5.0, 4.0, 4.0, 3.0, 2.0, 1.0, 4.0]);
+        for limit in 0..=tied.len() + 1 {
+            assert_matches_legacy(&tied, limit);
+        }
+    }
+
+    #[test]
+    fn full_sort_path_boundary_matches_legacy() {
+        // n = 10 unsorted with ties: limits 5 and 6 hit n <= 2 * limit (full sort),
+        // limits 1 to 4 hit n > 2 * limit (select). Every limit is checked.
+        let items = items_from_keys(&[0.5, 3.0, 3.0, -1.0, 2.0, 0.5, 7.0, 3.0, -0.0, 2.0]);
+        for limit in 0..=items.len() + 1 {
+            assert_matches_legacy(&items, limit);
+        }
     }
 
     #[test]
