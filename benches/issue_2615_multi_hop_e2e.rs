@@ -11,8 +11,14 @@
 //! caps do real work.
 //!
 //! Run with `cargo bench --bench issue_2615_multi_hop_e2e`. The numbers are
-//! indicative; no threshold is asserted. Allocation counts are not reported,
-//! for the reason given in `issue_2615_partial_selection.rs`.
+//! indicative; no threshold is asserted.
+//!
+//! Allocation counts are not measured: the library's `#[global_allocator]`
+//! (`src/lib.rs`) prevents a bench-local counting allocator, as explained in
+//! `issue_2615_partial_selection.rs`. Peak memory is the resident-set
+//! high-water mark (`VmHWM`) above the `VmRSS` read just before the untimed run,
+//! read from procfs. It is page-granular, so small sizes may read 0. Non-Linux
+//! hosts print `peak_extra_kib=unavailable`.
 
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // Observation indices are small, bounded numbers.
 
@@ -146,6 +152,40 @@ fn build_fixture(inputs: usize, hidden: usize, outputs: usize) -> Fixture {
     }
 }
 
+/// Resets the kernel's peak-RSS mark (`VmHWM`) to the current RSS. Linux only;
+/// elsewhere the write fails and is ignored.
+fn reset_peak_rss() {
+    let _ = std::fs::write("/proc/self/clear_refs", "5");
+}
+
+/// Reads a `kB` field such as `VmRSS` or `VmHWM` from `/proc/self/status`.
+/// `None` when procfs is unavailable.
+fn read_status_kib(field: &str) -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix(field)?.strip_prefix(':'))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Runs `routine` once and prints `PEAK <label> peak_extra_kib=<kib>`: the rise
+/// in `VmHWM` above the `VmRSS` read just before the call. Prints `unavailable`
+/// when procfs cannot be read, so the bench still completes.
+fn peak_run<O>(label: &str, routine: impl FnOnce() -> O) -> O {
+    reset_peak_rss();
+    let rss_before = read_status_kib("VmRSS");
+    let out = routine();
+    let extra = match (read_status_kib("VmHWM"), rss_before) {
+        (Some(hwm), Some(before)) => hwm.saturating_sub(before).to_string(),
+        _ => "unavailable".to_string(),
+    };
+    println!("PEAK {label} peak_extra_kib={extra}");
+    out
+}
+
 fn multi_hop_detector_e2e(c: &mut Criterion) {
     let mut group = c.benchmark_group("multi_hop_detector_e2e");
     group
@@ -156,8 +196,12 @@ fn multi_hop_detector_e2e(c: &mut Criterion) {
     for (inputs, hidden, outputs) in SIZES {
         let fixture = build_fixture(inputs, hidden, outputs);
 
-        // Untimed run: the candidate count shows the caps are reached.
-        let candidates = detect_multi_hop_candidates(&fixture.creature, &fixture.records, &None);
+        // Untimed run: the candidate count shows the caps are reached. The fixture
+        // is borrowed and already resident, so nothing is cloned before the reset.
+        let candidates = peak_run(
+            &format!("stage=multi_hop_detector_e2e size={inputs}x{hidden}x{outputs}"),
+            || detect_multi_hop_candidates(&fixture.creature, &fixture.records, &None),
+        );
         println!(
             "CANDIDATES inputs={inputs} hidden={hidden} outputs={outputs} count={}",
             candidates.len()

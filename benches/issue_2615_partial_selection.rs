@@ -20,9 +20,12 @@
 //! outputs agree on every item's identity and key bits. The bench panics if
 //! they differ. The timings are indicative only; no threshold is asserted.
 //!
-//! Allocation counts and peak memory are not reported. The library installs
-//! its own `#[global_allocator]` (`src/lib.rs`), and a binary may have only one,
-//! so a bench-local counting allocator cannot link against this crate.
+//! Allocation counts are not measured. The library installs its own
+//! `#[global_allocator]` (`src/lib.rs`), and a binary may have only one, so a
+//! bench-local counting allocator cannot link against this crate. Peak memory is
+//! instead the resident-set high-water mark (`VmHWM`) above the `VmRSS` read just
+//! before each untimed run, read from procfs. It is page-granular, so small pools
+//! read 0. Non-Linux hosts print `peak_extra_kib=unavailable`.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -172,11 +175,23 @@ fn bench_multi_hop_intermediates(c: &mut Criterion) {
             let names: Vec<String> = (0..n).map(|i| format!("neuron-{i}")).collect();
             let input = intermediate_pool(&names, dist);
             let case = format!("stage=multi_hop_intermediates dist={} n={n}", dist.label());
-            assert_identical(
-                &case,
-                &intermediate_fingerprint(&intermediates_legacy(input.clone())),
-                &intermediate_fingerprint(&intermediates_new(input.clone())),
-            );
+            let legacy_in = input.clone();
+            let legacy = intermediate_fingerprint(&peak_run(
+                &format!(
+                    "stage=multi_hop_intermediates impl=legacy dist={} n={n}",
+                    dist.label()
+                ),
+                || intermediates_legacy(legacy_in),
+            ));
+            let new_in = input.clone();
+            let new = intermediate_fingerprint(&peak_run(
+                &format!(
+                    "stage=multi_hop_intermediates impl=new dist={} n={n}",
+                    dist.label()
+                ),
+                || intermediates_new(new_in),
+            ));
+            assert_identical(&case, &legacy, &new);
             time_case(
                 &mut group,
                 format!("legacy/{}", dist.label()),
@@ -243,11 +258,20 @@ fn bench_multi_hop_final(c: &mut Criterion) {
         for &n in &POOL_SIZES {
             let input = candidate_pool(dist, n);
             let case = format!("stage=multi_hop_final dist={} n={n}", dist.label());
-            assert_identical(
-                &case,
-                &final_fingerprint(&final_legacy(input.clone())),
-                &final_fingerprint(&final_new(input.clone())),
-            );
+            let legacy_in = input.clone();
+            let legacy = final_fingerprint(&peak_run(
+                &format!(
+                    "stage=multi_hop_final impl=legacy dist={} n={n}",
+                    dist.label()
+                ),
+                || final_legacy(legacy_in),
+            ));
+            let new_in = input.clone();
+            let new = final_fingerprint(&peak_run(
+                &format!("stage=multi_hop_final impl=new dist={} n={n}", dist.label()),
+                || final_new(new_in),
+            ));
+            assert_identical(&case, &legacy, &new);
             time_case(
                 &mut group,
                 format!("legacy/{}", dist.label()),
@@ -446,11 +470,23 @@ fn bench_combined_gain_branch(c: &mut Criterion) {
                     "stage=combined_synapse_gain_branch dist={} n={n} ratio={ratio}",
                     dist.label()
                 );
-                assert_identical(
-                    &case,
-                    &split_fingerprint(&gain_legacy(pools.clone(), limit)),
-                    &split_fingerprint(&gain_new(pools.clone(), limit)),
-                );
+                let legacy_in = pools.clone();
+                let legacy = split_fingerprint(&peak_run(
+                    &format!(
+                        "stage=combined_synapse_gain_branch impl=legacy dist={} n={n} ratio={ratio}",
+                        dist.label()
+                    ),
+                    || gain_legacy(legacy_in, limit),
+                ));
+                let new_in = pools.clone();
+                let new = split_fingerprint(&peak_run(
+                    &format!(
+                        "stage=combined_synapse_gain_branch impl=new dist={} n={n} ratio={ratio}",
+                        dist.label()
+                    ),
+                    || gain_new(new_in, limit),
+                ));
+                assert_identical(&case, &legacy, &new);
                 time_case(
                     &mut group,
                     format!("legacy/{}/ratio={ratio}", dist.label()),
@@ -478,6 +514,40 @@ fn configure(group: &mut BenchmarkGroup<'_, WallTime>) {
         .sample_size(10)
         .measurement_time(Duration::from_millis(800))
         .warm_up_time(Duration::from_millis(200));
+}
+
+/// Resets the kernel's peak-RSS mark (`VmHWM`) to the current RSS. Linux only;
+/// elsewhere the write fails and is ignored.
+fn reset_peak_rss() {
+    let _ = std::fs::write("/proc/self/clear_refs", "5");
+}
+
+/// Reads a `kB` field such as `VmRSS` or `VmHWM` from `/proc/self/status`.
+/// `None` when procfs is unavailable.
+fn read_status_kib(field: &str) -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix(field)?.strip_prefix(':'))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Runs `routine` once and prints `PEAK <label> peak_extra_kib=<kib>`: the rise
+/// in `VmHWM` above the `VmRSS` read just before the call. Prints `unavailable`
+/// when procfs cannot be read, so the bench still completes.
+fn peak_run<O>(label: &str, routine: impl FnOnce() -> O) -> O {
+    reset_peak_rss();
+    let rss_before = read_status_kib("VmRSS");
+    let out = routine();
+    let extra = match (read_status_kib("VmHWM"), rss_before) {
+        (Some(hwm), Some(before)) => hwm.saturating_sub(before).to_string(),
+        _ => "unavailable".to_string(),
+    };
+    println!("PEAK {label} peak_extra_kib={extra}");
+    out
 }
 
 /// Times `routine` on a fresh clone of `input` per iteration. The clone is
