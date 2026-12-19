@@ -468,9 +468,9 @@ checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
 
 [[package]]
 name = "cc"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -1238,8 +1238,8 @@ dependencies = [
 
 [[package]]
 name = "neat-compact-f32"
-version = "0.46.13"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.46.13#0742ac0415223bada267ce8d5db349359da88d3c"
+version = "0.47.0"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.47.0#5e79a5411c30a3a8c23754365dc90cd54f85afd5"
 
 [[package]]
 name = "neat_ai_discovery"
