@@ -22,14 +22,15 @@
 //!
 //! ## Scan bounds (Issue #2374)
 //!
-//! The pairwise comparison is `O(P²·S)` in the number of valid paths `P` and the
-//! shared sample count `S`. [`MAX_REDUNDANT_PATH_FAN_IN`] caps how many valid
-//! paths are compared (keeping the strongest by `|weight|`, bounding pairs to
-//! 64·63/2 = 2,016, chosen by partial selection in
-//! [`select_redundant_path_fan_in`], Issue #2616), [`MAX_REDUNDANT_PATH_CANDIDATES`] caps how many redundant
-//! pairs are emitted, and [`detect_redundant_paths_with_deadline`] checks the
-//! shared analysis deadline / global cancellation before every pair so a hung
-//! or oversized scan can be stopped mid-flight.
+//! The pairwise comparison is `O(P²·S)` in the number of valid paths `P` and
+//! the shared sample count `S`. [`MAX_REDUNDANT_PATH_FAN_IN`] caps how many
+//! valid paths are compared (keeping the strongest by `|weight|`, bounding
+//! pairs to 64·63/2 = 2,016, chosen by partial selection in
+//! [`select_redundant_path_fan_in`], Issue #2616),
+//! [`MAX_REDUNDANT_PATH_CANDIDATES`] caps how many redundant pairs are
+//! emitted, and [`detect_redundant_paths_with_deadline`] checks the shared
+//! analysis deadline / global cancellation before every pair so a hung or
+//! oversized scan can be stopped mid-flight.
 
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use crate::CoordinatedStructuralCandidateJson;
