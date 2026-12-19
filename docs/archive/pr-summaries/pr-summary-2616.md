@@ -14,9 +14,10 @@ order, and the pair visitation order is unchanged. Differential tests against a
 verbatim pre-change copy, and benches for time, peak heap and allocator call
 counts, back the change.
 
-Part of #2616. Acceptance criterion 1 is delivered in part: the full
-pair-visitation comparison remains open (see Acceptance Criteria), so the issue
-stays open.
+Part of #2616
+
+Acceptance criterion 1 is delivered in part: the full pair-visitation
+comparison remains open (see Acceptance Criteria), so the issue stays open.
 
 ## Spec
 
