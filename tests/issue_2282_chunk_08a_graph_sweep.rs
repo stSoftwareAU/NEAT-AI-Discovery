@@ -28,11 +28,12 @@ const SWEPT: &[&str] = &[
 ];
 
 /// The `#[cfg(test)]`-only companions added to the `graph` section after the
-/// audit HEAD, by #2367 and #2374. Each has a row but no capacity or traversal
-/// rows, so neither is in `SWEPT`.
+/// audit HEAD, by #2367, #2374 and #2616. Each has a row but no capacity or
+/// traversal rows, so none is in `SWEPT`.
 const TEST_ONLY_ROWS: &[&str] = &[
     "src/analysis/detection/compound_degradation_tests.rs",
     "src/analysis/detection/redundant_path_deadline_tests.rs",
+    "src/analysis/detection/redundant_path_selection_tests.rs",
 ];
 
 /// `(source path, function, qualifier)` of the `bottleneck.rs` pairwise-loop

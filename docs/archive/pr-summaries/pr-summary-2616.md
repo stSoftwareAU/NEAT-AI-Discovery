@@ -46,8 +46,9 @@ pair order is checked only indirectly. Part of #2616.
 
 - Intent revalidation: clear — reviewed Develop@4ed4e1e0605f — since 2026-12-17T23:21:45Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue. Classification: **actionable**.
 - The new in-crate test module adds a file under `src/analysis/detection`.
-  `tests/issue_2154_chunk_08a_finalisation.rs` and
-  `tests/issue_2280_chunk_08a_ledger_scaffold.rs` pin that directory's file
+  `tests/issue_2154_chunk_08a_finalisation.rs`,
+  `tests/issue_2280_chunk_08a_ledger_scaffold.rs` and
+  `tests/issue_2282_chunk_08a_graph_sweep.rs` pin that directory's file
   set and capacity-grep figure against
   `docs/audits/security-sweep-chunk-08a-detection-neuron.md`. Following the
   #2374 precedent for `redundant_path_deadline_tests.rs`, the ledger gains a
@@ -141,7 +142,7 @@ confirm the before/after timings.
 - **partial** — Add deterministic Rust differential tests against the pre-change implementation kept in test or benchmark code. Test fan-in just below, at and above the cap, equal magnitudes of opposite signs, repeated weights, invalid paths and empty input. Compare retained indices, pair visitation order, emitted candidates and truncation reasons with no deadline and deterministic simulated cutoffs. Compare complete ordered results and errors exactly, including floating-point bit patterns wherever applicable. Use fixed seeds and identical inputs, worker counts and backend. Run the existing suite. — evidence: `src/analysis/detection/redundant_path_selection_tests.rs` (`fan_in_below_at_and_above_the_cap_matches_reference`, `equal_magnitudes_of_opposite_signs_match_reference`, `repeated_weights_keep_the_earliest_indices`, `heavy_invalidity_above_the_cap_matches_reference`, `empty_and_single_path_inputs_match_reference`, `simulated_deadline_cutoffs_match_reference`) — reviewer: partial — reason: the production pair order is checked only through the pair count, the identical retained order and the unchanged loop, because the public `on_pair` callback takes no arguments; the simulated cutoffs use one above-cap fixture
 - **partial** — Add a reproducible release-mode Rust benchmark using synthetic fixtures. Sweep near-cap to very high fan-in with random and tied weights. Separate filtering and ranking time from pair evaluation. Report the command, hardware, toolchain, repeated before/after timings with variability, allocations and peak memory. Measure the affected operation and its enclosing workload separately. Keep wall-clock thresholds out of CI. — evidence: `benches/issue_2616_redundant_path_selection.rs`, `benches/issue_2616_redundant_path_enclosing.rs`, Evidence section above — reviewer: partial — reason: allocation counts and peak memory are not measured, because the crate's `#[global_allocator]` (`TrackingAlloc`) tracks only live bytes and blocks a counting allocator in benches; the timings are from a shared host
 - **met** — Include the evidence in the PR. Only retain changes with a reproducible benefit and no material regression on representative workloads. If the experiment loses, record the result and keep existing behaviour. Keep the change in Rust and preserve existing public contracts. — evidence: Evidence section above; `src/analysis/detection/redundant_path.rs` — reviewer: partial — reason: the reviewer could not see the PR evidence. The benefit reproduced across two selection runs and the enclosing run (random −39% at 10,000 and −78% at 100,000). Tied-weight changes are +1% to +11% on selection and +4% on the scan, close to the +2.8% A/A noise. The losing threshold variant is recorded. Only Rust changed, and no public signature changed or was added.
-- **unrequested** — chunk-08a audit ledger row and `#2616` reconciliation, plus `EXPECTED_FILE_COUNT` and `ROW_COUNT` 56 → 57 in the two ledger tests — reviewer: unrequested — reason: forced by the new in-crate test file under `src/analysis/detection`, which those tests pin
+- **unrequested** — chunk-08a audit ledger row and `#2616` reconciliation, plus `EXPECTED_FILE_COUNT` and `ROW_COUNT` 56 → 57 and a `TEST_ONLY_ROWS` entry in the three ledger tests — reviewer: unrequested — reason: forced by the new in-crate test file under `src/analysis/detection`, which those tests pin
 - **unrequested** — `docs/BENCHMARKS.md` suite count 48 → 50 and two suite rows — reviewer: unrequested — reason: the docs owed for the two new benchmark suites
 
 ## Standards Review
@@ -166,9 +167,9 @@ confirm the before/after timings.
   - `repeated_weights_keep_the_earliest_indices` expects `0..64`.
   - The cutoff test expects `DeadlinePassed` with exactly k pairs, and `CandidateCeiling` at 2,015.
   - This is a refactor, so these tests also pass on the pre-change code. They prove the output is unchanged, not that a bug was fixed.
-- Edited `tests/issue_2154_chunk_08a_finalisation.rs`: `EXPECTED_FILE_COUNT` 56 → 57. Edited `tests/issue_2280_chunk_08a_ledger_scaffold.rs`: `ROW_COUNT` 56 → 57, the new file added to the `graph` section list, and `files_swept_has_exactly_56_rows` renamed to `files_swept_has_exactly_57_rows`. The old value 56 is obsolete because the directory now holds 57 `.rs` files. Both tests still require the ledger and the on-disk path set to match exactly, so no assertion was removed.
+- Edited `tests/issue_2154_chunk_08a_finalisation.rs`: `EXPECTED_FILE_COUNT` 56 → 57. Edited `tests/issue_2280_chunk_08a_ledger_scaffold.rs`: `ROW_COUNT` 56 → 57, the new file added to the `graph` section list, and `files_swept_has_exactly_56_rows` renamed to `files_swept_has_exactly_57_rows`. Edited `tests/issue_2282_chunk_08a_graph_sweep.rs`: the new file added to `TEST_ONLY_ROWS`, which takes the graph-section row count from 11 to 12. The old values are obsolete because the directory now holds 57 `.rs` files and the graph section gained one test-only row. All three tests still require the ledger and the on-disk path set to match exactly, so no assertion was removed.
 - Existing suites run on the head code:
   - `cargo test --lib analysis::detection::redundant_path`: 24 passed.
   - `cargo test --test issue_2374_redundant_path_scan_bounds --test issue_2374_redundant_path_pair_scan`: 1 + 8 passed.
-  - `cargo test --test issue_2280_chunk_08a_ledger_scaffold --test issue_2154_chunk_08a_finalisation`: 15 passed.
+  - All eight `tests/issue_*_chunk_08a_*.rs` targets: 56 passed.
   - `cargo clippy --lib --tests --benches -- -D warnings` and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --lib`: clean.
