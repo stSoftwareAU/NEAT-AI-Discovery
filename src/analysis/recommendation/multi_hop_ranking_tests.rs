@@ -294,17 +294,26 @@ fn elapsed_deadline_returns_no_candidates() {
 }
 
 #[test]
-fn unbounded_and_far_future_deadlines_match_exactly() {
+fn unbounded_and_far_future_deadlines_match() {
     let (creature, records) = fixture();
     let far = Some(SystemTime::now() + Duration::from_secs(86_400));
     let unbounded = detect_multi_hop_candidates(&creature, &records, &None);
     let bounded = detect_multi_hop_candidates(&creature, &records, &far);
-    let view = |v: &[MultiHopCandidate]| {
+    // Detector-internal f32 summation order follows HashMap iteration, so estimated_improvement is not bit-identical across calls even with no deadline; the bit-exact comparison lives in the stage-level differential tests in this file.
+    let paths = |v: &[MultiHopCandidate]| {
         v.iter()
-            .map(|c| (c.path.clone(), c.estimated_improvement.to_bits()))
-            .collect::<Vec<_>>()
+            .map(|c| c.path.clone())
+            .collect::<Vec<Vec<String>>>()
     };
-    assert_eq!(view(&bounded), view(&unbounded));
+    assert_eq!(paths(&bounded), paths(&unbounded));
+    assert_eq!(bounded.len(), unbounded.len());
+    for (b, u) in bounded.iter().zip(unbounded.iter()) {
+        let (a, c) = (b.estimated_improvement, u.estimated_improvement);
+        assert!(
+            (a - c).abs() <= 1e-5 * a.abs().max(c.abs()),
+            "estimated_improvement differs beyond tolerance: {a:?} vs {c:?}"
+        );
+    }
 }
 
 #[test]
