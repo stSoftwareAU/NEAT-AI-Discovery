@@ -16,9 +16,12 @@
 //!
 //! Run with `cargo bench --bench issue_2615_partial_selection`.
 //!
-//! Before each case is timed, one untimed run checks that the legacy and new
-//! outputs agree on every item's identity and key bits. The bench panics if
-//! they differ. The timings are indicative only; no threshold is asserted.
+//! Before each case is timed, one untimed run executes each implementation once
+//! so its peak memory can be measured. Outputs are not compared here.
+//! Equivalence with the legacy code is asserted by the differential tests in
+//! `src/analysis/utils/top_k.rs`, `src/analysis/recommendation/multi_hop_ranking_tests.rs`
+//! and `src/analysis/synapse/filtering_differential_tests.rs`, not by this bench.
+//! The timings are indicative only; no threshold is asserted.
 //!
 //! Allocation counts are not measured. The library installs its own
 //! `#[global_allocator]` (`src/lib.rs`), and a binary may have only one, so a
@@ -113,15 +116,6 @@ fn legacy_top_by_desc_key<T>(items: &mut Vec<T>, limit: usize, key: impl Fn(&T) 
     items.truncate(limit);
 }
 
-/// Prints `CHECK` on success. Panics if the legacy and new outputs differ.
-fn assert_identical<T: PartialEq + std::fmt::Debug>(case: &str, legacy: &T, new: &T) {
-    assert!(
-        legacy == new,
-        "{case}: legacy and new outputs differ\nlegacy: {legacy:?}\nnew: {new:?}"
-    );
-    println!("CHECK {case} identical=true");
-}
-
 // ---- Stage 1: multi-hop intermediates -------------------------------------
 
 /// `(name, correlation)` pairs as `detect_multi_hop_candidates` builds them.
@@ -160,13 +154,6 @@ fn intermediates_new(mut items: Vec<(&str, f32)>) -> Vec<(&str, f32)> {
     items
 }
 
-fn intermediate_fingerprint(items: &[(&str, f32)]) -> Vec<(String, u32)> {
-    items
-        .iter()
-        .map(|&(name, corr)| (name.to_string(), corr.to_bits()))
-        .collect()
-}
-
 fn bench_multi_hop_intermediates(c: &mut Criterion) {
     let mut group = c.benchmark_group("issue_2615_multi_hop_intermediates");
     configure(&mut group);
@@ -174,24 +161,22 @@ fn bench_multi_hop_intermediates(c: &mut Criterion) {
         for &n in &POOL_SIZES {
             let names: Vec<String> = (0..n).map(|i| format!("neuron-{i}")).collect();
             let input = intermediate_pool(&names, dist);
-            let case = format!("stage=multi_hop_intermediates dist={} n={n}", dist.label());
             let legacy_in = input.clone();
-            let legacy = intermediate_fingerprint(&peak_run(
+            peak_run(
                 &format!(
                     "stage=multi_hop_intermediates impl=legacy dist={} n={n}",
                     dist.label()
                 ),
                 || intermediates_legacy(legacy_in),
-            ));
+            );
             let new_in = input.clone();
-            let new = intermediate_fingerprint(&peak_run(
+            peak_run(
                 &format!(
                     "stage=multi_hop_intermediates impl=new dist={} n={n}",
                     dist.label()
                 ),
                 || intermediates_new(new_in),
-            ));
-            assert_identical(&case, &legacy, &new);
+            );
             time_case(
                 &mut group,
                 format!("legacy/{}", dist.label()),
@@ -244,34 +229,25 @@ fn final_new(mut items: Vec<MultiHopCandidate>) -> Vec<MultiHopCandidate> {
     items
 }
 
-fn final_fingerprint(items: &[MultiHopCandidate]) -> Vec<(Vec<String>, u32)> {
-    items
-        .iter()
-        .map(|c| (c.path.clone(), c.estimated_improvement.to_bits()))
-        .collect()
-}
-
 fn bench_multi_hop_final(c: &mut Criterion) {
     let mut group = c.benchmark_group("issue_2615_multi_hop_final");
     configure(&mut group);
     for dist in Dist::ALL {
         for &n in &POOL_SIZES {
             let input = candidate_pool(dist, n);
-            let case = format!("stage=multi_hop_final dist={} n={n}", dist.label());
             let legacy_in = input.clone();
-            let legacy = final_fingerprint(&peak_run(
+            peak_run(
                 &format!(
                     "stage=multi_hop_final impl=legacy dist={} n={n}",
                     dist.label()
                 ),
                 || final_legacy(legacy_in),
-            ));
+            );
             let new_in = input.clone();
-            let new = final_fingerprint(&peak_run(
+            peak_run(
                 &format!("stage=multi_hop_final impl=new dist={} n={n}", dist.label()),
                 || final_new(new_in),
-            ));
-            assert_identical(&case, &legacy, &new);
+            );
             time_case(
                 &mut group,
                 format!("legacy/{}", dist.label()),
@@ -426,38 +402,6 @@ fn gain_new(pools: GainPools, limit: usize) -> Split {
     split(combined)
 }
 
-fn split_fingerprint(out: &Split) -> [Vec<(String, u32)>; 3] {
-    [
-        out.0
-            .iter()
-            .map(|c| {
-                (
-                    c.from_neuron_uuid.clone(),
-                    c.expected_creature_score_gain.to_bits(),
-                )
-            })
-            .collect(),
-        out.1
-            .iter()
-            .map(|c| {
-                (
-                    c.from_neuron_uuid.clone(),
-                    c.expected_creature_score_gain.to_bits(),
-                )
-            })
-            .collect(),
-        out.2
-            .iter()
-            .map(|c| {
-                (
-                    c.comment.clone().unwrap_or_default(),
-                    c.expected_creature_score_gain.to_bits(),
-                )
-            })
-            .collect(),
-    ]
-}
-
 fn bench_combined_gain_branch(c: &mut Criterion) {
     let mut group = c.benchmark_group("issue_2615_combined_synapse_gain_branch");
     configure(&mut group);
@@ -466,27 +410,22 @@ fn bench_combined_gain_branch(c: &mut Criterion) {
             let pools = gain_pools(dist, n);
             for ratio in GAIN_RATIOS {
                 let limit = ((n as f64 * ratio) as usize).max(1);
-                let case = format!(
-                    "stage=combined_synapse_gain_branch dist={} n={n} ratio={ratio}",
-                    dist.label()
-                );
                 let legacy_in = pools.clone();
-                let legacy = split_fingerprint(&peak_run(
+                peak_run(
                     &format!(
                         "stage=combined_synapse_gain_branch impl=legacy dist={} n={n} ratio={ratio}",
                         dist.label()
                     ),
                     || gain_legacy(legacy_in, limit),
-                ));
+                );
                 let new_in = pools.clone();
-                let new = split_fingerprint(&peak_run(
+                peak_run(
                     &format!(
                         "stage=combined_synapse_gain_branch impl=new dist={} n={n} ratio={ratio}",
                         dist.label()
                     ),
                     || gain_new(new_in, limit),
-                ));
-                assert_identical(&case, &legacy, &new);
+                );
                 time_case(
                     &mut group,
                     format!("legacy/{}/ratio={ratio}", dist.label()),
