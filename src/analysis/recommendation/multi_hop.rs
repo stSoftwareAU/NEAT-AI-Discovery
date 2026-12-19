@@ -31,6 +31,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::analysis::detection::helpers::{existing_neuron_uuids, first_free_neuron_uuid};
 use crate::analysis::utils::deadline_passed;
+use crate::analysis::utils::top_k::retain_top_by_desc_key;
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
 use std::time::SystemTime;
@@ -208,9 +209,8 @@ pub fn detect_multi_hop_candidates(
             }
         }
 
-        // Sort by absolute correlation (strongest first) and limit
-        intermediates.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
-        intermediates.truncate(MAX_INTERMEDIATES_PER_TARGET);
+        // Keep the strongest intermediates by absolute correlation (best first)
+        rank_intermediates(&mut intermediates);
 
         // Build two-hop candidates: source → intermediate → target
         for &(intermediate_uuid, corr) in &intermediates {
@@ -247,14 +247,27 @@ pub fn detect_multi_hop_candidates(
         }
     }
 
-    // Sort by estimated improvement (best first)
+    // Drop non-finite gains, then keep the best candidates by estimated improvement
     all_candidates.retain(|c| c.estimated_improvement.is_finite());
-    all_candidates.sort_by(|a, b| b.estimated_improvement.total_cmp(&a.estimated_improvement));
-
-    // Limit total candidates
-    all_candidates.truncate(MAX_TOTAL_CANDIDATES);
+    rank_final_candidates(&mut all_candidates);
 
     all_candidates
+}
+
+/// Keep the `MAX_INTERMEDIATES_PER_TARGET` strongest intermediates by absolute
+/// correlation, best first (Issue #2615: partial selection, not a full sort).
+fn rank_intermediates(intermediates: &mut Vec<(&str, f32)>) {
+    retain_top_by_desc_key(intermediates, MAX_INTERMEDIATES_PER_TARGET, |&(_, corr)| {
+        corr.abs()
+    });
+}
+
+/// Keep the `MAX_TOTAL_CANDIDATES` best candidates by estimated improvement, best
+/// first (Issue #2615: partial selection, not a full sort).
+fn rank_final_candidates(candidates: &mut Vec<MultiHopCandidate>) {
+    retain_top_by_desc_key(candidates, MAX_TOTAL_CANDIDATES, |c| {
+        c.estimated_improvement
+    });
 }
 
 /// Context for extending two-hop candidates into three-hop candidates.
@@ -538,3 +551,7 @@ pub fn multi_hop_to_coordinated_candidates(
 
     results
 }
+
+#[cfg(test)]
+#[path = "multi_hop_ranking_tests.rs"]
+mod ranking_tests;
