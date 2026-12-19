@@ -93,7 +93,7 @@ fn fan_in_fixture(n: usize) -> (CreatureJson, Vec<(String, Vec<DiscoverRecord>)>
 
 fn bench_fan_in_detection(c: &mut Criterion) {
     let mut group = c.benchmark_group("fan_in_detection");
-    for &n in &[8usize, 64, 256, 1024] {
+    for &n in &[8usize, 64, 256, 1024, 4096, 10_000] {
         let (creature, records) = fan_in_fixture(n);
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, _| {
             b.iter(|| {

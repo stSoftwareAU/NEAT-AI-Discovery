@@ -8,6 +8,8 @@
 #![allow(clippy::cast_possible_truncation)]
 #![allow(clippy::cast_precision_loss)]
 
+pub mod fan_in_pre_change;
+
 use neat_ai_discovery::CreatureJson;
 use neat_ai_discovery::analysis::recommendation::fan_in::{
     FanInCandidate, MAX_FAN_IN_CANDIDATES, MAX_INPUTS_PER_TARGET,

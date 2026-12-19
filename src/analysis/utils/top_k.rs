@@ -25,13 +25,24 @@ where
         items.clear();
         return items;
     }
-    let mut indexed: Vec<(usize, T)> = items.into_iter().enumerate().collect();
+    // Select over positions, not over the items: one `usize` per item is less
+    // heap than the scratch a stable sort needs (benches/issue_2614_allocations.rs).
+    let mut positions: Vec<usize> = (0..items.len()).collect();
     let mut by_key_then_position =
-        |a: &(usize, T), b: &(usize, T)| cmp(&a.1, &b.1).then_with(|| a.0.cmp(&b.0));
-    indexed.select_nth_unstable_by(k - 1, &mut by_key_then_position);
-    indexed.truncate(k);
-    indexed.sort_unstable_by(by_key_then_position);
-    indexed.into_iter().map(|(_, item)| item).collect()
+        |a: &usize, b: &usize| cmp(&items[*a], &items[*b]).then_with(|| a.cmp(b));
+    positions.select_nth_unstable_by(k - 1, &mut by_key_then_position);
+    positions.truncate(k);
+    positions.sort_unstable_by(by_key_then_position);
+
+    // Positions are distinct, so each `take` moves out a kept item exactly once.
+    let mut slots: Vec<Option<T>> = items.into_iter().map(Some).collect();
+    let mut kept = Vec::with_capacity(k);
+    kept.extend(
+        positions
+            .into_iter()
+            .filter_map(|position| slots[position].take()),
+    );
+    kept
 }
 
 #[cfg(test)]

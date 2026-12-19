@@ -55,7 +55,7 @@ fn empty_creature() -> CreatureJson {
 const RANK_SIZES: [usize; 6] = [8, 16, 32, 100, 1000, 10_000];
 const CAP_SIZES: [usize; 5] = [8, 31, 100, 1000, 10_000];
 const FOCUS_SIZES: [usize; 4] = [8, 100, 1000, 10_000];
-const TOP_K_SIZES: [usize; 2] = [100, 10_000];
+const TOP_K_SIZES: [usize; 5] = [8, 100, 1000, 4096, 10_000];
 const FOCUS_LAYERS: usize = 4;
 const NARROW: usize = 10;
 
@@ -126,7 +126,7 @@ fn report() {
 
     for &n in &TOP_K_SIZES {
         let data = top_k_data(n);
-        for k in [MAX_INPUTS_PER_TARGET, n / 2] {
+        for k in [MAX_INPUTS_PER_TARGET, broad(n)] {
             let (r, p) = count_calls(&data, k, |a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
             print_row("select_top_k", &format!("n={n},k={k}"), r, p);
         }
@@ -225,7 +225,7 @@ fn bench_select_top_k(c: &mut Criterion) {
     let mut group = c.benchmark_group("select_top_k");
     for &n in &TOP_K_SIZES {
         let data = top_k_data(n);
-        for k in [MAX_INPUTS_PER_TARGET, n / 2] {
+        for k in [MAX_INPUTS_PER_TARGET, broad(n)] {
             let id = format!("n={n},k={k}");
             group.bench_with_input(BenchmarkId::new("reference", &id), &data, |b, d| {
                 b.iter_batched(
