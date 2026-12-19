@@ -173,3 +173,4 @@ confirm the before/after timings.
   - `cargo test --test issue_2374_redundant_path_scan_bounds --test issue_2374_redundant_path_pair_scan`: 1 + 8 passed.
   - All eight `tests/issue_*_chunk_08a_*.rs` targets: 56 passed.
   - `cargo clippy --lib --tests --benches -- -D warnings` and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --lib`: clean.
+- Full gate on head `c1a6610`: `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!", 330 `test result: ok` lines). Earlier runs failed on the three chunk-08a ledger tests above, which are now updated.
