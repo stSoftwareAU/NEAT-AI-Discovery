@@ -93,24 +93,26 @@ Environment: aarch64, 21 logical CPUs (`lscpu` reports no model name), rustc 1.9
 
 The full ranges for all ids, including every broad `select_top_k` size, are in the bench output. Residual regressions are at most about 48 ns (focus broad n=8, which takes the full-sort path in both). Two earlier runs of the same bench on previous versions of the helper are not repeated here. The first, before the `2 * k` cutoff, measured rank n=16 at 149 → 270 ns. The second, with a 6-allocation index extraction, measured rank n=32 at 427 → 610 ns. Both were fixed before this run.
 
-**Enclosing workloads (production code only).** The "head" baseline was saved with `--save-baseline head2`. A copy of the tree with the pre-change `fan_in.rs` and `allocation.rs` swapped in then ran with `--baseline head2`. This pair was measured on the intermediate helper (the position index with the 6-allocation extraction), not the final one. The difference between them is only how the k kept items are moved out. Medians with criterion's change estimate:
+**Enclosing workloads (production code only), on the final helper.** `issue_2614_enclosing` ran three times, back to back, against one baseline. (1) Head, saved with `--save-baseline head3`. (2) An A/A run: the same head build again with `--baseline head3`, which shows the machine's noise between identical code. (3) A copy of the tree with the pre-change `fan_in.rs` and `allocation.rs` swapped in, rebuilt and run with `--baseline head3`. Cells are criterion medians, and the change column is criterion's [low, median, high] estimate against head. A positive change means slower than head.
 
-| enclosing workload | head | pre-change | pre-change vs head [low, high] |
+| enclosing workload | head | A/A rerun of head | pre-change |
 |---|---|---|---|
-| fan_in_detection 8 inputs | 55.9 µs | 55.9 µs | +0.11 % [−0.23, +0.37] (no change) |
-| fan_in_detection 64 | 258.7 µs | 253.7 µs | −1.28 % [−1.96, −0.70] |
-| fan_in_detection 256 | 542.5 µs | 538.0 µs | −1.84 % [−2.23, −1.47] |
-| fan_in_detection 1,024 | 1.676 ms | 1.679 ms | +0.19 % [−0.49, +0.79] (no change) |
-| fan_in_detection 4,096 | 7.43 ms | 8.69 ms | +16.9 % [+13.3, +20.6] |
-| fan_in_detection 10,000 | 18.57 ms | 19.42 ms | +4.58 % [+1.20, +8.19] |
-| focus_enclosing narrow 100 | 44.7 µs | 48.8 µs | +9.70 % [+6.77, +12.6] |
-| focus_enclosing broad 100 | 47.6 µs | 47.5 µs | +1.25 % [+0.15, +2.56] |
-| focus_enclosing narrow 1,000 | 465.0 µs | 488.9 µs | +3.85 % [+2.32, +5.53] |
-| focus_enclosing broad 1,000 | 493.8 µs | 490.8 µs | −0.11 % [−1.43, +1.10] (no change) |
-| focus_enclosing narrow 10,000 | 5.58 ms | 5.41 ms | −2.98 % [−5.09, −0.92] |
-| focus_enclosing broad 10,000 | 5.91 ms | 5.97 ms | +1.04 % [−1.50, +3.42] (no change) |
+| fan_in_detection 8 inputs | 55.9 µs | 55.7 µs, [−0.21, −0.08, +0.07] % | 58.0 µs, [+9.7, +18.9, +28.3] % |
+| fan_in_detection 64 | 253.4 µs | 252.4 µs, [−0.69, −0.45, −0.25] % | 259.9 µs, [+8.7, +14.5, +20.7] % |
+| fan_in_detection 256 | 531.1 µs | 529.9 µs, [−0.46, −0.28, −0.11] % | 542.2 µs, [+4.8, +8.0, +10.9] % |
+| fan_in_detection 1,024 | 1.567 ms | 1.645 ms, [+4.7, +5.0, +5.3] % | 1.803 ms, [+13.8, +15.1, +16.6] % |
+| fan_in_detection 4,096 | 6.034 ms | 6.551 ms, [+8.0, +8.6, +9.0] % | 7.852 ms, [+28.5, +30.1, +31.6] % |
+| fan_in_detection 10,000 | 16.97 ms | 16.75 ms, [−3.6, −1.3, +1.0] % | 21.21 ms, [+21.8, +25.0, +28.4] % |
+| focus_enclosing narrow 100 | 46.1 µs | 44.0 µs, [−7.7, −5.8, −4.0] % | 44.8 µs, [−6.1, −4.1, −2.3] % |
+| focus_enclosing broad 100 | 47.4 µs | 46.2 µs, [−2.8, −1.8, −1.0] % | 45.9 µs, [−3.4, −2.4, −1.6] % |
+| focus_enclosing narrow 1,000 | 451.3 µs | 446.4 µs, [−1.5, −1.0, −0.5] % | 468.3 µs, [+3.6, +4.2, +4.6] % |
+| focus_enclosing broad 1,000 | 481.5 µs | 478.2 µs, [−0.4, +0.0, +0.4] % | 482.9 µs, [+0.4, +0.8, +1.2] % |
+| focus_enclosing narrow 10,000 | 4.771 ms | 4.829 ms, [+0.4, +1.2, +2.0] % | 5.940 ms, [+22.8, +24.5, +26.3] % |
+| focus_enclosing broad 10,000 | 5.294 ms | 5.383 ms, [+0.8, +1.7, +2.5] % | 6.980 ms, [+28.7, +31.9, +35.4] % |
 
-A positive change means pre-change is slower. The two runs were sequential on a busy machine, so single-digit differences are within its noise. The enclosing runs show no consistent regression, but they do not isolate the selection gain either: the selection is a small share of `detect_fan_in_candidates`, where the correlation pass over every input dominates.
+The A/A run moves by up to ±8.6 % with identical code, so differences that size mean nothing here. Pre-change is slower than head on every fan-in size, by 8–30 %. That includes 8 inputs, where both versions take the same full-sort path, so part of that gap is machine load in the third run rather than the change. The large-n gaps (+25 % at 10,000 inputs and at focus 10,000) are well beyond the A/A noise and point the same way as the operation-level numbers, but one run on a shared machine does not establish them. Small focus workloads (n = 100) show no regression beyond the A/A noise.
+
+An earlier pair, measured on an intermediate helper (the position index with a 6-allocation extraction), is superseded by this one.
 
 Owner step: repeat the bench pair on a quiet machine to confirm the indicative gains.
 
@@ -118,8 +120,8 @@ Owner step: repeat the bench pair on a quiet machine to confirm the indicative g
 flowchart LR
     A[items] --> B{len at most 2k}
     B -- yes --> C[stable sort, truncate k]
-    B -- no --> D[enumerate, select_nth by key then index]
-    D --> E[truncate k, sort prefix by key then index]
+    B -- no --> D[positions 0..n, select_nth by key then position]
+    D --> E[truncate k, sort kept positions, move items out]
     C --> F[top k, old order]
     E --> F
 ```
@@ -146,15 +148,16 @@ flowchart LR
 
 ## Test Plan
 
-- Added `tests/issue_2614_partial_selection.rs` (21 differential tests) and `tests/issue_2614_support/mod.rs` (pre-change references, SplitMix64, fixtures). Result at head: `cargo test -q --test issue_2614_partial_selection` passed, 21 of 21. These are refactor-parity tests, so they are expected to pass on the base code as well; they do not demonstrate a red-to-green change.
-- Added unit tests in `src/analysis/utils/top_k.rs` (`keeps_earlier_item_among_equal_keys` takes the partial path with 7 items and k = 3; `k_at_least_len_returns_all_stably_sorted`; `k_zero_returns_empty`). `cargo test -q --lib top_k` passed.
-- Existing suites: `cargo test -q --test issue_2181_fan_in_non_finite_correlation_ranking` passed (4), and `cargo test -q --test focus` passed (187). No existing test was edited.
-- `docs/BENCHMARKS.md` lists both new suites, and the suite counts are corrected to 50 (the second count was already stale at 47). `cargo test -q --test issue_1685_doc_link_integrity` passed (9).
-- `cargo clippy -q --all-targets --all-features -- -D warnings` was clean on the final head.
-- Full `./quality.sh`: the first run failed in `issue_1685_doc_link_integrity` (missing BENCHMARKS.md rows), which is fixed above. The final run on the head passed: exit 0, 331 `test result: ok` lines, "All quality checks passed!".
+- Added `tests/issue_2614_partial_selection.rs` (25 differential tests), `tests/issue_2614_support/mod.rs` (pre-change references, SplitMix64, fixtures) and `tests/issue_2614_support/fan_in_pre_change.rs` (the Develop `detect_fan_in_candidates` with its private helpers, paths changed only). Result at head: `cargo test -q --test issue_2614_partial_selection` passed, 25 of 25. These are refactor-parity tests, so they are expected to pass on the base code as well; they do not demonstrate a red-to-green change.
+- The four `detect_differential_*` tests compare every field of every candidate, with each float as its bit pattern: 0/14/15/16/31/34/100/300 qualifying inputs, a multi-target fixture that reaches the cap's partial path (at least 93 candidates before the cap), a hand-built fixture for threshold equality, ± ties, duplicates, NaN/±inf and missing records, and 24 fixed seeds. The agent that wrote them ran the detect tests 300 times without a failure. They guard against hash-map sample order changing a 32-bit float sum.
+- Added unit tests in `src/analysis/utils/top_k.rs` (`keeps_earlier_item_among_equal_keys` takes the partial path with 7 items and k = 3; `k_at_least_len_returns_all_stably_sorted`; `k_zero_returns_empty`). `cargo test -q --lib top_k` passed on the final helper.
+- Existing suites on the final helper: `cargo test -q --test issue_2181_fan_in_non_finite_correlation_ranking` passed (4), `cargo test -q --test focus` passed (187), and `cargo test -q --test issue_1685_doc_link_integrity` passed (9). No existing test was edited.
+- `docs/BENCHMARKS.md` lists all three new suites, and the suite counts are 51.
+- `cargo clippy -q --all-targets --all-features -- -D warnings` was clean on the final helper.
+- Full `./quality.sh` last passed before the final commit, which rewrote the helper's extraction and added the detect tests. The worker re-runs it on the head.
 
 Not done or not checked:
 
-- Allocation counts and peak memory.
-- An enclosing fan-in sweep above 1,024 inputs.
-- Running the timings on a quiet machine.
+- Allocation counts and peak memory for the enclosing workloads (`detect_fan_in_candidates`, focus selection). The crate's private global allocator blocks a counting allocator in any binary that links it, and no heap profiler is installed here.
+- Running the timings on a quiet machine, and more than one before/after run of the enclosing workloads.
+- No test asserts that focus selection's redistribution pass takes the partial path.
