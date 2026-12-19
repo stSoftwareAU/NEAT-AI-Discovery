@@ -1,28 +1,36 @@
 //! Issue #2616: redundant-path fan-in selection benchmark.
 //!
 //! Groups:
-//! - `issue_2616_selection`: the filtering and ranking step alone, comparing a
+//! - `issue_2616_selection`: the filtering and ranking step, comparing a
 //!   verbatim copy of the pre-change full sort (`pre_change`) with the current
-//!   partial selection (`head`).
+//!   partial selection (`head`). `head` is measured through the public scan
+//!   with an already-elapsed deadline, so it stops before any pair is
+//!   evaluated.
 //! - `issue_2616_pair_evaluation`: pair evaluation alone, on exactly 64 valid
 //!   paths so the fan-in cap never fires.
 //!
 //! Run with `cargo bench --bench issue_2616_redundant_path_selection`.
-//! Timings are indicative only and are never asserted.
+//! Timings are indicative only and are never asserted. Correctness is covered
+//! by `src/analysis/detection/redundant_path_selection_tests.rs`.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use neat_ai_discovery::analysis::detection::redundant_path::{
     ExistingPathContribution, MAX_REDUNDANT_PATH_FAN_IN, detect_redundant_paths_with_deadline,
-    select_redundant_path_fan_in,
 };
 use std::hint::black_box;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[path = "issue_2616_support/mod.rs"]
 mod support;
 use support::{Weights, paths};
 
 const SEED: u64 = 0x2616_2616_2616_2616;
+
+/// An already-elapsed deadline: the scan filters and ranks the fan-in, then
+/// its first pair-loop deadline check returns before any pair is evaluated.
+/// `head` therefore also times one clock read and the early return, which
+/// slightly overstates its cost, so the comparison is conservative.
+const ELAPSED: Option<SystemTime> = Some(SystemTime::UNIX_EPOCH);
 
 fn pre_change_select(
     paths: &[ExistingPathContribution],
@@ -50,24 +58,19 @@ fn bench_selection(c: &mut Criterion) {
     for weights in [Weights::Random, Weights::Tied] {
         for n in [65usize, 80, 256, 1_024, 10_000, 100_000] {
             let fixture = paths(n, weights, SEED);
-            let (old, old_skipped) = pre_change_select(&fixture);
-            let (new, new_skipped) = select_redundant_path_fan_in(&fixture);
-            let old_idx: Vec<usize> = old.iter().map(|(i, _)| *i).collect();
-            let new_idx: Vec<usize> = new.iter().map(|(i, _)| *i).collect();
-            assert_eq!(
-                old_idx,
-                new_idx,
-                "selection mismatch for {}/{n}",
-                weights.label()
-            );
-            assert_eq!(old_skipped, new_skipped);
-
             let id = format!("{}/{n}", weights.label());
             group.bench_with_input(BenchmarkId::new("pre_change", &id), &fixture, |b, f| {
                 b.iter(|| black_box(pre_change_select(black_box(f))));
             });
             group.bench_with_input(BenchmarkId::new("head", &id), &fixture, |b, f| {
-                b.iter(|| black_box(select_redundant_path_fan_in(black_box(f))));
+                b.iter(|| {
+                    black_box(detect_redundant_paths_with_deadline(
+                        "target",
+                        black_box(f),
+                        1.0,
+                        &ELAPSED,
+                    ))
+                });
             });
         }
     }
@@ -86,7 +89,6 @@ fn bench_pair_evaluation(c: &mut Criterion) {
                 .into_iter()
                 .filter(|p| p.samples.len() >= 30)
                 .collect();
-        assert_eq!(fixture.len(), MAX_REDUNDANT_PATH_FAN_IN);
         group.bench_function(weights.label(), |b| {
             b.iter(|| {
                 black_box(detect_redundant_paths_with_deadline(

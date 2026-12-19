@@ -26,7 +26,7 @@
 //! the shared sample count `S`. [`MAX_REDUNDANT_PATH_FAN_IN`] caps how many
 //! valid paths are compared (keeping the strongest by `|weight|`, bounding
 //! pairs to 64·63/2 = 2,016, chosen by partial selection in
-//! [`select_redundant_path_fan_in`], Issue #2616),
+//! `select_redundant_path_fan_in`, Issue #2616),
 //! [`MAX_REDUNDANT_PATH_CANDIDATES`] caps how many redundant pairs are
 //! emitted, and [`detect_redundant_paths_with_deadline`] checks the shared
 //! analysis deadline / global cancellation before every pair so a hung or
@@ -118,7 +118,7 @@ pub struct RedundantPathScan {
 ///
 /// Returns each survivor with its original index in `paths`, and the number of
 /// valid paths the fan-in cap dropped.
-pub fn select_redundant_path_fan_in(
+fn select_redundant_path_fan_in(
     paths: &[ExistingPathContribution],
 ) -> (Vec<(usize, &ExistingPathContribution)>, usize) {
     let mut valid_paths: Vec<(usize, &ExistingPathContribution)> = paths
