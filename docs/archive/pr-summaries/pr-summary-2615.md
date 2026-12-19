@@ -56,7 +56,7 @@ Selected stage results. The full 75-row table is in the details block below.
 | combined gain branch | random | 100,000 | 50% | 24,500 [23,400–25,600] | 22,900 [21,400–24,500] | 1.07× |
 | combined gain branch | tied | 100,000 | 50% | 6,580 [6,420–6,710] | 7,400 [6,830–8,030] | 0.89× |
 
-Regressions: the only rows below 0.95× are n=10 tied or ordered inputs (0.85–0.89×, a difference of 1–2 ns) and `combined tied 100K 50%` (0.89×, overlapping CIs). Every other tied or ordered row is between 0.95× and 1.30×.
+Regressions: the only rows below 0.95× are n=10 pools (0.85–0.91×, a difference of a few ns; for `multi_hop_final` at n=10 the pool is under its cap of 50, so the code path is the same full sort as before) and `combined tied 100K 50%` (0.89×, overlapping CIs). Every other tied or ordered row is between 0.95× and 1.30×.
 
 A first iteration without the sorted fast path and the `len <= 2·limit` fallback was 5–6× slower on tied or ordered input and 0.78× on `multi_hop_final random n=100`. Both fast paths were added because of those numbers, and the run above was taken after them.
 
