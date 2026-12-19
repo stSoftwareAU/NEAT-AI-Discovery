@@ -5,7 +5,7 @@ performance regressions using Criterion.
 
 ## 🔍 Overview
 
-The project includes 48 Criterion benchmark suites in `benches/`. The
+The project includes 50 Criterion benchmark suites in `benches/`. The
 `benchmark_compare.sh` script automates baseline saving and regression
 detection by leveraging Criterion's built-in comparison features.
 
@@ -140,6 +140,8 @@ The following suites are defined in `Cargo.toml`:
 | `impact_uuid_cloning` | UUID string cloning in focus/impact hot loops |
 | `input_uuid_precompute` | Input-neuron UUID construction on the recording hot path (Issue #1368) |
 | `issue_2379_synapse_rescans` | Observation-utilisation and dominant-input detection, synapse rescan cost as creature size grows (Issue #2379) |
+| `issue_2615_multi_hop_e2e` | End-to-end `detect_multi_hop_candidates` timing and peak RSS on synthetic creatures; public API only, so it also runs on the pre-change tree (Issue #2615) |
+| `issue_2615_partial_selection` | Partial top-k selection vs full sort + truncate for the multi-hop and combined synapse ranking stages, pools 10 to 100K, random, tied and ordered keys (Issue #2615) |
 | `memory_streaming` | Memory streaming performance |
 | `module_tiering_dispatch` | Creature-scale module tiering during discovery dispatch (Issue #1547) |
 | `neuron_interning` | Neuron UUID interning |
@@ -185,7 +187,7 @@ Save a baseline on your machine before making performance-sensitive changes:
 ./benchmark_compare.sh --save-baseline
 ```
 
-This runs all 47 benchmark suites and stores results in `target/criterion/`.
+This runs all 50 benchmark suites and stores results in `target/criterion/`.
 If any suite fails, the script names it, finishes the remaining suites, exits 1
 and does not announce the baseline as saved.
 Suites that exit successfully without recording timings are counted as skipped;

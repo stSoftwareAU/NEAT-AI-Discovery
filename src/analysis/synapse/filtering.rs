@@ -14,6 +14,7 @@ use crate::analysis::activation::{
 use crate::analysis::cache::RecordCache;
 use crate::analysis::diagnostics::TargetMap;
 use crate::analysis::samples::EPSILON;
+use crate::analysis::utils::top_k::retain_top_by_desc_key;
 
 use super::scoring::{
     compute_activation_improvement_and_count, compute_relu_improvement_and_count,
@@ -158,6 +159,11 @@ pub(crate) fn expected_gain_replace_synapse_with_hidden_neuron(
 // =============================================================================
 
 /// Truncate synapse candidate buckets to a global cap, preserving ordering semantics.
+///
+/// Under the cap the caller's ordering is returned untouched. Over it, `diversify`
+/// interleaves the buckets (helpful, harmful, coordinated) so each keeps its own
+/// order, while the gain-ranked mode keeps the `limit` highest
+/// `expected_creature_score_gain` values across all three buckets, best first.
 pub(crate) fn truncate_combined_synapse_candidate_sets(
     helpful: Vec<CandidateSynapseJson>,
     harmful: Vec<CandidateSynapseJson>,
@@ -248,8 +254,9 @@ pub(crate) fn truncate_combined_synapse_candidate_sets(
     combined.extend(harmful.into_iter().map(Any::Harmful));
     combined.extend(coordinated.into_iter().map(Any::Coordinated));
 
-    combined.sort_by(|a, b| score(b).total_cmp(&score(a)));
-    combined.truncate(limit);
+    // The input ordinal (helpful, then harmful, then coordinated) breaks ties exactly as
+    // the former stable sort did, including ties between categories (Issue #2615).
+    retain_top_by_desc_key(&mut combined, limit, score);
 
     let mut helpful_out = Vec::new();
     let mut harmful_out = Vec::new();
@@ -354,3 +361,7 @@ mod removal_cap_tests {
         assert_eq!(ha.len(), 1, "the removal is returned");
     }
 }
+
+#[cfg(test)]
+#[path = "filtering_differential_tests.rs"]
+mod differential_tests;
