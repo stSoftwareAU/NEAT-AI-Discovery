@@ -16,7 +16,13 @@
 //!
 //! Production's exact pair visitation order is recovered by
 //! `production_pair_visitation_order_matches_reference`, which steps a simulated
-//! deadline cutoff one pair at a time and diffs the emitted candidate sets.
+//! deadline cutoff one pair at a time and diffs the emitted candidate sets. Its
+//! fixtures are random, tied, repeated (0.5) and opposite-sign weights above the
+//! cap, plus an at-cap fixture with interleaved invalid paths.
+//!
+//! `simulated_deadline_cutoffs_match_reference` runs the original random n=90
+//! fixture (literal expectations) plus tied, opposite-sign, repeated, heavy
+//! invalidity, exactly-at-cap and just-below-cap fixtures.
 //!
 //! `#[serial]` keeps the simulated-cutoff tests from interleaving with any other
 //! test that installs a deadline override or flips the global cancellation flag.
@@ -410,18 +416,7 @@ fn repeated_weights_keep_the_earliest_indices() {
 
 #[test]
 fn heavy_invalidity_above_the_cap_matches_reference() {
-    // Invalidate most odd-indexed paths so roughly a third of the fixture is invalid.
-    let mut fixture = paths(150, 61, WeightMode::Random, None);
-    for (i, p) in fixture.iter_mut().enumerate() {
-        if i % 2 == 1 && i % 6 != 1 {
-            p.samples.truncate(10);
-        }
-    }
-    let valid = fixture.iter().filter(|p| p.samples.len() >= 30).count();
-    assert!(
-        valid > MAX_REDUNDANT_PATH_FAN_IN,
-        "fixture must stay above the cap, got {valid} valid"
-    );
+    let fixture = heavy_invalidity_fixture(61);
     assert_same(&fixture, "heavy invalidity");
     assert_same(
         &paths(150, 62, WeightMode::Random, Some(4)),
@@ -524,46 +519,75 @@ fn candidate_ceiling_matches_reference() {
     assert_same(&fixture, "candidate ceiling");
 }
 
+/// Run reference and production under the same simulated-deadline sequence
+/// (`cutoff` live checks, then a passed one) and compare them.
+fn run_cutoff_pair(
+    label: &str,
+    fixture: &[ExistingPathContribution],
+    cutoff: usize,
+    live_deadline: &Option<SystemTime>,
+) -> (RedundantPathScan, RedundantPathScan, usize) {
+    let mut sequence = vec![false; cutoff];
+    sequence.push(true);
+
+    let guard = DeadlineOverrideGuard::with_sequence(sequence.clone());
+    let mut reference_pairs = Vec::new();
+    let reference = reference_detect_observed("target-0", fixture, 1.0, live_deadline, |a, b| {
+        reference_pairs.push((a, b));
+    });
+    drop(guard);
+
+    let guard = DeadlineOverrideGuard::with_sequence(sequence);
+    let mut production_pair_count = 0;
+    let production =
+        detect_redundant_paths_observed("target-0", fixture, 1.0, live_deadline, || {
+            production_pair_count += 1;
+        });
+    drop(guard);
+
+    compare_scans(
+        label,
+        fixture,
+        &reference,
+        &reference_pairs,
+        &production,
+        production_pair_count,
+    );
+    (reference, production, production_pair_count)
+}
+
+/// Heavy invalidity above the cap: 150 paths with most odd-indexed ones
+/// invalidated (every odd index except every 6th+1), so roughly a third are
+/// invalid. Asserts the valid count stays above the fan-in cap.
+fn heavy_invalidity_fixture(seed: u64) -> Vec<ExistingPathContribution> {
+    let mut fixture = paths(150, seed, WeightMode::Random, None);
+    for (i, p) in fixture.iter_mut().enumerate() {
+        if i % 2 == 1 && i % 6 != 1 {
+            p.samples.truncate(10);
+        }
+    }
+    let valid = fixture.iter().filter(|p| p.samples.len() >= 30).count();
+    assert!(
+        valid > MAX_REDUNDANT_PATH_FAN_IN,
+        "fixture must stay above the cap, got {valid} valid"
+    );
+    fixture
+}
+
 #[test]
 #[serial]
 fn simulated_deadline_cutoffs_match_reference() {
-    let fixture = paths(90, 111, WeightMode::Random, None);
     let live_deadline = Some(SystemTime::now() + Duration::from_secs(86_400));
 
-    // (cutoff, expected truncation). The ceiling is checked after the deadline
-    // within each pair, so a cutoff that falls before the ceiling is reached
-    // reports DeadlinePassed with exactly `cutoff` pairs evaluated.
-    let expectations: [(usize, ScanTruncation); 5] = EXPECTED_CUTOFFS;
-
-    for (cutoff, expected_truncation) in expectations {
-        let mut sequence = vec![false; cutoff];
-        sequence.push(true);
-
-        let guard = DeadlineOverrideGuard::with_sequence(sequence.clone());
-        let mut reference_pairs = Vec::new();
-        let reference =
-            reference_detect_observed("target-0", &fixture, 1.0, &live_deadline, |a, b| {
-                reference_pairs.push((a, b));
-            });
-        drop(guard);
-
-        let guard = DeadlineOverrideGuard::with_sequence(sequence);
-        let mut production_pair_count = 0;
-        let production =
-            detect_redundant_paths_observed("target-0", &fixture, 1.0, &live_deadline, || {
-                production_pair_count += 1;
-            });
-        drop(guard);
-
+    // The original random n=90 fixture keeps its literal expectations. The
+    // ceiling is checked after the deadline within each pair, so a cutoff that
+    // falls before the ceiling is reached reports DeadlinePassed with exactly
+    // `cutoff` pairs evaluated.
+    let fixture = paths(90, 111, WeightMode::Random, None);
+    for (cutoff, expected_truncation) in EXPECTED_CUTOFFS {
         let label = format!("cutoff {cutoff}");
-        compare_scans(
-            &label,
-            &fixture,
-            &reference,
-            &reference_pairs,
-            &production,
-            production_pair_count,
-        );
+        let (_, production, production_pair_count) =
+            run_cutoff_pair(&label, &fixture, cutoff, &live_deadline);
         assert_eq!(
             production.truncation,
             Some(expected_truncation),
@@ -571,6 +595,51 @@ fn simulated_deadline_cutoffs_match_reference() {
         );
         if expected_truncation == ScanTruncation::DeadlinePassed {
             assert_eq!(production_pair_count, cutoff, "{label}: pair count");
+        }
+    }
+
+    // Extra fixtures: tied weights, opposite signs, repeated weights, heavy
+    // invalidity, and exactly at / just below the fan-in cap.
+    let extra: [(&str, Vec<ExistingPathContribution>); 6] = [
+        ("tied n=130", paths(130, 112, WeightMode::Tied, None)),
+        (
+            "opposite signs n=130",
+            paths(130, 113, WeightMode::OppositeSigns, None),
+        ),
+        (
+            "repeated 0.5 n=100",
+            paths(100, 114, WeightMode::Repeated(0.5), None),
+        ),
+        ("heavy invalidity", heavy_invalidity_fixture(115)),
+        (
+            "at cap (64 valid)",
+            paths(MAX_REDUNDANT_PATH_FAN_IN, 116, WeightMode::Random, None),
+        ),
+        (
+            "below cap (63 valid)",
+            paths(MAX_REDUNDANT_PATH_FAN_IN - 1, 117, WeightMode::Random, None),
+        ),
+    ];
+    for (name, fixture) in &extra {
+        for cutoff in [0usize, 1, 7, 100, 2015] {
+            let label = format!("{name} cutoff {cutoff}");
+            let (reference, production, production_pair_count) =
+                run_cutoff_pair(&label, fixture, cutoff, &live_deadline);
+            assert_eq!(
+                production.truncation, reference.truncation,
+                "{label}: truncation"
+            );
+            if reference.truncation == Some(ScanTruncation::DeadlinePassed) {
+                assert_eq!(production_pair_count, cutoff, "{label}: pair count");
+            }
+            // Positive control: a tiny cutoff must actually bite.
+            if cutoff <= 1 {
+                assert_eq!(
+                    production.truncation,
+                    Some(ScanTruncation::DeadlinePassed),
+                    "{label}: cutoff must bite"
+                );
+            }
         }
     }
 }
@@ -583,16 +652,30 @@ fn production_pair_visitation_order_matches_reference() {
     let live_deadline = Some(SystemTime::now() + Duration::from_secs(86_400));
     let ceiling_free = MAX_REDUNDANT_PATH_CANDIDATES - 1;
 
-    for (label, seed, mode) in [
-        ("random", 201u64, WeightMode::Random),
-        ("tied", 202u64, WeightMode::Tied),
+    // (label, n, seed, weights, selection must skip paths). With
+    // `invalid_every = Some(7)`, n=75 has exactly 64 valid paths (11 invalid).
+    for (label, n, seed, mode, expect_skipped) in [
+        ("random", 100usize, 201u64, WeightMode::Random, true),
+        ("tied", 100, 202, WeightMode::Tied, true),
+        ("repeated 0.5", 100, 203, WeightMode::Repeated(0.5), true),
+        ("opposite signs", 100, 204, WeightMode::OppositeSigns, true),
+        ("at cap", 75, 205, WeightMode::Random, false),
     ] {
-        let fixture = build_paths(100, seed, mode, Some(7), Some(0));
+        let fixture = build_paths(n, seed, mode, Some(7), Some(0));
 
         // Positive control: survivors must be scattered, not simply `0..64`.
         let (reference_selected, reference_skipped) = reference_select(&fixture);
         let retained = indices(&reference_selected);
-        assert!(reference_skipped > 0, "{label}: selection must skip paths");
+        if expect_skipped {
+            assert!(reference_skipped > 0, "{label}: selection must skip paths");
+        } else {
+            assert_eq!(reference_skipped, 0, "{label}: selection must not skip");
+            assert_eq!(
+                retained.len(),
+                MAX_REDUNDANT_PATH_FAN_IN,
+                "{label}: exactly 64 valid paths expected"
+            );
+        }
         assert_ne!(
             retained,
             (0..MAX_REDUNDANT_PATH_FAN_IN).collect::<Vec<_>>(),

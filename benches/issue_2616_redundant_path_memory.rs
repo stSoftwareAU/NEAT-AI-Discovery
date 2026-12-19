@@ -148,6 +148,12 @@ mod alloc_trace {
         let Some(path) = std::env::var_os("MALLOC_TRACE") else {
             return Traced::Skipped("MALLOC_TRACE is not set".to_string());
         };
+        // A log left by an earlier run must never be reported as fresh counts.
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Traced::Skipped(format!("cannot remove stale trace log: {e}")),
+        }
         op();
         // SAFETY: `mtrace` takes no arguments and only opens the log named by
         // `MALLOC_TRACE`. It is a no-op without the preloaded debug library.
