@@ -314,7 +314,7 @@ fn cap_literal_expected_order() {
 // every f32 sum exact, so correlations do not depend on `HashMap` iteration
 // order and the comparison can be bit for bit.
 const SAMPLES: u32 = 64;
-const QUALIFYING_INPUTS: usize = 22;
+const QUALIFYING_INPUTS: usize = 40;
 const NOISE_INPUTS: usize = 3;
 
 fn rec(uuid: &str, obs_index: u32, activation: f32, error: f32) -> DiscoverRecord {
@@ -361,7 +361,8 @@ fn fan_in_fixture() -> (Vec<String>, Vec<Vec<f32>>, Vec<f32>) {
     let mut acts = Vec::new();
     for i in 0..QUALIFYING_INPUTS + NOISE_INPUTS {
         uuids.push(format!("input-{i:02}"));
-        let amplitude = 4 + i;
+        // Slower growth keeps most of the 40 correlated inputs above the 0.3 threshold (34 qualify, noise amplitude <= 23 against errors in -8..=8).
+        let amplitude = 4 + i / 2;
         let mut series: Vec<f32> = errors
             .iter()
             .map(|&e| {
@@ -431,8 +432,9 @@ fn detect_full_equals_detect_on_reference_top_inputs() {
         .filter(|(_, c)| c.is_finite() && c.abs() >= REFERENCE_THRESHOLD)
         .count();
     assert!(
-        qualifying > MAX_INPUTS_PER_TARGET,
-        "positive control: need more than {MAX_INPUTS_PER_TARGET} qualifying inputs, got {qualifying}"
+        qualifying > 2 * MAX_INPUTS_PER_TARGET,
+        "positive control: need more than {} qualifying inputs to reach the partial path, got {qualifying}",
+        2 * MAX_INPUTS_PER_TARGET
     );
 
     let kept: Vec<String> = reference_rank_input_scores(
