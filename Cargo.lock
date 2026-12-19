@@ -1238,8 +1238,8 @@ dependencies = [
 
 [[package]]
 name = "neat-compact-f32"
-version = "0.46.15"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.46.15#e3c945b267dd0a4eaee3cad9934a42bf74fa5427"
+version = "0.46.16"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.46.16#6ff03a5e19783918338fb4549b153bb8e8e2ea63"
 
 [[package]]
 name = "neat_ai_discovery"
