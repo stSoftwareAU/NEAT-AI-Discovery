@@ -49,7 +49,7 @@ const SCOPE_DIRS: [&str; 2] = ["src/analysis/detection", "src/analysis/neuron"];
 
 /// Total files across both scope directories — also the row count in
 /// `## Files swept`.
-const EXPECTED_FILE_COUNT: usize = 56;
+const EXPECTED_FILE_COUNT: usize = 57;
 
 /// One `<!-- section: … -->` marker per audit sub-issue, in record order.
 const SECTION_NAMES: [&str; 6] = [
