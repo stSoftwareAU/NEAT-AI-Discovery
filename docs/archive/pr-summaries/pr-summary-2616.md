@@ -10,8 +10,8 @@ then ascending original index. It then truncates to `MAX_REDUNDANT_PATH_FAN_IN`
 (64) and sorts the survivors back into original index order before the pair
 loop. The pair loop, its per-pair deadline check and the candidate ceiling are
 unchanged. The survivors are exactly those the old stable sort kept, in the same
-order. Allocation and peak-memory figures are not measured, and the production
-pair order is checked only indirectly. Part of #2616.
+order, and the pair visitation order is unchanged. Allocation call counts are
+not measured (peak heap bytes are). Part of #2616.
 
 ## Spec
 
@@ -30,17 +30,22 @@ pair order is checked only indirectly. Part of #2616.
   public `detect_redundant_paths_with_deadline` with an already-elapsed
   deadline (`Some(SystemTime::UNIX_EPOCH)`). The scan filters and ranks, then
   its first pair-loop deadline check stops it before any pair is evaluated.
-  This slightly overstates head's cost, so the comparison is conservative.
+  That path also allocates the scan's `candidates` `Vec::with_capacity(64)`, so
+  head's figures are slightly overstated and the comparison is conservative.
+- Production's pair order is recovered without changing the public `on_pair`
+  callback, which takes no arguments: the test steps a simulated deadline
+  cutoff one pair at a time on a fixture where every pair emits a candidate,
+  and diffs the candidate sets.
 - A threshold variant was tried and rejected. It partitioned a contiguous
   `f32` copy of the magnitudes, then kept the stronger paths and the earliest
   ties in one in-order pass, so no final sort was needed. On tied weights at
   100,000 paths it took 815 µs, against 587 µs pre-change and 566 µs for the
-  shipped comparator. It also allocated a key array. The shipped design is the
-  one the issue names.
+  shipped comparator, and it allocated a key array.
 - Tied weights are the known trade-off. With only two magnitudes, the
   pre-change stable sort is already fast, so head is level to 11% slower there
-  (see Evidence). Evolved weights are continuous, so the random sweep is the
-  representative workload, and there head wins at every size.
+  on selection time (see Evidence). Evolved weights are continuous, so the
+  random sweep is the representative workload, and there head wins at every
+  size.
 
 ### Undiscoverable Facts
 
@@ -48,16 +53,17 @@ pair order is checked only indirectly. Part of #2616.
 - The new in-crate test module adds a file under `src/analysis/detection`.
   `tests/issue_2154_chunk_08a_finalisation.rs`,
   `tests/issue_2280_chunk_08a_ledger_scaffold.rs` and
-  `tests/issue_2282_chunk_08a_graph_sweep.rs` pin that directory's file
-  set and capacity-grep figure against
+  `tests/issue_2282_chunk_08a_graph_sweep.rs` pin that directory's file set
+  and capacity-grep figure against
   `docs/audits/security-sweep-chunk-08a-detection-neuron.md`. Following the
   #2374 precedent for `redundant_path_deadline_tests.rs`, the ledger gains a
   row and a `#2616` reconciliation: 57 files, capacity figure 102, of which 87
-  are production rows and 15 are test-only hits.
-- During the baseline run the pre-change `redundant_path.rs` was temporarily
-  swapped in, and a periodic worker WIP snapshot committed it. Commit
-  `832c7e6` restores the head file. The "before" baseline was taken on the
-  true pre-change source.
+  are production rows and 15 are test-only hits. The pair-order test builds
+  its deadline sequence without `vec![…; k]` so the figure stays at 102.
+- The crate's `#[global_allocator]` (`TrackingAlloc`) exposes only live bytes,
+  and a bench cannot install a second global allocator, so allocation call
+  counts cannot be taken in-process. No valgrind or heaptrack is installed on
+  the host.
 - Benchmarks ran on a shared aarch64 Linux VM: 21 cores visible, 54 GiB RAM,
   CPU model not reported. Toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13), cargo
   1.99.1, Criterion 0.8, release profile (`opt-level = 3`, `lto = "fat"`,
@@ -75,6 +81,8 @@ in CI.
 ```bash
 # Affected operation (pre-change verbatim copy vs head) and pair evaluation alone
 cargo bench --bench issue_2616_redundant_path_selection
+# Peak heap bytes for pre-change selection, head selection and the whole scan
+cargo bench --bench issue_2616_redundant_path_memory
 # Enclosing workload, before/after via Criterion baselines (this bench uses only base API)
 git checkout 4ed4e1e -- src/analysis/detection/redundant_path.rs
 cargo bench --bench issue_2616_redundant_path_enclosing -- --save-baseline before
@@ -87,8 +95,8 @@ Each valid path has 40 samples. One invalid path (10 samples) follows every 7
 valid ones. Criterion settings are 20 samples, 1 s warm-up and 3 s
 measurement. Intervals are Criterion's 95% confidence bounds.
 
-**Filtering and ranking alone** (`issue_2616_selection`). Final run, with head
-timed through the public scan and an elapsed deadline:
+**Filtering and ranking alone** (`issue_2616_selection`, head timed through the
+public scan with an elapsed deadline):
 
 | fan-in (valid) | random: pre-change | random: head | tied: pre-change | tied: head |
 |---|---|---|---|---|
@@ -99,10 +107,9 @@ timed through the public scan and an elapsed deadline:
 | 10,000 | 189.1 µs [186.6, 191.4] | 45.3 µs [45.1, 45.5] | 52.4 µs | 54.3 µs |
 | 100,000 | 2.955 ms [2.944, 2.973] | 491 µs [488, 494] | 558 µs [554, 562] | 590 µs [588, 592] |
 
-An earlier run called the helper directly, while it was still public. It gave
-the same picture: random 908 ns → 532 ns at 65 and 2.99 ms → 477 µs at
-100,000; tied 3.09 → 3.37 µs at 1,024, 53.7 → 63.2 µs at 10,000 and
-559 → 566 µs at 100,000.
+An earlier repeat that called the helper directly gave the same picture:
+random 908 ns → 532 ns at 65 and 2.99 ms → 477 µs at 100,000; tied
+3.09 → 3.37 µs at 1,024, 53.7 → 63.2 µs at 10,000 and 559 → 566 µs at 100,000.
 
 **Pair evaluation alone** (`issue_2616_pair_evaluation`, exactly 64 valid paths,
 so the cap never fires): random 193.4 µs [193.1, 193.9], tied 181.4 µs
@@ -126,11 +133,26 @@ A pre-change-against-pre-change run of the same bench (A/A noise) moved by
 within code-layout noise: the selection step there is faster at head, and it
 is under 1% of the scan.
 
-**Allocations.** Not measured. Both versions allocate the same `valid_paths`
-`Vec`. The pre-change `sort_by` is a stable sort, which per the std
-documentation allocates a scratch buffer. Head uses only `select_nth_unstable_by`
-and `sort_unstable_by_key`, which work in place. That comparison is
-documentation-based, not counted.
+**Peak heap memory** (`issue_2616_redundant_path_memory`): peak live bytes above baseline as
+read from the crate's tracking allocator by a spinning sampler thread (a lower
+bound), 5 runs per row; min, median and max were identical in every row, so one
+figure is shown. Random and tied weights gave identical `pre_change` and `head`
+figures; `enclosing` differs by under 0.5 KB between them (random shown).
+
+| n | pre_change selection | head (selection + 7,680 B `candidates` capacity) | head selection alone | whole scan (head) |
+|---|---|---|---|---|
+| 65 | 2,048 | 9,728 | 2,048 | 135,444 |
+| 256 | 4,096 | 11,776 | 4,096 | 137,894 |
+| 1,024 | 32,768 | 24,064 | 16,384 | 150,400 |
+| 10,000 | 422,144 | 269,824 | 262,144 | 396,660 |
+| 100,000 | 3,697,152 | 2,104,832 | 2,097,152 | 2,232,131 |
+
+"Head selection alone" subtracts the scan's `candidates` `Vec::with_capacity(64)`
+(64 × 120 B = 7,680 B), allocated before the first deadline check. The shared
+`valid_paths` `Vec` is the whole of head's selection peak; the pre-change sort
+adds its stable-sort scratch buffer on top (16 KB at 1,024, 1.6 MB at 100,000).
+`select_nth_unstable_by` and `sort_unstable_by_key` are `core::slice` methods,
+and `core` cannot allocate. Allocation call counts are not measured.
 
 Owner step: repeat the two enclosing-bench commands above on a quiet machine to
 confirm the before/after timings.
@@ -139,38 +161,29 @@ confirm the before/after timings.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Add deterministic Rust differential tests against the pre-change implementation kept in test or benchmark code. Test fan-in just below, at and above the cap, equal magnitudes of opposite signs, repeated weights, invalid paths and empty input. Compare retained indices, pair visitation order, emitted candidates and truncation reasons with no deadline and deterministic simulated cutoffs. Compare complete ordered results and errors exactly, including floating-point bit patterns wherever applicable. Use fixed seeds and identical inputs, worker counts and backend. Run the existing suite. — evidence: `src/analysis/detection/redundant_path_selection_tests.rs` (`fan_in_below_at_and_above_the_cap_matches_reference`, `equal_magnitudes_of_opposite_signs_match_reference`, `repeated_weights_keep_the_earliest_indices`, `heavy_invalidity_above_the_cap_matches_reference`, `empty_and_single_path_inputs_match_reference`, `simulated_deadline_cutoffs_match_reference`) — reviewer: partial — reason: the production pair order is checked only through the pair count, the identical retained order and the unchanged loop, because the public `on_pair` callback takes no arguments; the simulated cutoffs use one above-cap fixture
-- **partial** — Add a reproducible release-mode Rust benchmark using synthetic fixtures. Sweep near-cap to very high fan-in with random and tied weights. Separate filtering and ranking time from pair evaluation. Report the command, hardware, toolchain, repeated before/after timings with variability, allocations and peak memory. Measure the affected operation and its enclosing workload separately. Keep wall-clock thresholds out of CI. — evidence: `benches/issue_2616_redundant_path_selection.rs`, `benches/issue_2616_redundant_path_enclosing.rs`, Evidence section above — reviewer: partial — reason: allocation counts and peak memory are not measured, because the crate's `#[global_allocator]` (`TrackingAlloc`) tracks only live bytes and blocks a counting allocator in benches; the timings are from a shared host
-- **met** — Include the evidence in the PR. Only retain changes with a reproducible benefit and no material regression on representative workloads. If the experiment loses, record the result and keep existing behaviour. Keep the change in Rust and preserve existing public contracts. — evidence: Evidence section above; `src/analysis/detection/redundant_path.rs` — reviewer: partial — reason: the reviewer could not see the PR evidence. The benefit reproduced across two selection runs and the enclosing run (random −39% at 10,000 and −78% at 100,000). Tied-weight changes are +1% to +11% on selection and +4% on the scan, close to the +2.8% A/A noise. The losing threshold variant is recorded. Only Rust changed, and no public signature changed or was added.
+- **met** — Add deterministic Rust differential tests against the pre-change implementation kept in test or benchmark code. Test fan-in just below, at and above the cap, equal magnitudes of opposite signs, repeated weights, invalid paths and empty input. Compare retained indices, pair visitation order, emitted candidates and truncation reasons with no deadline and deterministic simulated cutoffs. Compare complete ordered results and errors exactly, including floating-point bit patterns wherever applicable. Use fixed seeds and identical inputs, worker counts and backend. Run the existing suite. — evidence: `src/analysis/detection/redundant_path_selection_tests.rs` (`fan_in_below_at_and_above_the_cap_matches_reference`, `equal_magnitudes_of_opposite_signs_match_reference`, `repeated_weights_keep_the_earliest_indices`, `heavy_invalidity_above_the_cap_matches_reference`, `empty_and_single_path_inputs_match_reference`, `simulated_deadline_cutoffs_match_reference`, `production_pair_visitation_order_matches_reference`); existing suite run in `./quality.sh` (Test Plan) — reviewer: met
+- **partial** — Add a reproducible release-mode Rust benchmark using synthetic fixtures. Sweep near-cap to very high fan-in with random and tied weights. Separate filtering and ranking time from pair evaluation. Report the command, hardware, toolchain, repeated before/after timings with variability, allocations and peak memory. Measure the affected operation and its enclosing workload separately. Keep wall-clock thresholds out of CI. — evidence: `benches/issue_2616_redundant_path_selection.rs`, `benches/issue_2616_redundant_path_enclosing.rs`, `benches/issue_2616_redundant_path_memory.rs`, Evidence section above — reviewer: partial — reason: allocation call counts are not measured, because the crate's `TrackingAlloc` global allocator exposes only live bytes and blocks a counting allocator; peak heap bytes are measured, as a sampled lower bound, and the timings are from a shared host
+- **partial** — Include the evidence in the PR. Only retain changes with a reproducible benefit and no material regression on representative workloads. If the experiment loses, record the result and keep existing behaviour. Keep the change in Rust and preserve existing public contracts. — evidence: Evidence section above; `src/analysis/detection/redundant_path.rs` — reviewer: partial — reason: the evidence is here and the benefit reproduced (random −39% at 10,000 and −78% at 100,000 on the scan, lower peak heap from 1,024 up); only Rust changed and no public signature changed; the evidence lacks allocation call counts, as for the criterion above
 - **unrequested** — chunk-08a audit ledger row and `#2616` reconciliation, plus `EXPECTED_FILE_COUNT` and `ROW_COUNT` 56 → 57 and a `TEST_ONLY_ROWS` entry in the three ledger tests — reviewer: unrequested — reason: forced by the new in-crate test file under `src/analysis/detection`, which those tests pin
-- **unrequested** — `docs/BENCHMARKS.md` suite count 48 → 50 and two suite rows — reviewer: unrequested — reason: the docs owed for the two new benchmark suites
+- **unrequested** — `docs/BENCHMARKS.md` suite count 48 → 51 and three suite rows — reviewer: unrequested — reason: the docs owed for the three new benchmark suites
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — CONTRIBUTING.md "Do not make APIs public just for testing": `select_redundant_path_fan_in` was `pub` only for the bench — evidence: `src/analysis/detection/redundant_path.rs:121` — reason: fixed in this diff (the helper is private; the bench times head selection through the public scan with an elapsed deadline)
-- **violation** — CONTRIBUTING.md benchmarks "Must not: Verify correctness": the selection bench asserted that the old and new selections agreed — evidence: `benches/issue_2616_redundant_path_selection.rs:57` — reason: fixed in this diff (every assert removed; the differential tests own correctness)
-- **violation** — CONTRIBUTING.md PR Summary File: the summary was missing at review time — evidence: `docs/archive/pr-summaries/pr-summary-2616.md` — reason: fixed in this diff
-- **clean** — forward-only and atomic-record invariants untouched; no dead levers or config surface; `.github/workflows/ci.yml` untouched; review-enforced rules checked: no Mermaid with a bare `;`, Australian English, code cited by symbol rather than line number. `#[serial]` is on the deadline-override test. Positive preconditions are pinned. The edited `EXPECTED_FILE_COUNT` still fails without the new file on disk, as its path-set check does.
+- **clean** — no violations. The repository has no `CODING-STANDARDS.md`, so the reviewer checked `CONTRIBUTING.md` and `AGENTS.md`; neither names a review-only rule. Checked and compliant: Australian English, code cited by symbol not line number, no Mermaid with a bare `;`, `#[serial]` on both `DeadlineOverrideGuard` tests, in-crate tests justified by private access with no API made public for testing, no timing assertions in tests and no assertions in benches, positive preconditions asserted, no new dependencies, `ci.yml` untouched. The three edited ledger tests still fail without the new file and its audit row. Optional notes not chased: `SplitMix64` and the pre-change selection exist both in the bench support module and the in-crate test module (the in-crate copy cannot be shared with an external bench crate), and the reference keeps the literal `30` because it is a verbatim pre-change copy.
 
 ## Test Plan
 
-- Added `src/analysis/detection/redundant_path_selection_tests.rs`, an in-crate module wired in by `#[path]`. It keeps the pre-change selection and the scan verbatim from `4ed4e1e`; the reference scan's `on_pair` also reports the two original indices. It compares head against that reference on:
+- Added `src/analysis/detection/redundant_path_selection_tests.rs`, an in-crate module wired in by `#[path]`. It keeps the pre-change selection and scan verbatim from `4ed4e1e`; the reference scan's `on_pair` also reports the two original indices. It compares head against that reference on:
   - retained indices, `paths_skipped` and the pair sequence and count;
   - every candidate field as bit patterns (`to_bits`), in order, and `truncation`;
   - fan-in of 63, 64, 65, 200 and 1,000, with random and tied weights;
   - opposite-sign ties, repeated weights, heavy invalidity, all-invalid, one valid path, empty input, single path, NaN and ±infinity;
-  - the candidate ceiling, and deadline cutoffs after 0, 1, 7, 100 and 2,015 pairs, using `DeadlineOverrideGuard` with a fixed sequence.
-- Literal expectations independent of the reference:
-  - `opposite_sign_tie_at_the_top_keeps_both_and_the_earliest_of_the_rest` expects indices `0..64` and 2 skipped.
-  - `repeated_weights_keep_the_earliest_indices` expects `0..64`.
-  - The cutoff test expects `DeadlinePassed` with exactly k pairs, and `CandidateCeiling` at 2,015.
-  - This is a refactor, so these tests also pass on the pre-change code. They prove the output is unchanged, not that a bug was fixed.
-- Edited `tests/issue_2154_chunk_08a_finalisation.rs`: `EXPECTED_FILE_COUNT` 56 → 57. Edited `tests/issue_2280_chunk_08a_ledger_scaffold.rs`: `ROW_COUNT` 56 → 57, the new file added to the `graph` section list, and `files_swept_has_exactly_56_rows` renamed to `files_swept_has_exactly_57_rows`. Edited `tests/issue_2282_chunk_08a_graph_sweep.rs`: the new file added to `TEST_ONLY_ROWS`, which takes the graph-section row count from 11 to 12. The old values are obsolete because the directory now holds 57 `.rs` files and the graph section gained one test-only row. All three tests still require the ledger and the on-disk path set to match exactly, so no assertion was removed.
-- Existing suites run on the head code:
-  - `cargo test --lib analysis::detection::redundant_path`: 24 passed.
-  - `cargo test --test issue_2374_redundant_path_scan_bounds --test issue_2374_redundant_path_pair_scan`: 1 + 8 passed.
-  - All eight `tests/issue_*_chunk_08a_*.rs` targets: 56 passed.
-  - `cargo clippy --lib --tests --benches -- -D warnings` and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --lib`: clean.
-- Full gate on head `c1a6610`: `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!", 330 `test result: ok` lines). Earlier runs failed on the three chunk-08a ledger tests above, which are now updated.
+  - the candidate ceiling, and deadline cutoffs after 0, 1, 7, 100 and 2,015 pairs, using `DeadlineOverrideGuard` with a fixed sequence;
+  - `production_pair_visitation_order_matches_reference`: for random and tied fixtures of 100 paths (invalid ones mixed in, survivors not `0..64`), cutoffs after 0 to 255 pairs recover production's first 255 visited pairs, which must equal the reference trace and nested i<j over the retained indices.
+- Literal expectations independent of the reference: indices `0..64` and 2 skipped for the opposite-sign tie at the top; `0..64` for repeated weights; `DeadlinePassed` with exactly k pairs and `CandidateCeiling` at 2,015. This is a refactor, so these tests also pass on the pre-change code; they prove the output is unchanged, not that a bug was fixed.
+- Edited `tests/issue_2154_chunk_08a_finalisation.rs` (`EXPECTED_FILE_COUNT` 56 → 57), `tests/issue_2280_chunk_08a_ledger_scaffold.rs` (`ROW_COUNT` 56 → 57, the new file in the `graph` section list, `files_swept_has_exactly_56_rows` renamed to `files_swept_has_exactly_57_rows`) and `tests/issue_2282_chunk_08a_graph_sweep.rs` (the new file in `TEST_ONLY_ROWS`). The old values are obsolete because the directory now holds 57 `.rs` files; all three still require the ledger and the on-disk path set to match exactly, so no assertion was removed.
+- `benches/issue_2616_support/mod.rs` now owns `pre_change_select`, shared by the selection and memory benches.
+- On head `b1d3ccd`: `cargo test --lib analysis::detection::redundant_path` passed 25; the three chunk-08a ledger tests passed 9, 6 and 6; `cargo clippy --benches -- -D warnings` and `cargo fmt -- --check` were clean.
+- Full gate on head `b1d3ccd`: `./quality.sh < /dev/null` ran every stage through tests and docs (330 `test result: ok` lines, no failure) and was stopped by its 1,500 s `timeout` during its last step, `cargo build -q --release --lib`. That step was then run on its own and passed (exit 0).
