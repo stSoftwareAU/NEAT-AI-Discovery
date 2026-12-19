@@ -14,6 +14,10 @@
 //! vary. Fixtures come from a fixed-seed `SplitMix64` generator, so every run is
 //! deterministic.
 //!
+//! Production's exact pair visitation order is recovered by
+//! `production_pair_visitation_order_matches_reference`, which steps a simulated
+//! deadline cutoff one pair at a time and diffs the emitted candidate sets.
+//!
 //! `#[serial]` keeps the simulated-cutoff tests from interleaving with any other
 //! test that installs a deadline override or flips the global cancellation flag.
 
@@ -568,6 +572,109 @@ fn simulated_deadline_cutoffs_match_reference() {
         if expected_truncation == ScanTruncation::DeadlinePassed {
             assert_eq!(production_pair_count, cutoff, "{label}: pair count");
         }
+    }
+}
+
+#[test]
+#[serial]
+fn production_pair_visitation_order_matches_reference() {
+    use std::collections::BTreeSet;
+
+    let live_deadline = Some(SystemTime::now() + Duration::from_secs(86_400));
+    let ceiling_free = MAX_REDUNDANT_PATH_CANDIDATES - 1;
+
+    for (label, seed, mode) in [
+        ("random", 201u64, WeightMode::Random),
+        ("tied", 202u64, WeightMode::Tied),
+    ] {
+        let fixture = build_paths(100, seed, mode, Some(7), Some(0));
+
+        // Positive control: survivors must be scattered, not simply `0..64`.
+        let (reference_selected, reference_skipped) = reference_select(&fixture);
+        let retained = indices(&reference_selected);
+        assert!(reference_skipped > 0, "{label}: selection must skip paths");
+        assert_ne!(
+            retained,
+            (0..MAX_REDUNDANT_PATH_FAN_IN).collect::<Vec<_>>(),
+            "{label}: retained indices must not be the first 64"
+        );
+
+        let index_of = |uuid: &str| -> usize {
+            uuid.strip_prefix("source-")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or_else(|| panic!("{label}: unexpected uuid {uuid}"))
+        };
+
+        // Recover production's k-th visited pair from the set difference between
+        // cutoff k and cutoff k - 1 (candidates are sorted, so order is lost).
+        let mut production_sequence: Vec<(usize, usize)> = Vec::new();
+        let mut previous: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for k in 0..=ceiling_free {
+            let mut sequence = vec![false; k];
+            sequence.push(true);
+            let guard = DeadlineOverrideGuard::with_sequence(sequence);
+            let mut count = 0usize;
+            let scan =
+                detect_redundant_paths_observed("target-0", &fixture, 1.0, &live_deadline, || {
+                    count += 1;
+                });
+            drop(guard);
+
+            assert_eq!(
+                scan.truncation,
+                Some(ScanTruncation::DeadlinePassed),
+                "{label} k={k}: truncation"
+            );
+            assert_eq!(count, k, "{label} k={k}: pair count");
+            assert_eq!(
+                scan.candidates.len(),
+                k,
+                "{label} k={k}: every visited pair must emit a candidate"
+            );
+
+            let current: BTreeSet<(usize, usize)> = scan
+                .candidates
+                .iter()
+                .map(|c| {
+                    let a = index_of(&c.keep_source_uuid);
+                    let b = index_of(&c.prune_source_uuid);
+                    (a.min(b), a.max(b))
+                })
+                .collect();
+            assert_eq!(current.len(), k, "{label} k={k}: duplicate pairs");
+            if k > 0 {
+                let added: Vec<_> = current.difference(&previous).copied().collect();
+                assert_eq!(
+                    added.len(),
+                    1,
+                    "{label} k={k}: exactly one new pair expected"
+                );
+                assert!(
+                    previous.is_subset(&current),
+                    "{label} k={k}: earlier pairs must persist"
+                );
+                production_sequence.push(added[0]);
+            }
+            previous = current;
+        }
+        assert_eq!(production_sequence.len(), ceiling_free);
+
+        let mut reference_pairs = Vec::new();
+        reference_detect_observed("target-0", &fixture, 1.0, &None, |a, b| {
+            reference_pairs.push((a, b));
+        });
+        reference_pairs.truncate(ceiling_free);
+        assert_eq!(
+            production_sequence, reference_pairs,
+            "{label}: production order differs from the reference scan trace"
+        );
+
+        let mut expected = nested_pairs(&retained);
+        expected.truncate(ceiling_free);
+        assert_eq!(
+            production_sequence, expected,
+            "{label}: production order differs from nested i<j over retained indices"
+        );
     }
 }
 

@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime};
 
 #[path = "issue_2616_support/mod.rs"]
 mod support;
-use support::{Weights, paths};
+use support::{Weights, paths, pre_change_select};
 
 const SEED: u64 = 0x2616_2616_2616_2616;
 
@@ -31,23 +31,6 @@ const SEED: u64 = 0x2616_2616_2616_2616;
 /// `head` therefore also times one clock read and the early return, which
 /// slightly overstates its cost, so the comparison is conservative.
 const ELAPSED: Option<SystemTime> = Some(SystemTime::UNIX_EPOCH);
-
-fn pre_change_select(
-    paths: &[ExistingPathContribution],
-) -> (Vec<(usize, &ExistingPathContribution)>, usize) {
-    let mut valid: Vec<(usize, &ExistingPathContribution)> = paths
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.samples.len() >= 30)
-        .collect();
-    let paths_skipped = valid.len().saturating_sub(MAX_REDUNDANT_PATH_FAN_IN);
-    if paths_skipped > 0 {
-        valid.sort_by(|(_, a), (_, b)| b.existing_weight.abs().total_cmp(&a.existing_weight.abs()));
-        valid.truncate(MAX_REDUNDANT_PATH_FAN_IN);
-        valid.sort_by_key(|(i, _)| *i);
-    }
-    (valid, paths_skipped)
-}
 
 fn bench_selection(c: &mut Criterion) {
     let mut group = c.benchmark_group("issue_2616_selection");

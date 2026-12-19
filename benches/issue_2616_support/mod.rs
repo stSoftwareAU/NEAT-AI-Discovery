@@ -3,7 +3,9 @@
 //! Uses only API that exists on the pre-change base so every bench including it
 //! compiles against both the old and new source.
 
-use neat_ai_discovery::analysis::detection::redundant_path::ExistingPathContribution;
+use neat_ai_discovery::analysis::detection::redundant_path::{
+    ExistingPathContribution, MAX_REDUNDANT_PATH_FAN_IN,
+};
 use neat_ai_discovery::analysis::samples::HelpfulSample;
 
 /// Weight distribution of the fixture.
@@ -87,4 +89,25 @@ pub fn paths(n_valid: usize, weights: Weights, seed: u64) -> Vec<ExistingPathCon
         }
     }
     out
+}
+
+/// The pre-change fan-in selection (full stable sort), copied verbatim from
+/// base commit 4ed4e1e for before/after comparison.
+// The enclosing bench includes this module but does not call this function.
+#[allow(dead_code)]
+pub fn pre_change_select(
+    paths: &[ExistingPathContribution],
+) -> (Vec<(usize, &ExistingPathContribution)>, usize) {
+    let mut valid: Vec<(usize, &ExistingPathContribution)> = paths
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.samples.len() >= 30)
+        .collect();
+    let paths_skipped = valid.len().saturating_sub(MAX_REDUNDANT_PATH_FAN_IN);
+    if paths_skipped > 0 {
+        valid.sort_by(|(_, a), (_, b)| b.existing_weight.abs().total_cmp(&a.existing_weight.abs()));
+        valid.truncate(MAX_REDUNDANT_PATH_FAN_IN);
+        valid.sort_by_key(|(i, _)| *i);
+    }
+    (valid, paths_skipped)
 }

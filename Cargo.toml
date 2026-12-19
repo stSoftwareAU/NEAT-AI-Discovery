@@ -90,6 +90,10 @@ name = "issue_2616_redundant_path_enclosing"
 harness = false
 
 [[bench]]
+name = "issue_2616_redundant_path_memory"
+harness = false
+
+[[bench]]
 name = "topology_scan"
 harness = false
 
