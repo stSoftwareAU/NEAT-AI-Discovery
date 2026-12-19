@@ -351,9 +351,9 @@ dependencies = [
 
 [[package]]
 name = "brotli"
-version = "9.1.5"
+version = "9.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
+checksum = "3f0a0059e8bade81e72d4f7f1c4a13f23b8463f325e2c847b0eb144fd795d8d2"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -1075,12 +1075,12 @@ dependencies = [
 
 [[package]]
 name = "neat-compact-f32"
-version = "0.46.3"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.46.3#992b2aa49984d301048d573f707e146fe32bb499"
+version = "0.46.13"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.46.13#0742ac0415223bada267ce8d5db349359da88d3c"
 
 [[package]]
 name = "neat_ai_discovery"
-version = "0.74.383"
+version = "0.74.384"
 dependencies = [
  "anyhow",
  "arrow",
