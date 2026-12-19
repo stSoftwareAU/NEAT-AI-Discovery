@@ -5,7 +5,7 @@ performance regressions using Criterion.
 
 ## 🔍 Overview
 
-The project includes 48 Criterion benchmark suites in `benches/`. The
+The project includes 50 Criterion benchmark suites in `benches/`. The
 `benchmark_compare.sh` script automates baseline saving and regression
 detection by leveraging Criterion's built-in comparison features.
 
@@ -140,6 +140,8 @@ The following suites are defined in `Cargo.toml`:
 | `impact_uuid_cloning` | UUID string cloning in focus/impact hot loops |
 | `input_uuid_precompute` | Input-neuron UUID construction on the recording hot path (Issue #1368) |
 | `issue_2379_synapse_rescans` | Observation-utilisation and dominant-input detection, synapse rescan cost as creature size grows (Issue #2379) |
+| `issue_2616_redundant_path_selection` | Redundant-path fan-in selection (pre-change full sort vs partial selection) and pair evaluation, separated (Issue #2616) |
+| `issue_2616_redundant_path_enclosing` | Whole redundant-path scan as fan-in grows; base-compatible API for before/after baselines (Issue #2616) |
 | `memory_streaming` | Memory streaming performance |
 | `module_tiering_dispatch` | Creature-scale module tiering during discovery dispatch (Issue #1547) |
 | `neuron_interning` | Neuron UUID interning |

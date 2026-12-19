@@ -82,6 +82,14 @@ name = "issue_2379_synapse_rescans"
 harness = false
 
 [[bench]]
+name = "issue_2616_redundant_path_selection"
+harness = false
+
+[[bench]]
+name = "issue_2616_redundant_path_enclosing"
+harness = false
+
+[[bench]]
 name = "topology_scan"
 harness = false
 
