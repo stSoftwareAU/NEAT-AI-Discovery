@@ -37,6 +37,7 @@ use crate::analysis::detection::helpers::{existing_neuron_uuids, first_free_neur
 use crate::analysis::detection::stats::pearson_correlation;
 use crate::analysis::quantised_error::is_quantised_zero_one;
 use crate::analysis::utils::deadline_passed;
+use crate::analysis::utils::top_k::select_top_k_by;
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
 use std::time::SystemTime;
@@ -54,7 +55,7 @@ const MAX_INPUT_MUTUAL_CORRELATION: f32 = 0.8;
 const MIN_COMBINED_BENEFIT_RATIO: f32 = 1.05;
 
 /// Maximum fan-in candidates returned per analysis run.
-const MAX_FAN_IN_CANDIDATES: usize = 30;
+pub const MAX_FAN_IN_CANDIDATES: usize = 30;
 
 /// Maximum number of input contributors to evaluate per target.
 pub const MAX_INPUTS_PER_TARGET: usize = 15;
@@ -245,34 +246,37 @@ pub fn detect_fan_in_candidates(
         }
     }
 
-    // Sort by estimated improvement (best first), ties on (target, inputs) so
-    // exact ties never fall to caller order (Issue #2181), then truncate.
-    candidates.sort_by(|a, b| {
-        b.estimated_improvement
-            .total_cmp(&a.estimated_improvement)
-            .then_with(|| a.target_uuid.cmp(&b.target_uuid))
-            .then_with(|| a.input_uuids.cmp(&b.input_uuids))
-    });
-    candidates.truncate(MAX_FAN_IN_CANDIDATES);
-
-    candidates
+    cap_fan_in_candidates(candidates)
 }
 
 /// Admit and rank one target's scored inputs: `(input_uuid, corr, payload)`.
 ///
 /// Drops every input whose correlation with the target error is non-finite or
-/// weaker than `INPUT_ERROR_CORRELATION_THRESHOLD`, sorts the rest by
-/// descending `|corr|` (ties broken on the input UUID), and keeps the top
-/// [`MAX_INPUTS_PER_TARGET`] (Issue #2181).
+/// weaker than `INPUT_ERROR_CORRELATION_THRESHOLD`, then selects the top
+/// [`MAX_INPUTS_PER_TARGET`] by descending `|corr|` (ties broken on the input
+/// UUID, then on input position) without sorting the rest (Issues #2181, #2614).
 #[must_use]
 pub fn rank_input_scores<T>(mut input_scores: Vec<(&str, f32, T)>) -> Vec<(&str, f32, T)> {
     // NaN loses `<`, and `total_cmp` alone would rank a NaN `.abs()` above `+inf`,
     // so the finite-value filter is the load-bearing half.
     input_scores
         .retain(|(_, corr, _)| corr.is_finite() && corr.abs() >= INPUT_ERROR_CORRELATION_THRESHOLD);
-    input_scores.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()).then_with(|| a.0.cmp(b.0)));
-    input_scores.truncate(MAX_INPUTS_PER_TARGET);
-    input_scores
+    select_top_k_by(input_scores, MAX_INPUTS_PER_TARGET, |a, b| {
+        b.1.abs().total_cmp(&a.1.abs()).then_with(|| a.0.cmp(b.0))
+    })
+}
+
+/// Keep the best [`MAX_FAN_IN_CANDIDATES`] candidates, best first: descending
+/// estimated improvement, ties on target UUID then input UUIDs so exact ties
+/// never fall to caller order (Issue #2181), then on position (Issue #2614).
+#[must_use]
+pub fn cap_fan_in_candidates(candidates: Vec<FanInCandidate>) -> Vec<FanInCandidate> {
+    select_top_k_by(candidates, MAX_FAN_IN_CANDIDATES, |a, b| {
+        b.estimated_improvement
+            .total_cmp(&a.estimated_improvement)
+            .then_with(|| a.target_uuid.cmp(&b.target_uuid))
+            .then_with(|| a.input_uuids.cmp(&b.input_uuids))
+    })
 }
 
 /// Evaluate a pair of inputs for a fan-in candidate targeting a specific neuron.
