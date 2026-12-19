@@ -8,9 +8,12 @@ gave `1e6`. `src/analysis/activation/simulation.rs::has_sufficient_output_varian
 samples with `output.is_finite()`, so it counted these values as real outputs.
 
 **After:** NEAT-AI-core#1045 fixed both arms in core: an infinite pre-activation saturates at the
-arm's own bound with the input's sign, and NaN stays NaN. Discovery's pin, `v0.47.1`, already
-contains that fix (`v0.47.1` is 5 commits ahead of and 0 behind #1045's merge commit `6ff03a5`,
-checked with the GitHub compare API), so no pin bump was needed. This PR adds Discovery tests that
+arm's own bound with the input's sign, and NaN stays NaN. Discovery already pinned `v0.47.1`,
+which contains that fix (`v0.47.1` is 5 commits ahead of and 0 behind #1045's merge commit `6ff03a5`,
+checked with the GitHub compare API), so this PR did not need to bump the pin. CI's "Sync canonical
+scripts and checked family dependencies" job then moved the pin to `v0.47.2` on this branch.
+`v0.47.2` is 7 commits ahead of and 0 behind `6ff03a5`, and it changes no squash code since
+`v0.47.1` (its 2 extra commits touch docs, scripts and lockfiles only). This PR adds Discovery tests that
 pin the behaviour through Discovery's own call paths. No local formula is re-added and no
 production code changes.
 
@@ -44,7 +47,7 @@ Red first: with `neat-compact-f32` pinned locally to `v0.46.15` (the core releas
 | `nan_pre_activation_sample_is_dropped_and_infinite_ones_are_kept` | NaN samples were counted, for SOFTSIGN and, with only SQUARE in the loop, for SQUARE too |
 | `square_saturates_an_infinite_pre_activation_at_its_ceiling` | passed: `SQUARE(±inf) = 1e6` was already right, kept as a guard |
 
-All 5 pass at `v0.47.1`. The pin was restored after the red run.
+All 5 pass at `v0.47.1` and at `v0.47.2`. The pin was restored after the red run.
 
 Mutation check of the Discovery side, on `v0.47.1`. Each mutation of
 `has_sufficient_output_variance` was applied alone and then reverted:
@@ -70,7 +73,13 @@ too, because the old wrong value `-0.98999995` happens to be right for `-inf`. T
 - Version bumped 0.74.385 → 0.74.386, with `fuzz/Cargo.lock` synced.
 - `cargo +1.99.0 fmt --all -- --check`, `clippy --all-targets --all-features -- -D warnings` and
   `check --all-targets --all-features`: clean.
-- `cargo +1.99.0 test --test activation issue_2618`: 5 passed.
+- `cargo +1.99.0 test --lib --all-features`: 1896 passed. Every test target was then run alone with
+  `--all-features` (the disk here could not hold all test binaries at once): 327 of 329 targets
+  passed, including `--test activation` with 134 passed, also on `v0.47.2`. The other two,
+  `issue_2055_runlib_cargo_home_path` and `issue_2072_canonical_runlib`, fail here with
+  `rm: command not found` from this sandbox's `rm` wrapper inside the tests' stubbed `PATH`. This PR
+  changes no shell script.
+- `RUSTDOCFLAGS="-D warnings" cargo +1.99.0 doc --no-deps` and `build --release --lib`: clean.
 - `./quality.sh` stops at `cargo deny check` in this environment because `cargo-deny` is not
   installed. Untouched Develop stops at the same step. The steps before it passed, and the cargo
   steps after it were run by hand as listed above. CI runs `cargo deny`.
