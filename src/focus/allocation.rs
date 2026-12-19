@@ -5,6 +5,7 @@
 
 use super::layers::{NeuronInfo, NeuronLayer};
 use crate::CreatureJson;
+use crate::analysis::utils::top_k::select_top_k_by;
 
 use std::collections::{HashMap, HashSet};
 
@@ -112,6 +113,11 @@ fn allocate_focus_budget(
     }
 }
 
+/// Order scored neurons by descending score, ties on UUID.
+fn by_score_then_uuid(a: &(&NeuronInfo, f32), b: &(&NeuronInfo, f32)) -> std::cmp::Ordering {
+    b.1.total_cmp(&a.1).then_with(|| a.0.uuid.cmp(&b.0.uuid))
+}
+
 /// Select focus neurons hierarchically, ensuring coverage across all network layers.
 ///
 /// This function implements hierarchical focus selection for large creatures,
@@ -159,18 +165,15 @@ pub fn hierarchical_focus_selection(
             continue;
         }
 
-        // Sort neurons in this layer by score (descending)
-        let mut layer_neurons: Vec<(&NeuronInfo, f32)> = layer
+        // Only the allocation is selected and sorted (Issue #2614)
+        let layer_neurons: Vec<(&NeuronInfo, f32)> = layer
             .neurons
             .iter()
             .map(|n| (n, scores.get(&n.uuid).copied().unwrap_or(0.0)))
             .collect();
 
-        layer_neurons.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.uuid.cmp(&b.0.uuid)));
-
-        // Select top neurons from this layer
         let to_select = allocation.min(layer_neurons.len());
-        for (neuron, _score) in layer_neurons.into_iter().take(to_select) {
+        for (neuron, _score) in select_top_k_by(layer_neurons, to_select, by_score_then_uuid) {
             selected.push(neuron.uuid.clone());
         }
 
@@ -189,22 +192,18 @@ pub fn hierarchical_focus_selection(
                 break;
             }
 
-            let mut remaining: Vec<(&NeuronInfo, f32)> = layer
+            let remaining: Vec<(&NeuronInfo, f32)> = layer
                 .neurons
                 .iter()
                 .filter(|n| !already_selected.contains(&n.uuid))
                 .map(|n| (n, scores.get(&n.uuid).copied().unwrap_or(0.0)))
                 .collect();
 
-            remaining.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.uuid.cmp(&b.0.uuid)));
-
-            for (neuron, _score) in remaining {
-                if unused_slots == 0 {
-                    break;
-                }
+            let take = unused_slots.min(remaining.len());
+            for (neuron, _score) in select_top_k_by(remaining, take, by_score_then_uuid) {
                 selected.push(neuron.uuid.clone());
-                unused_slots -= 1;
             }
+            unused_slots -= take;
         }
     }
 
