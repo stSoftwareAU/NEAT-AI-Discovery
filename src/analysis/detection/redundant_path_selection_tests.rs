@@ -610,8 +610,7 @@ fn production_pair_visitation_order_matches_reference() {
         let mut production_sequence: Vec<(usize, usize)> = Vec::new();
         let mut previous: BTreeSet<(usize, usize)> = BTreeSet::new();
         for k in 0..=ceiling_free {
-            let mut sequence = vec![false; k];
-            sequence.push(true);
+            let sequence: Vec<bool> = (0..=k).map(|i| i == k).collect();
             let guard = DeadlineOverrideGuard::with_sequence(sequence);
             let mut count = 0usize;
             let scan =
