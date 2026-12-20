@@ -107,6 +107,18 @@ name = "batched_activation"
 harness = false
 
 [[bench]]
+name = "issue_2614_partial_selection"
+harness = false
+
+[[bench]]
+name = "issue_2614_enclosing"
+harness = false
+
+[[bench]]
+name = "issue_2614_allocations"
+harness = false
+
+[[bench]]
 name = "neuron_squash_pruning"
 harness = false
 

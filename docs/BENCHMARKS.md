@@ -140,6 +140,9 @@ The following suites are defined in `Cargo.toml`:
 | `impact_uuid_cloning` | UUID string cloning in focus/impact hot loops |
 | `input_uuid_precompute` | Input-neuron UUID construction on the recording hot path (Issue #1368) |
 | `issue_2379_synapse_rescans` | Observation-utilisation and dominant-input detection, synapse rescan cost as creature size grows (Issue #2379) |
+| `issue_2614_allocations` | Allocation count, bytes and peak heap of partial top-k selection vs the pre-change full sort, with its own counting allocator and no timings (Issue #2614) |
+| `issue_2614_enclosing` | Fan-in detection and layer computation plus hierarchical focus selection, production only, for before/after runs across a source swap (Issue #2614) |
+| `issue_2614_partial_selection` | Partial top-k selection vs the pre-change full sort for fan-in input ranking, the fan-in candidate cap and focus selection (Issue #2614) |
 | `issue_2616_redundant_path_selection` | Redundant-path fan-in selection (pre-change full-sort copy vs the scan stopped by an elapsed deadline before any pair) and pair evaluation, separated (Issue #2616) |
 | `issue_2616_redundant_path_enclosing` | Whole redundant-path scan as fan-in grows; base-compatible API for before/after baselines (Issue #2616) |
 | `issue_2616_redundant_path_memory` | Peak live heap bytes above baseline (crate tracking allocator, sampled) for the pre-change selection, the head selection and the whole scan; plain-text table, no Criterion timing. Also reports allocator call counts via glibc mtrace when run with `LD_PRELOAD=libc_malloc_debug.so.0 MALLOC_TRACE=/tmp/issue_2616_mtrace.log` (Issue #2616) |
@@ -188,7 +191,7 @@ Save a baseline on your machine before making performance-sensitive changes:
 ./benchmark_compare.sh --save-baseline
 ```
 
-This runs all 47 benchmark suites and stores results in `target/criterion/`.
+This runs all 51 benchmark suites and stores results in `target/criterion/`.
 If any suite fails, the script names it, finishes the remaining suites, exits 1
 and does not announce the baseline as saved.
 Suites that exit successfully without recording timings are counted as skipped;
