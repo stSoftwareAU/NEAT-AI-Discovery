@@ -1243,7 +1243,7 @@ source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.47.2#c93d6edf2
 
 [[package]]
 name = "neat_ai_discovery"
-version = "0.74.385"
+version = "0.74.386"
 dependencies = [
  "anyhow",
  "arrow",
