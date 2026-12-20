@@ -1119,6 +1119,36 @@ fn focus_redistribution_second_pass() {
 }
 
 #[test]
+fn focus_redistribution_takes_partial_path() {
+    // `select_top_k_by` only partially selects when `len > 2 * k`; otherwise it
+    // falls back to a full sort. This fixture is sized so that both the first
+    // pass and the redistribution pass genuinely take the partial path.
+    let layers = vec![layer(1, &ids("a", 0..20)), layer(2, &ids("c", 0..1))];
+    let mut scores = HashMap::new();
+    for (i, u) in ids("a", 0..20).into_iter().enumerate() {
+        scores.insert(u, (i % 4) as f32);
+    }
+    let max_focus = 6;
+
+    // Under Equal the allocation is [3, 3]. Layer 1 offers 20 candidates for 3
+    // slots in the first pass. Layer 2 yields only c000, leaving 2 slots, which
+    // are refilled from the 17 layer-1 neurons not yet chosen.
+    let first_pass_candidates = 20;
+    let first_pass_slots = 3;
+    let redistribution_candidates = 17;
+    let redistribution_slots = 2;
+    assert!(first_pass_candidates > 2 * first_pass_slots);
+    assert!(redistribution_candidates > 2 * redistribution_slots);
+
+    let out = assert_focus_agrees(&layers, max_focus, &scores, "partial redistribution");
+    let expected: Vec<String> = ["a003", "a007", "a011", "c000", "a015", "a019"]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(out[0], expected);
+}
+
+#[test]
 fn focus_non_finite_and_missing_scores() {
     let layers = vec![layer(1, &ids("a", 0..12)), layer(2, &ids("b", 0..12))];
     let specials = [
