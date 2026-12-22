@@ -274,6 +274,14 @@ harness = false
 name = "fanin_polarity_squash_lookup"
 harness = false
 
+[[bench]]
+name = "issue_2615_partial_selection"
+harness = false
+
+[[bench]]
+name = "issue_2615_multi_hop_e2e"
+harness = false
+
 # Build profiles (Issue #2017):
 #   - Dev compiles as fast as possible (line tables keep panic file:line).
 #   - Release is the most optimised artefact possible (compile time irrelevant).
