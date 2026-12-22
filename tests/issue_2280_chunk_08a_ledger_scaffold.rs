@@ -37,7 +37,7 @@ const SCOPE_DIRS: [&str; 2] = ["src/analysis/detection", "src/analysis/neuron"];
 
 /// Total files across both scope directories — also the row count in
 /// `## Files swept`.
-const ROW_COUNT: usize = 56;
+const ROW_COUNT: usize = 57;
 
 /// One `###` section per audit sub-issue, in record order, with the files it
 /// owns. Owning issues: shared — none (scaffolding only); graph — #2217;
@@ -68,6 +68,7 @@ const SECTIONS: [(&str, &[&str]); 6] = [
             "src/analysis/detection/redundant_path.rs",
             // `#[cfg(test)]`-only companion added by #2374.
             "src/analysis/detection/redundant_path_deadline_tests.rs",
+            "src/analysis/detection/redundant_path_selection_tests.rs",
             "src/analysis/detection/bottleneck.rs",
             "src/analysis/detection/low_impact_neuron.rs",
             "src/analysis/detection/cross_detection_synthesis.rs",
@@ -257,7 +258,7 @@ fn files_swept_carries_exactly_six_section_markers_in_order() {
 }
 
 #[test]
-fn files_swept_has_exactly_56_rows() {
+fn files_swept_has_exactly_57_rows() {
     let doc = read(RECORD);
     let files_swept = section(&doc, "## Files swept");
     assert_eq!(

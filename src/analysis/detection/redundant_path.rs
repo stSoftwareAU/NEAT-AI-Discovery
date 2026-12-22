@@ -22,13 +22,15 @@
 //!
 //! ## Scan bounds (Issue #2374)
 //!
-//! The pairwise comparison is `O(P²·S)` in the number of valid paths `P` and the
-//! shared sample count `S`. [`MAX_REDUNDANT_PATH_FAN_IN`] caps how many valid
-//! paths are compared (keeping the strongest by `|weight|`, bounding pairs to
-//! 64·63/2 = 2,016), [`MAX_REDUNDANT_PATH_CANDIDATES`] caps how many redundant
-//! pairs are emitted, and [`detect_redundant_paths_with_deadline`] checks the
-//! shared analysis deadline / global cancellation before every pair so a hung
-//! or oversized scan can be stopped mid-flight.
+//! The pairwise comparison is `O(P²·S)` in the number of valid paths `P` and
+//! the shared sample count `S`. [`MAX_REDUNDANT_PATH_FAN_IN`] caps how many
+//! valid paths are compared (keeping the strongest by `|weight|`, bounding
+//! pairs to 64·63/2 = 2,016, chosen by partial selection in
+//! `select_redundant_path_fan_in`, Issue #2616),
+//! [`MAX_REDUNDANT_PATH_CANDIDATES`] caps how many redundant pairs are
+//! emitted, and [`detect_redundant_paths_with_deadline`] checks the shared
+//! analysis deadline / global cancellation before every pair so a hung or
+//! oversized scan can be stopped mid-flight.
 
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use crate::CoordinatedStructuralCandidateJson;
@@ -105,6 +107,43 @@ pub struct RedundantPathScan {
     pub paths_skipped: usize,
 }
 
+/// Select the valid paths the redundant-path pair scan compares (Issues #2374, #2616).
+///
+/// Keeps paths with at least `MIN_SAMPLES_FOR_REDUNDANT_PATH` samples. When more
+/// than [`MAX_REDUNDANT_PATH_FAN_IN`] are valid, keeps the strongest by
+/// `|existing_weight|` (ordered by `f32::total_cmp`), breaking ties by the lower
+/// original index. The survivors are found by an O(P) partition rather than a
+/// full sort (Issue #2616) and are returned in ascending original index, the
+/// order the pair loop visits them.
+///
+/// Returns each survivor with its original index in `paths`, and the number of
+/// valid paths the fan-in cap dropped.
+fn select_redundant_path_fan_in(
+    paths: &[ExistingPathContribution],
+) -> (Vec<(usize, &ExistingPathContribution)>, usize) {
+    let mut valid_paths: Vec<(usize, &ExistingPathContribution)> = paths
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.samples.len() >= MIN_SAMPLES_FOR_REDUNDANT_PATH)
+        .collect();
+
+    let paths_skipped = valid_paths.len().saturating_sub(MAX_REDUNDANT_PATH_FAN_IN);
+    if paths_skipped > 0 {
+        // Descending |weight|, then ascending original index: a total order, so the
+        // partition keeps exactly the paths a stable full sort would have kept.
+        valid_paths.select_nth_unstable_by(MAX_REDUNDANT_PATH_FAN_IN - 1, |(ia, a), (ib, b)| {
+            b.existing_weight
+                .abs()
+                .total_cmp(&a.existing_weight.abs())
+                .then_with(|| ia.cmp(ib))
+        });
+        valid_paths.truncate(MAX_REDUNDANT_PATH_FAN_IN);
+        valid_paths.sort_unstable_by_key(|(original_index, _)| *original_index);
+    }
+
+    (valid_paths, paths_skipped)
+}
+
 /// Detect redundant paths feeding the same target neuron (Issue #164).
 ///
 /// Two existing synapses `(A → T, weight_a)` and `(B → T, weight_b)` are redundant when:
@@ -168,12 +207,8 @@ pub fn detect_redundant_paths_observed(
         };
     }
 
-    // Filter to paths with enough samples, keeping each path's original index
-    let mut valid_paths: Vec<(usize, &ExistingPathContribution)> = paths
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.samples.len() >= MIN_SAMPLES_FOR_REDUNDANT_PATH)
-        .collect();
+    // Issues #2374, #2616: filter to paths with enough samples and cap fan-in.
+    let (valid_paths, paths_skipped) = select_redundant_path_fan_in(paths);
 
     if valid_paths.len() < 2 {
         return RedundantPathScan {
@@ -181,16 +216,6 @@ pub fn detect_redundant_paths_observed(
             truncation: None,
             paths_skipped: 0,
         };
-    }
-
-    // Issue #2374: cap fan-in, keeping the strongest paths by |weight| and then
-    // restoring their original relative order.
-    let paths_skipped = valid_paths.len().saturating_sub(MAX_REDUNDANT_PATH_FAN_IN);
-    if paths_skipped > 0 {
-        valid_paths
-            .sort_by(|(_, a), (_, b)| b.existing_weight.abs().total_cmp(&a.existing_weight.abs()));
-        valid_paths.truncate(MAX_REDUNDANT_PATH_FAN_IN);
-        valid_paths.sort_by_key(|(original_index, _)| *original_index);
     }
 
     let mut candidates = Vec::with_capacity(valid_paths.len().min(MAX_REDUNDANT_PATH_CANDIDATES));
@@ -808,3 +833,7 @@ mod tests {
 #[cfg(test)]
 #[path = "redundant_path_deadline_tests.rs"]
 mod deadline_tests;
+
+#[cfg(test)]
+#[path = "redundant_path_selection_tests.rs"]
+mod selection_tests;
