@@ -126,11 +126,51 @@ flowchart LR
     E --> F
 ```
 
+## Follow-up: closing the open evidence gaps
+
+PR #2619 merged the change but left three gaps, so #2614 stayed open. This follow-up adds evidence only; production code is unchanged.
+
+- **Redistribution path test.** `focus_redistribution_second_pass_takes_partial_path` in `tests/issue_2614_partial_selection.rs` builds two layers (100 neurons and 1), so the second, redistribution pass ranks a pool of 98 for 1 slot (above `2 * k`) with scores that are not already in order. It asserts those two preconditions, then compares every allocation strategy with the pre-change reference.
+- **Peak memory for the enclosing workloads.** `benches/issue_2614_enclosing.rs` now prints a `PEAK` line per workload before timing: the rise in the process's resident-set high-water mark during one untimed call, read through `benches/support/peak_rss.rs` (the same helper #2615's benches use). Allocation counts remain impossible for these workloads, because the library's own `#[global_allocator]` rules out a counting one.
+- **Repeated, interleaved before/after.** Two binaries of `issue_2614_enclosing` were built once each: head, and the same tree with the pre-#2619 `fan_in.rs` and `allocation.rs` swapped in. They then ran alternately, head then pre-change, six times, with `--warm-up-time 1 --measurement-time 3 --noplot`. Environment: x86_64, Intel(R) Xeon(R) Processor @ 2.80GHz, 4 logical CPUs, rustc 1.99.0 (b940084d7 2026-09-28), release (`bench`) profile, shared container. Comparing pairs run back to back cancels most of the load drift that spoiled the single run above. A ratio above 1 means pre-change was slower.
+
+| enclosing workload | head median of 6 | pre-change median of 6 | pre-change / head per pair | median ratio | head faster in |
+|---|---|---|---|---|---|
+| fan_in_detection/8 | 97.3 µs | 96.9 µs | 1.00, 1.01, 1.00, 0.97, 0.99, 1.01 | 1.00 | 3 of 6 |
+| fan_in_detection/64 | 438.7 µs | 440.0 µs | 1.02, 1.01, 1.00, 1.01, 0.98, 1.00 | 1.01 | 4 of 6 |
+| fan_in_detection/256 | 932.0 µs | 943.7 µs | 1.07, 1.03, 1.01, 1.01, 1.00, 1.01 | 1.01 | 5 of 6 |
+| fan_in_detection/1024 | 3.356 ms | 3.275 ms | 1.01, 0.90, 1.00, 0.93, 0.95, 1.07 | 0.98 | 3 of 6 |
+| fan_in_detection/4096 | 14.495 ms | 16.756 ms | 1.08, 0.95, 1.27, 1.17, 1.16, 1.11 | 1.14 | 5 of 6 |
+| fan_in_detection/10000 | 39.441 ms | 41.624 ms | 1.03, 0.86, 1.24, 1.04, 1.08, 1.08 | 1.06 | 5 of 6 |
+| focus_enclosing/narrow/100 | 77.4 µs | 77.3 µs | 0.99, 0.99, 1.01, 0.99, 1.00, 1.03 | 1.00 | 3 of 6 |
+| focus_enclosing/broad/100 | 80.8 µs | 79.8 µs | 0.97, 0.98, 0.99, 0.98, 1.00, 0.99 | 0.98 | 0 of 6 |
+| focus_enclosing/narrow/1000 | 752.6 µs | 773.5 µs | 1.00, 1.03, 1.03, 1.02, 1.03, 1.06 | 1.03 | 5 of 6 |
+| focus_enclosing/broad/1000 | 806.9 µs | 801.8 µs | 0.99, 1.00, 0.99, 0.98, 0.99, 1.00 | 0.99 | 2 of 6 |
+| focus_enclosing/narrow/10000 | 11.043 ms | 11.302 ms | 1.14, 1.06, 1.01, 0.93, 1.24, 0.91 | 1.03 | 4 of 6 |
+| focus_enclosing/broad/10000 | 12.091 ms | 11.597 ms | 1.09, 1.02, 0.96, 0.89, 1.08, 0.86 | 0.99 | 3 of 6 |
+
+| workload | head peak KiB (min–max of 6) | pre-change peak KiB (min–max of 6) |
+|---|---|---|
+| fan_in_detection/8 | 72–76 | 12–140 |
+| fan_in_detection/64 | 0–0 | 0–0 |
+| fan_in_detection/256 | 200–204 | 216–216 |
+| fan_in_detection/1024 | 792–792 | 856–856 |
+| fan_in_detection/4096 | 2680–2844 | 3048–3172 |
+| fan_in_detection/10000 | 7472–7628 | 8224–8400 |
+| focus_enclosing/narrow/100 | 0–120 | 0–64 |
+| focus_enclosing/broad/100 | 0–0 | 0–0 |
+| focus_enclosing/narrow/1000 | 0–0 | 0–0 |
+| focus_enclosing/broad/1000 | 0–0 | 0–0 |
+| focus_enclosing/narrow/10000 | 0–0 | 0–0 |
+| focus_enclosing/broad/10000 | 0–0 | 0–0 |
+
+Reading: fan-in detection is faster at 4,096 inputs (median 14 %, head faster in 5 of 6 pairs) and 10,000 inputs (6 %, 5 of 6), and needs about 10 % less peak memory there (7.5 MB against 8.3 MB at 10,000). Below that, and for focus selection at every size, the two are level: medians within 3 % and no consistent direction, except focus broad at n = 100, where head was 1 to 3 % slower in all six pairs (about 1 µs of 80 µs). That workload takes the full-sort path in both versions, so the cost is the helper's extra call and length check. Focus selection's peak memory reads 0 KiB for both at most sizes: the layer computation reuses memory freed earlier in the process, so a page-granular high-water mark cannot separate them. The earlier single run's +24 to +32 % at the largest sizes was mostly machine load; the paired runs show a smaller, steady gain for fan-in and none for focus, whose function has no production caller (see Undiscoverable Facts).
+
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Add deterministic Rust differential tests against the pre-change implementation kept in test or benchmark code — evidence: `tests/issue_2614_partial_selection.rs` (25 tests) against `tests/issue_2614_support/mod.rs` (pre-change rank, cap and focus selection) and `tests/issue_2614_support/fan_in_pre_change.rs` (the Develop `detect_fan_in_candidates`; the reviewer checked only paths and imports differ). `detect_differential_*` covers evaluated pairs and candidate gains as bit patterns over 0/14/15/16/31/34/100/300 inputs and 24 fixed seeds — reviewer: partial — reason: the existing suite was not shown passing on the final helper (only `issue_2181…`, `focus` and `issue_1685…` were re-run after the last code change), and no test asserts that focus redistribution takes the partial path. Since the review, the full `cargo test` suite passed on the final helper (see Test Plan). The redistribution gap remains.
+- **partial** — Add deterministic Rust differential tests against the pre-change implementation kept in test or benchmark code — evidence: `tests/issue_2614_partial_selection.rs` (25 tests) against `tests/issue_2614_support/mod.rs` (pre-change rank, cap and focus selection) and `tests/issue_2614_support/fan_in_pre_change.rs` (the Develop `detect_fan_in_candidates`; the reviewer checked only paths and imports differ). `detect_differential_*` covers evaluated pairs and candidate gains as bit patterns over 0/14/15/16/31/34/100/300 inputs and 24 fixed seeds — reviewer: partial — reason: the existing suite was not shown passing on the final helper (only `issue_2181…`, `focus` and `issue_1685…` were re-run after the last code change), and no test asserts that focus redistribution takes the partial path. Since the review, the full `cargo test` suite passed on the final helper (see Test Plan). The redistribution gap is closed by `focus_redistribution_second_pass_takes_partial_path` (see Follow-up).
 - **partial** — Add a reproducible release-mode Rust benchmark using synthetic fixtures — evidence: `benches/issue_2614_partial_selection.rs`, `benches/issue_2614_allocations.rs`, `benches/issue_2614_enclosing.rs` (fan-in 8–10,000 inputs, focus 100–10,000 at narrow and broad limits) — reviewer: partial — reason: allocations and peak memory are reported for the affected operation only, not the enclosing workloads (an out-of-process max-RSS measurement was not tried), and the enclosing pre-change run was done once, not interleaved, with its same-path control moving +18.9 %.
 - **partial** — Include the evidence in the PR — evidence: this summary's Evidence and Test Plan sections; the `src/` diff is Rust-only and leaves existing signatures unchanged — reviewer: partial — reason: a reproducible benefit on representative workloads is not shown. The fan-in 10,000 gain (+25.0 %) overlaps the run's same-path drift (+18.9 %), and the focus gain is on a function with no `src/` caller. The reviewer's overstatement finding (peak-heap claim in the Summary) was fixed after the review.
 - **unrequested** — `MAX_FAN_IN_CANDIDATES` made `pub`, new public `cap_fan_in_candidates`, and new public module `analysis::utils::top_k` with `select_top_k_by` — reviewer: unrequested — reason: needed so the integration tests and benches can drive the cap and the helper. Additive, and no existing contract changes.
@@ -159,6 +199,10 @@ flowchart LR
 
 Not done or not checked:
 
-- Allocation counts and peak memory for the enclosing workloads (`detect_fan_in_candidates`, focus selection). The crate's private global allocator blocks a counting allocator in any binary that links it, and no heap profiler is installed here.
-- Running the timings on a quiet machine, and more than one before/after run of the enclosing workloads.
-- No test asserts that focus selection's redistribution pass takes the partial path.
+- Allocation counts for the enclosing workloads (`detect_fan_in_candidates`, focus selection). The crate's private global allocator blocks a counting allocator in any binary that links it. Peak memory for them is now reported (see Follow-up).
+- Running the timings on a quiet machine. The follow-up's six interleaved pairs replace the single before/after run.
+
+Follow-up checks:
+
+- `cargo test -q --test issue_2614_partial_selection` passed, 26 of 26, including the new redistribution test.
+- `cargo bench --bench issue_2614_enclosing --no-run` builds on head and on the pre-change tree.

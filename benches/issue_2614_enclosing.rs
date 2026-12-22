@@ -5,6 +5,11 @@
 //! creatures. It uses only APIs that exist both before and after the change, so
 //! the same file builds against either `src/`; swap `src/` to compare.
 //!
+//! Before timing, each workload runs once untimed and prints a `PEAK` line: the
+//! rise in the process's resident-set high-water mark during that call
+//! (`benches/support/peak_rss.rs`). Allocation counts are not possible here,
+//! because the library's own `#[global_allocator]` rules out a counting one.
+//!
 //! Run with:
 //! `cargo bench --bench issue_2614_enclosing -- --warm-up-time 1 --measurement-time 3`
 
@@ -18,6 +23,9 @@ use neat_ai_discovery::focus::{
 };
 use neat_ai_discovery::types::DiscoverRecord;
 use neat_ai_discovery::{CreatureJson, NeuronJson, SynapseJson};
+#[path = "support/peak_rss.rs"]
+mod peak_rss;
+use peak_rss::peak_run;
 use std::collections::HashMap;
 use std::hint::black_box;
 
@@ -95,6 +103,9 @@ fn bench_fan_in_detection(c: &mut Criterion) {
     let mut group = c.benchmark_group("fan_in_detection");
     for &n in &[8usize, 64, 256, 1024, 4096, 10_000] {
         let (creature, records) = fan_in_fixture(n);
+        peak_run(&format!("stage=fan_in_detection n={n}"), || {
+            detect_fan_in_candidates(&creature, &records, &None)
+        });
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, _| {
             b.iter(|| {
                 black_box(detect_fan_in_candidates(
@@ -166,6 +177,16 @@ fn bench_focus_enclosing(c: &mut Criterion) {
     for &n in &[100usize, 1000, 10_000] {
         let (creature, scores) = layered_creature(n);
         for (label, max_focus) in [("narrow", 10), ("broad", n / 2)] {
+            peak_run(&format!("stage=focus_enclosing {label} n={n}"), || {
+                let layers = compute_network_layers(&creature);
+                hierarchical_focus_selection(
+                    &creature,
+                    &layers,
+                    max_focus,
+                    AllocationStrategy::Proportional,
+                    &scores,
+                )
+            });
             group.bench_function(format!("{label}/{n}"), |b| {
                 b.iter(|| {
                     let layers = compute_network_layers(black_box(&creature));
