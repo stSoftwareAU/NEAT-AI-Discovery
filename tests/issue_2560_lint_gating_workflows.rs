@@ -45,8 +45,7 @@ const GATED_JOBS: [GatedJob; 3] = [
         file: "markdown-lint.yml",
         job: "markdownlint",
         scope: "markdown",
-        // setup-node, the Node runtime assert (Issue #2625), install, lint.
-        gated_steps: 4,
+        gated_steps: 3,
         last_step: "- name: Run markdownlint-cli2",
     },
     GatedJob {

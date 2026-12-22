@@ -20,9 +20,9 @@ Node 26 up to 26.15.0 has a critical V8 `JSON.parse` vulnerability, fixed in
 26.15.1, and the 9 December 2026 security releases set the patched floors
 24.24.0 and 22.24.0.
 
-The `issue_2560_lint_gating_workflows` test now expects four gated steps after
-the scope step in the `markdownlint` job: setup-node, the new assert, the
-install and the lint. With the workflow change it passes; without it, it fails
-until the change is committed.
+The workflow change also needs `gated_steps: 4` in the `markdownlint` entry of
+`tests/issue_2560_lint_gating_workflows.rs` (setup-node, the new assert, the
+install and the lint), committed together with it. This branch does not carry
+the workflow change, so it keeps the test at three gated steps.
 
 Closes #2625.
