@@ -20,6 +20,13 @@
 //! fixtures are random, tied, repeated (0.5) and opposite-sign weights above the
 //! cap, plus an at-cap fixture with interleaved invalid paths.
 //!
+//! `production_full_pair_visitation_order_matches_reference` verifies all 2,016
+//! visit positions through 15 cover fixtures (identical samples on a cluster of
+//! two of six retained-position groups, noise elsewhere, so only cluster pairs
+//! emit), stepping cutoffs at each emitting pair's reference position, for
+//! random and tied weights. The family shares weights and validity, so the
+//! retained set is identical across it, while samples differ per fixture.
+//!
 //! `simulated_deadline_cutoffs_match_reference` runs the original random n=90
 //! fixture (literal expectations) plus tied, opposite-sign, repeated, heavy
 //! invalidity, exactly-at-cap and just-below-cap fixtures.
@@ -757,6 +764,182 @@ fn production_pair_visitation_order_matches_reference() {
             production_sequence, expected,
             "{label}: production order differs from nested i<j over retained indices"
         );
+    }
+}
+
+/// Clone `base`, replacing the activations of every valid path outside the
+/// retained `cluster_positions` with seeded noise.
+fn cover_fixture(
+    base: &[ExistingPathContribution],
+    retained: &[usize],
+    cluster_positions: &[usize],
+    seed: u64,
+) -> Vec<ExistingPathContribution> {
+    let cluster: Vec<usize> = cluster_positions.iter().map(|&p| retained[p]).collect();
+    let mut rng = SplitMix64(seed);
+    let mut fixture = base.to_vec();
+    for (i, path) in fixture.iter_mut().enumerate() {
+        if path.samples.len() >= MIN_SAMPLES_FOR_REDUNDANT_PATH && !cluster.contains(&i) {
+            for sample in &mut path.samples {
+                sample.activation = rng.next_unit();
+            }
+        }
+    }
+    fixture
+}
+
+#[test]
+#[serial]
+fn production_full_pair_visitation_order_matches_reference() {
+    use std::collections::BTreeSet;
+
+    let live_deadline = Some(SystemTime::now() + Duration::from_secs(86_400));
+
+    for (mode_label, mode, seed) in [
+        ("random", WeightMode::Random, 301u64),
+        ("tied", WeightMode::Tied, 302u64),
+    ] {
+        let base = build_paths(100, seed, mode, Some(7), Some(0));
+        let (reference_selected, reference_skipped) = reference_select(&base);
+        let retained = indices(&reference_selected);
+        assert!(reference_skipped > 0, "{mode_label}: selection must skip");
+        assert_eq!(retained.len(), MAX_REDUNDANT_PATH_FAN_IN);
+        let all_pairs = nested_pairs(&retained);
+        assert_eq!(all_pairs.len(), 2016);
+
+        let index_of = |uuid: &str| -> usize {
+            uuid.strip_prefix("source-")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or_else(|| panic!("{mode_label}: unexpected uuid {uuid}"))
+        };
+
+        let mut verified: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for a in 0..6usize {
+            for b in (a + 1)..6usize {
+                let label = format!("{mode_label} groups ({a},{b})");
+                let cluster_positions: Vec<usize> = (0..retained.len())
+                    .filter(|pos| {
+                        let group = pos * 6 / MAX_REDUNDANT_PATH_FAN_IN;
+                        group == a || group == b
+                    })
+                    .collect();
+                let fixture = cover_fixture(
+                    &base,
+                    &retained,
+                    &cluster_positions,
+                    seed.wrapping_mul(1000) + (a * 6 + b) as u64,
+                );
+
+                // 1. Same retained set across the family.
+                let (selected, skipped) = select_redundant_path_fan_in(&fixture);
+                assert_eq!(indices(&selected), retained, "{label}: retained differ");
+                assert!(skipped > 0, "{label}: selection must skip");
+                let (_, ref_skipped) = reference_select(&fixture);
+                assert!(ref_skipped > 0, "{label}: reference must skip");
+
+                // 2. Reference trace is the nested i<j order over retained.
+                let mut trace: Vec<(usize, usize)> = Vec::new();
+                let reference =
+                    reference_detect_observed("target-0", &fixture, 1.0, &None, |x, y| {
+                        trace.push((x, y));
+                    });
+                assert_eq!(trace, all_pairs, "{label}: reference trace");
+                assert_eq!(reference.truncation, None, "{label}: truncation");
+
+                // 3. Emitting set is exactly the cluster pairs.
+                let emitting: BTreeSet<(usize, usize)> = reference
+                    .candidates
+                    .iter()
+                    .map(|c| {
+                        let x = index_of(&c.keep_source_uuid);
+                        let y = index_of(&c.prune_source_uuid);
+                        (x.min(y), x.max(y))
+                    })
+                    .collect();
+                let mut expected_emitting = BTreeSet::new();
+                for (pi, &p) in cluster_positions.iter().enumerate() {
+                    for &q in &cluster_positions[(pi + 1)..] {
+                        expected_emitting.insert((retained[p], retained[q]));
+                    }
+                }
+                assert_eq!(emitting, expected_emitting, "{label}: emitting set");
+                assert_eq!(
+                    reference.candidates.len(),
+                    emitting.len(),
+                    "{label}: duplicate candidates"
+                );
+                assert!(
+                    emitting.len() < MAX_REDUNDANT_PATH_CANDIDATES,
+                    "{label}: must stay below the candidate ceiling"
+                );
+
+                // 4. Full no-deadline differential.
+                assert_same(&fixture, &label);
+
+                // 5. Cutoffs at each unverified emitting pair's position.
+                let mut cutoffs: BTreeSet<usize> = BTreeSet::new();
+                for (p, pair) in trace.iter().enumerate() {
+                    if emitting.contains(pair) && !verified.contains(pair) {
+                        cutoffs.insert(p);
+                        cutoffs.insert(p + 1);
+                    }
+                }
+                for &k in &cutoffs {
+                    let mut sequence = vec![false; k];
+                    sequence.push(true);
+                    let guard = DeadlineOverrideGuard::with_sequence(sequence);
+                    let mut count = 0usize;
+                    let scan = detect_redundant_paths_observed(
+                        "target-0",
+                        &fixture,
+                        1.0,
+                        &live_deadline,
+                        || {
+                            count += 1;
+                        },
+                    );
+                    drop(guard);
+
+                    assert_eq!(count, k, "{label} k={k}: pair count");
+                    let expected_truncation = if k < all_pairs.len() {
+                        Some(ScanTruncation::DeadlinePassed)
+                    } else {
+                        None
+                    };
+                    assert_eq!(
+                        scan.truncation, expected_truncation,
+                        "{label} k={k}: truncation"
+                    );
+
+                    let production_set: BTreeSet<(usize, usize)> = scan
+                        .candidates
+                        .iter()
+                        .map(|c| {
+                            let x = index_of(&c.keep_source_uuid);
+                            let y = index_of(&c.prune_source_uuid);
+                            (x.min(y), x.max(y))
+                        })
+                        .collect();
+                    let expected_set: BTreeSet<(usize, usize)> = trace[..k]
+                        .iter()
+                        .filter(|pair| emitting.contains(pair))
+                        .copied()
+                        .collect();
+                    assert_eq!(
+                        production_set, expected_set,
+                        "{label} k={k}: production visited pairs differ from the reference trace"
+                    );
+                }
+                for pair in &trace {
+                    if emitting.contains(pair) {
+                        verified.insert(*pair);
+                    }
+                }
+            }
+        }
+
+        let all_set: BTreeSet<(usize, usize)> = all_pairs.iter().copied().collect();
+        assert_eq!(verified, all_set, "{mode_label}: every position verified");
     }
 }
 
