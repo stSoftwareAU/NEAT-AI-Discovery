@@ -25,6 +25,15 @@ where
         items.clear();
         return items;
     }
+    // Already in order (including all-equal keys): the stable sort would leave the
+    // list as it is, so truncating gives the same result. The scan stops at the
+    // first out-of-order pair, so unordered input pays almost nothing for it, and
+    // ordered or tied input skips the selection that benches/issue_2615_partial_selection.rs
+    // measured 2 to 5 times slower than the sort's own sorted-run path (Issue #2615).
+    if items.is_sorted_by(|a, b| cmp(a, b) != Ordering::Greater) {
+        items.truncate(k);
+        return items;
+    }
     // Select over positions, not over the items: one `usize` per item is less
     // heap than the scratch a stable sort needs (benches/issue_2614_allocations.rs).
     let mut positions: Vec<usize> = (0..items.len()).collect();
@@ -76,5 +85,18 @@ mod tests {
         let items = vec![(1, 'a'), (0, 'b')];
         let got = select_top_k_by(items, 0, |a, b| a.0.cmp(&b.0));
         assert!(got.is_empty());
+    }
+
+    #[test]
+    fn ordered_and_tied_input_above_twice_k_matches_stable_sort() {
+        // 9 items with k = 3 is above 2 * k, so these reach the in-order check.
+        let ordered: Vec<(usize, usize)> = (0..9).map(|i| (i / 2, i)).collect();
+        let tied: Vec<(usize, usize)> = (0..9).map(|i| (7, i)).collect();
+        for items in [ordered, tied] {
+            let mut expected = items.clone();
+            expected.sort_by_key(|a| a.0);
+            expected.truncate(3);
+            assert_eq!(select_top_k_by(items, 3, |a, b| a.0.cmp(&b.0)), expected);
+        }
     }
 }

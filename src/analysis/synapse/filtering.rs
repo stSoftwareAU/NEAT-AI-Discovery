@@ -14,6 +14,7 @@ use crate::analysis::activation::{
 use crate::analysis::cache::RecordCache;
 use crate::analysis::diagnostics::TargetMap;
 use crate::analysis::samples::EPSILON;
+use crate::analysis::utils::top_k::select_top_k_by;
 
 use super::scoring::{
     compute_activation_improvement_and_count, compute_relu_improvement_and_count,
@@ -248,8 +249,9 @@ pub(crate) fn truncate_combined_synapse_candidate_sets(
     combined.extend(harmful.into_iter().map(Any::Harmful));
     combined.extend(coordinated.into_iter().map(Any::Coordinated));
 
-    combined.sort_by(|a, b| score(b).total_cmp(&score(a)));
-    combined.truncate(limit);
+    // Input order (helpful, then harmful, then coordinated) breaks equal gains, as the
+    // former stable sort did, including ties between categories (Issue #2615).
+    let combined = select_top_k_by(combined, limit, |a, b| score(b).total_cmp(&score(a)));
 
     let mut helpful_out = Vec::new();
     let mut harmful_out = Vec::new();
@@ -354,3 +356,9 @@ mod removal_cap_tests {
         assert_eq!(ha.len(), 1, "the removal is returned");
     }
 }
+
+// Issue #2615: kept outside the chunk 8b sweep directories with the other
+// implementation tests, so the audit ledger covers production files only.
+#[cfg(test)]
+#[path = "../implementation_tests/issue_2615_filtering_differential_test.rs"]
+mod differential_tests;

@@ -31,6 +31,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::analysis::detection::helpers::{existing_neuron_uuids, first_free_neuron_uuid};
 use crate::analysis::utils::deadline_passed;
+use crate::analysis::utils::top_k::select_top_k_by;
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
 use std::time::SystemTime;
@@ -208,9 +209,8 @@ pub fn detect_multi_hop_candidates(
             }
         }
 
-        // Sort by absolute correlation (strongest first) and limit
-        intermediates.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
-        intermediates.truncate(MAX_INTERMEDIATES_PER_TARGET);
+        // Keep the strongest intermediates by absolute correlation (best first)
+        let intermediates = rank_intermediates(intermediates);
 
         // Build two-hop candidates: source → intermediate → target
         for &(intermediate_uuid, corr) in &intermediates {
@@ -247,14 +247,25 @@ pub fn detect_multi_hop_candidates(
         }
     }
 
-    // Sort by estimated improvement (best first)
+    // Drop non-finite gains, then keep the best candidates by estimated improvement
     all_candidates.retain(|c| c.estimated_improvement.is_finite());
-    all_candidates.sort_by(|a, b| b.estimated_improvement.total_cmp(&a.estimated_improvement));
+    rank_final_candidates(all_candidates)
+}
 
-    // Limit total candidates
-    all_candidates.truncate(MAX_TOTAL_CANDIDATES);
+/// Keep the `MAX_INTERMEDIATES_PER_TARGET` strongest intermediates by absolute
+/// correlation, best first, with ties in input order (Issue #2615).
+fn rank_intermediates(intermediates: Vec<(&str, f32)>) -> Vec<(&str, f32)> {
+    select_top_k_by(intermediates, MAX_INTERMEDIATES_PER_TARGET, |a, b| {
+        b.1.abs().total_cmp(&a.1.abs())
+    })
+}
 
-    all_candidates
+/// Keep the `MAX_TOTAL_CANDIDATES` best candidates by estimated improvement, best
+/// first, with ties in input order (Issue #2615).
+fn rank_final_candidates(candidates: Vec<MultiHopCandidate>) -> Vec<MultiHopCandidate> {
+    select_top_k_by(candidates, MAX_TOTAL_CANDIDATES, |a, b| {
+        b.estimated_improvement.total_cmp(&a.estimated_improvement)
+    })
 }
 
 /// Context for extending two-hop candidates into three-hop candidates.
@@ -538,3 +549,9 @@ pub fn multi_hop_to_coordinated_candidates(
 
     results
 }
+
+// Issue #2615: kept outside the chunk 8b sweep directories with the other
+// implementation tests, so the audit ledger covers production files only.
+#[cfg(test)]
+#[path = "../implementation_tests/issue_2615_multi_hop_ranking_test.rs"]
+mod ranking_tests;
