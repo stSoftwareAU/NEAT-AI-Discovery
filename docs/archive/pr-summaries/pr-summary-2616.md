@@ -99,7 +99,7 @@ commented out, the cutoff stepping alone failed with
 - `cargo test --lib analysis::detection::redundant_path < /dev/null`: 26 passed, 0 failed (the new test takes about 8 s in the dev profile).
 - `cargo test --test issue_2154_chunk_08a_finalisation`, `--test issue_2280_chunk_08a_ledger_scaffold`, `--test issue_2282_chunk_08a_graph_sweep`: 9, 6 and 6 passed.
 - `cargo fmt -- --check` and `cargo clippy --all-targets -- -D warnings`: clean.
-- Full gate: `./quality.sh < /dev/null` was started twice on this head and did not finish within the run. The first attempt was stopped by a 1,500 s timeout, the second was still in its test stage after 30 minutes. Both had passed the dependency, build, format, lint and type-check stages, and no failure had been reported. The worker re-runs the gate before the PR is raised.
+- Full gate: `./quality.sh < /dev/null` was started twice on this head and did not finish within the run. The first attempt was stopped by a 1,500 s timeout. The second was stopped by a 2,100 s timeout about 390 of 1,928 tests into the library test stage, all passing so far. Both had passed the dependency, build, format, lint and type-check stages, and neither reported a failure. The worker re-runs the gate before the PR is raised.
   <!-- vibe-quality-gate-skipped reason="full ./quality.sh test stage did not complete within the run budget (host slow); targeted tests, ledger tests, fmt and clippy passed" -->
 - Not checked: the benchmarks were not re-run, since this PR changes no production or bench code.
 
