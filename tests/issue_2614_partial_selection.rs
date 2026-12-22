@@ -1208,3 +1208,40 @@ fn focus_seeded_sweeps() {
         }
     }
 }
+
+#[test]
+fn focus_redistribution_second_pass_takes_partial_path() {
+    // Equal strategy over [100 neurons, 1 neuron] with max_focus 4 allocates 2 and 2.
+    // The one-neuron layer leaves 1 slot unused, so the second pass picks 1 more
+    // from the 98 neurons left in the first layer. 98 is above 2 * 1, so that pass
+    // runs partial selection, not the short-list full sort (Issue #2614).
+    let a = ids("a", 0..100);
+    let c = ids("c", 0..1);
+    let layers = vec![layer(1, &a), layer(2, &c)];
+    // A permutation of 0..100, so the scores are distinct and not already in order.
+    let scores: HashMap<String, f32> = a
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.clone(), ((i * 37) % 100) as f32))
+        .collect();
+
+    // Positive control on the fixture: the second pass's pool is above twice its take.
+    let first_pass_take = 2;
+    let second_pass_pool = a.len() - first_pass_take;
+    let second_pass_take = 2 - c.len();
+    assert!(second_pass_pool > 2 * second_pass_take);
+    let pool_scores: Vec<f32> = a.iter().map(|u| scores[u]).collect();
+    assert!(
+        !pool_scores.is_sorted_by(|x, y| x >= y),
+        "scores must not already be best first, or selection is skipped"
+    );
+
+    let out = assert_focus_agrees(&layers, 4, &scores, "second pass partial path");
+    // a027, a054 and a081 score 99, 98 and 97. The fourth pick comes from the
+    // first layer after c000, which shows the second pass ran.
+    let expected: Vec<String> = ["a027", "a054", "c000", "a081"]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(out[0], expected, "Equal strategy");
+}

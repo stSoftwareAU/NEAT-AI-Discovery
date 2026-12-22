@@ -141,7 +141,7 @@ The following suites are defined in `Cargo.toml`:
 | `input_uuid_precompute` | Input-neuron UUID construction on the recording hot path (Issue #1368) |
 | `issue_2379_synapse_rescans` | Observation-utilisation and dominant-input detection, synapse rescan cost as creature size grows (Issue #2379) |
 | `issue_2614_allocations` | Allocation count, bytes and peak heap of partial top-k selection vs the pre-change full sort, with its own counting allocator and no timings (Issue #2614) |
-| `issue_2614_enclosing` | Fan-in detection and layer computation plus hierarchical focus selection, production only, for before/after runs across a source swap (Issue #2614) |
+| `issue_2614_enclosing` | Fan-in detection and layer computation plus hierarchical focus selection, production only, with peak RSS per workload, for before/after runs across a source swap (Issue #2614) |
 | `issue_2614_partial_selection` | Partial top-k selection vs the pre-change full sort for fan-in input ranking, the fan-in candidate cap and focus selection (Issue #2614) |
 | `issue_2615_multi_hop_e2e` | End-to-end `detect_multi_hop_candidates` timing and peak RSS on synthetic creatures; public API only, so it also runs on the pre-change tree (Issue #2615) |
 | `issue_2615_partial_selection` | Partial top-k selection vs full sort + truncate for the multi-hop and combined synapse ranking stages, pools 10 to 100K, random, tied and ordered keys (Issue #2615) |
