@@ -885,8 +885,7 @@ fn production_full_pair_visitation_order_matches_reference() {
                     }
                 }
                 for &k in &cutoffs {
-                    let mut sequence = vec![false; k];
-                    sequence.push(true);
+                    let sequence: Vec<bool> = (0..=k).map(|i| i == k).collect();
                     let guard = DeadlineOverrideGuard::with_sequence(sequence);
                     let mut count = 0usize;
                     let scan = detect_redundant_paths_observed(
