@@ -17,6 +17,11 @@
 //! - `prediction_accuracy_tests` — Prediction accuracy vs manual simulation
 //! - `clone_reduction_tests` — Hash-based deduplication key correctness (Issue #526)
 //! - `issue_2308_finite_guard_test` — WGSL `is_finite_value` NaN/Inf guard (Issue #2308)
+//!
+//! Also in this directory but declared by their parent module, not here, because
+//! they test private items there (Issue #2615):
+//! - `issue_2615_filtering_differential_test` — from `synapse/filtering.rs`
+//! - `issue_2615_multi_hop_ranking_test` — from `recommendation/multi_hop.rs`
 
 // Shared imports for all test modules
 #[allow(unused_imports)]
