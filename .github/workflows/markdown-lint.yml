@@ -49,16 +49,16 @@ jobs:
         id: scope
         shell: bash
         run: ./quality/lint_scope.sh markdown
-      # NEAT-AI-core#1079: core's composite action is the one Markdown lint for
-      # the family. It sets up an exact patched Node and runs the family's
+      # NEAT-AI-core#1079: the family's one Markdown lint lives in core. The
+      # composite action sets up an exact patched Node and runs the family's
       # pinned markdownlint-cli2 (installed with --ignore-scripts, Issue #1484)
       # against this repository's own `.markdownlint-cli2.jsonc`. The checkout
       # above stays here because lint_scope.sh needs the tree and HEAD^1 before
-      # the action runs, so the action's own checkout is off. It follows
-      # `@Develop` so a bump is one change in core; core's Develop is
-      # review-protected. Semgrep's mutable-tag rule is silenced for this one
-      # first-party line only; every third-party `uses:` stays SHA-pinned.
-      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop  # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+      # the action runs, so the action's own checkout is off. It is pinned to a
+      # core commit because the organisation requires SHA-pinned actions;
+      # moving the lint forward means moving this SHA.
+      - name: Run NEAT-AI-core's Markdown lint
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # NEAT-AI-core Develop 2026-12-23
         if: steps.scope.outputs.run == 'true'
         with:
           checkout: "false"

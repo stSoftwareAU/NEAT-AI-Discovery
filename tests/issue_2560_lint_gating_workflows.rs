@@ -47,7 +47,7 @@ const GATED_JOBS: [GatedJob; 3] = [
         scope: "markdown",
         // NEAT-AI-core#1079: Node setup, install and lint are one core action.
         gated_steps: 1,
-        last_step: "- uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop  # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag",
+        last_step: "- name: Run NEAT-AI-core's Markdown lint",
     },
     GatedJob {
         file: "shellcheck.yml",

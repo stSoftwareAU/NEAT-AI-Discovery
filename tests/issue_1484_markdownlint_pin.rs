@@ -11,15 +11,17 @@
 //! and installs it with `--ignore-scripts`, so a bump is one change in core.
 //! This test enforces the configuration-level contract that remains here:
 //!
-//!   1. `.github/workflows/markdown-lint.yml` runs exactly
-//!      `stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop`.
+//!   1. `.github/workflows/markdown-lint.yml` runs
+//!      `stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint` exactly once,
+//!      pinned to a 40-character core commit SHA (the organisation requires
+//!      SHA-pinned actions; any SHA, so moving the lint forward is one edit).
 //!   2. It does not install markdownlint-cli2 itself, so no second,
 //!      unmanaged copy of the pin can drift from core's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CORE_ACTION: &str = "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop";
+const CORE_ACTION: &str = "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint";
 
 fn workflow_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/markdown-lint.yml")
@@ -41,6 +43,21 @@ fn uses_references(workflow: &str) -> Vec<&str> {
         .collect()
 }
 
+/// True when `reference` is core's Markdown lint action pinned to a
+/// 40-character lowercase hex commit SHA.
+fn is_sha_pinned_core_action(reference: &str) -> bool {
+    match reference.split_once('@') {
+        Some((action, revision)) => {
+            action == CORE_ACTION
+                && revision.len() == 40
+                && revision
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        }
+        None => false,
+    }
+}
+
 /// True when a non-comment line of `workflow` installs markdownlint-cli2.
 fn installs_markdownlint(workflow: &str) -> bool {
     workflow
@@ -51,16 +68,23 @@ fn installs_markdownlint(workflow: &str) -> bool {
 }
 
 #[test]
-fn markdown_lint_runs_cores_action_at_develop() {
+fn markdown_lint_runs_cores_action_at_a_commit_sha() {
     let workflow = read(&workflow_path());
     let calls = uses_references(&workflow)
         .into_iter()
-        .filter(|reference| *reference == CORE_ACTION)
-        .count();
+        .filter(|reference| reference.split('@').next() == Some(CORE_ACTION))
+        .collect::<Vec<_>>();
     assert_eq!(
-        calls, 1,
+        calls.len(),
+        1,
         "markdown-lint.yml must run `{CORE_ACTION}` exactly once \
-         (NEAT-AI-core#1079, Issue #1484)"
+         (NEAT-AI-core#1079, Issue #1484) — found: {calls:?}"
+    );
+    assert!(
+        is_sha_pinned_core_action(calls[0]),
+        "markdown-lint.yml must pin `{CORE_ACTION}` to a 40-character commit \
+         SHA (NEAT-AI-core#1079) — found: {}",
+        calls[0]
     );
 }
 
@@ -76,18 +100,36 @@ fn markdown_lint_does_not_install_markdownlint_itself() {
 
 #[test]
 fn detectors_reject_the_wrong_input() {
+    let sha = "ed07dd6049a9a8a080e7cbf712a879c1082f6478";
     let yaml = concat!(
-        "      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop  # note\n",
+        "      - name: Run NEAT-AI-core's Markdown lint\n",
+        "        uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # note\n",
         "      # - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@main\n",
         "      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@main\n",
     );
+    let pinned = format!("{CORE_ACTION}@{sha}");
     assert_eq!(
         uses_references(yaml),
         vec![
-            CORE_ACTION,
+            pinned.as_str(),
             "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@main"
         ]
     );
+    assert!(is_sha_pinned_core_action(&pinned));
+    for reference in [
+        "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop",
+        "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@main",
+        "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint",
+        "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6",
+        "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ED07DD6049A9A8A080E7CBF712A879C1082F6478",
+        "stSoftwareAU/NEAT-AI-other/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478",
+        "stSoftwareAU/NEAT-AI-core/.github/actions/other@ed07dd6049a9a8a080e7cbf712a879c1082f6478",
+    ] {
+        assert!(
+            !is_sha_pinned_core_action(reference),
+            "`{reference}` must not count as core's SHA-pinned action"
+        );
+    }
     assert!(installs_markdownlint(
         "        run: npm install -g --ignore-scripts markdownlint-cli2@0.23.0\n"
     ));

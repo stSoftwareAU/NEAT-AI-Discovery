@@ -14,12 +14,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 The `markdownlint` job in `.github/workflows/markdown-lint.yml` keeps its
 checkout and `quality/lint_scope.sh` gate (Issue #2560), then calls
-`stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop` with its own
-checkout off. The action sets up an exact patched Node and runs the family's
-pinned markdownlint-cli2 against this repository's `.markdownlint-cli2.jsonc`,
-so a bump is one change in core. `renovate.json` no longer tracks the pin, and
-the workflow tests for Issues #1484, #2555 and #2560 now check the call to
-core's action instead of the moved steps.
+`stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint` with its own checkout
+off, pinned to a core commit SHA like every other action. The action sets up an
+exact patched Node and runs the family's pinned markdownlint-cli2 against this
+repository's `.markdownlint-cli2.jsonc`; moving the lint forward means moving
+that SHA. `renovate.json` no longer tracks the pin, and the workflow tests for
+Issues #1484, #2555 and #2560 now check the SHA-pinned call to core's action
+instead of the moved steps.
 
 #### CI version bump now restamps fuzz/Cargo.lock (Issue #2573)
 
