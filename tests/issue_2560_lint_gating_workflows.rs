@@ -45,8 +45,9 @@ const GATED_JOBS: [GatedJob; 3] = [
         file: "markdown-lint.yml",
         job: "markdownlint",
         scope: "markdown",
-        gated_steps: 3,
-        last_step: "- name: Run markdownlint-cli2",
+        // NEAT-AI-core#1079: Node setup, install and lint are one core action.
+        gated_steps: 1,
+        last_step: "- name: Run NEAT-AI-core's Markdown lint",
     },
     GatedJob {
         file: "shellcheck.yml",

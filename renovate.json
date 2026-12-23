@@ -8,7 +8,7 @@
     "External crates.io dependencies are held for at least 24h after publish to dodge fast-flagged supply-chain attacks; internal first-party (stSoftwareAU/*) deps are exempt.",
     "Internal stSoftwareAU/* git deps bypass the wait — they are first-party releases. This repository currently has no internal git deps in Cargo.toml; the rule is kept so future internal deps inherit the bypass automatically.",
     "Renovate is the defence-in-depth layer; bump-deps.sh also enforces the same window when it runs locally or on the per-PR dependency-bump path (the weekly upgrade-dependencies.yml cron was removed in Issue #1282).",
-    "Issue #1484: the markdownlint-cli2 npm tool is pinned inline in .github/workflows/markdown-lint.yml (no package.json manifest exists). A customManagers regex entry tracks that pin so Renovate keeps it current, and the npm packageRule below holds bumps for the same 24h quarantine window as every other external dependency.",
+    "Issue #1484: the markdownlint-cli2 pin now lives in NEAT-AI-core's Markdown lint action, which .github/workflows/markdown-lint.yml calls (NEAT-AI-core#1079), so this repository no longer tracks it. The npm packageRule below still holds the renovate CLI pin for the same 24h quarantine window as every other external dependency.",
     "Issue #1913: the CI spell-check job installs codespell from .github/requirements/codespell-requirements.txt with pip --require-hashes. The pip_requirements manager below tracks that file (its default file patterns do not cover .github/requirements/), and the pip packageRule holds bumps for the same 24h quarantine window.",
     "Issue #1916: ORDERING IS LOAD-BEARING. Renovate merges packageRules in array order and the LAST matching rule wins, so the internal stSoftwareAU/* bypass MUST remain the final entry of packageRules — placed earlier, the manager-scoped rules that follow it (cargo, github-actions) silently override it back to 24h. Do not reorder packageRules without re-reading tests/issue_1916_renovate_rule_ordering.rs.",
     "Issue #1916: source-URL matching uses matchSourceUrls with glob patterns. The predecessor key matchSourceUrlPrefixes was deprecated in favour of matchSourceUrls and removed in Renovate 40 — reintroducing it makes the rule a validation error or a silently non-matching no-op.",
@@ -20,18 +20,6 @@
     ]
   },
   "customManagers": [
-    {
-      "customType": "regex",
-      "description": "Track the markdownlint-cli2 version pinned inline in the markdown-lint workflow (Issue #1484).",
-      "managerFilePatterns": [
-        "/^\\.github/workflows/markdown-lint\\.yml$/"
-      ],
-      "matchStrings": [
-        "markdownlint-cli2@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
-      ],
-      "datasourceTemplate": "npm",
-      "depNameTemplate": "markdownlint-cli2"
-    },
     {
       "customType": "regex",
       "description": "Track the renovate CLI version pinned inline in the renovate-validate workflow (Issue #1916).",
@@ -47,7 +35,7 @@
   ],
   "packageRules": [
     {
-      "description": "External npm tools pinned in workflows (e.g. markdownlint-cli2): hold for 24h after publish (Issue #1484).",
+      "description": "External npm tools pinned in workflows (e.g. the renovate CLI): hold for 24h after publish (Issue #1484).",
       "matchManagers": [
         "custom.regex"
       ],

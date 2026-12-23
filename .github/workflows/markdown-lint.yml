@@ -49,19 +49,16 @@ jobs:
         id: scope
         shell: bash
         run: ./quality/lint_scope.sh markdown
-      # actions/setup-node@v5
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      # NEAT-AI-core#1079: the family's one Markdown lint lives in core. The
+      # composite action sets up an exact patched Node and runs the family's
+      # pinned markdownlint-cli2 (installed with --ignore-scripts, Issue #1484)
+      # against this repository's own `.markdownlint-cli2.jsonc`. The checkout
+      # above stays here because lint_scope.sh needs the tree and HEAD^1 before
+      # the action runs, so the action's own checkout is off. It is pinned to a
+      # core commit because the organisation requires SHA-pinned actions;
+      # moving the lint forward means moving this SHA.
+      - name: Run NEAT-AI-core's Markdown lint
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # NEAT-AI-core Develop 2026-12-23
         if: steps.scope.outputs.run == 'true'
         with:
-          node-version: "22"
-      - name: Install markdownlint-cli2
-        if: steps.scope.outputs.run == 'true'
-        # Version-pinned and lifecycle scripts disabled to harden the
-        # supply chain (Issue #1484): a poisoned release cannot silently
-        # bump the resolved version or run install/postinstall scripts on
-        # the runner. Renovate keeps this pin current under the shared
-        # >=24h quarantine via the customManager in renovate.json.
-        run: npm install -g --loglevel=error --ignore-scripts markdownlint-cli2@0.23.0
-      - name: Run markdownlint-cli2
-        if: steps.scope.outputs.run == 'true'
-        run: markdownlint-cli2
+          checkout: "false"
