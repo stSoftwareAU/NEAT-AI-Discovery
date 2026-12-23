@@ -6,109 +6,92 @@
 //! otherwise fully-pinned supply chain (class A03, Software Supply Chain
 //! Failures).
 //!
-//! This test enforces the configuration-level contract for the fix:
+//! NEAT-AI-core#1079 moved the install into NEAT-AI-core's family Markdown
+//! lint composite action, which pins an exact `markdownlint-cli2@<x.y.z>`
+//! and installs it with `--ignore-scripts`, so a bump is one change in core.
+//! This test enforces the configuration-level contract that remains here:
 //!
-//!   1. The install step in `.github/workflows/markdown-lint.yml` pins an
-//!      exact `markdownlint-cli2@<x.y.z>` version.
-//!   2. That install disables lifecycle scripts (`--ignore-scripts`) so a
-//!      poisoned release cannot run a `postinstall` on the runner.
-//!   3. `renovate.json` manages the pinned version via a custom manager so
-//!      it still receives quarantined (>= 24h) bumps like every other
-//!      external dependency.
+//!   1. `.github/workflows/markdown-lint.yml` runs exactly
+//!      `stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop`.
+//!   2. It does not install markdownlint-cli2 itself, so no second,
+//!      unmanaged copy of the pin can drift from core's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+const CORE_ACTION: &str = "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop";
 
 fn workflow_path() -> PathBuf {
-    root().join(".github/workflows/markdown-lint.yml")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/markdown-lint.yml")
 }
 
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
-/// Return the `run:` line that installs markdownlint-cli2 via npm.
-fn npm_install_line(workflow: &str) -> &str {
+/// The `uses:` references in `workflow`, without comments or list markers.
+fn uses_references(workflow: &str) -> Vec<&str> {
     workflow
         .lines()
-        .find(|line| line.contains("npm install") && line.contains("markdownlint-cli2"))
-        .unwrap_or_else(|| {
-            panic!("markdown-lint.yml must install markdownlint-cli2 via npm (Issue #1484)")
-        })
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.strip_prefix("- ").unwrap_or(line).trim_start())
+        .filter_map(|line| line.strip_prefix("uses:"))
+        .map(|rest| rest.split('#').next().unwrap_or(rest).trim())
+        .collect()
 }
 
-/// True when `s` contains `markdownlint-cli2@` followed by a semver
-/// (`x.y.z`).
-fn has_pinned_version(s: &str) -> bool {
-    let Some(idx) = s.find("markdownlint-cli2@") else {
-        return false;
-    };
-    let after = &s[idx + "markdownlint-cli2@".len()..];
-    // First token must look like `NUMBER.NUMBER.NUMBER`.
-    let token: String = after.chars().take_while(|c| !c.is_whitespace()).collect();
-    let parts: Vec<&str> = token.split('.').collect();
-    parts.len() >= 3
-        && parts[..3]
-            .iter()
-            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+/// True when a non-comment line of `workflow` installs markdownlint-cli2.
+fn installs_markdownlint(workflow: &str) -> bool {
+    workflow
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .any(|line| line.contains("install") && line.contains("markdownlint-cli2"))
 }
 
 #[test]
-fn markdownlint_install_is_version_pinned() {
+fn markdown_lint_runs_cores_action_at_develop() {
     let workflow = read(&workflow_path());
-    let line = npm_install_line(&workflow);
-    assert!(
-        has_pinned_version(line),
-        "the markdownlint-cli2 install in markdown-lint.yml must pin an \
-         exact `markdownlint-cli2@<x.y.z>` version (Issue #1484) — found: {line}"
-    );
-    // The bare, unpinned form must be gone.
-    assert!(
-        !workflow.contains("markdownlint-cli2\n") || has_pinned_version(line),
-        "markdown-lint.yml must not install an unpinned markdownlint-cli2 \
-         (Issue #1484)"
+    let calls = uses_references(&workflow)
+        .into_iter()
+        .filter(|reference| *reference == CORE_ACTION)
+        .count();
+    assert_eq!(
+        calls, 1,
+        "markdown-lint.yml must run `{CORE_ACTION}` exactly once \
+         (NEAT-AI-core#1079, Issue #1484)"
     );
 }
 
 #[test]
-fn markdownlint_install_disables_lifecycle_scripts() {
+fn markdown_lint_does_not_install_markdownlint_itself() {
     let workflow = read(&workflow_path());
-    let line = npm_install_line(&workflow);
     assert!(
-        line.contains("--ignore-scripts"),
-        "the markdownlint-cli2 install must pass `--ignore-scripts` so a \
-         poisoned release cannot run install/postinstall scripts on the \
-         runner (Issue #1484) — found: {line}"
+        !installs_markdownlint(&workflow),
+        "markdown-lint.yml must leave the pinned markdownlint-cli2 install to \
+         NEAT-AI-core's action (NEAT-AI-core#1079, Issue #1484)"
     );
 }
 
 #[test]
-fn renovate_manages_the_pinned_markdownlint_version() {
-    let contents = read(&root().join("renovate.json"));
-    assert!(
-        contents.contains("markdownlint-cli2"),
-        "renovate.json must reference markdownlint-cli2 so the pinned \
-         workflow version still receives managed, quarantined bumps \
-         (Issue #1484)"
+fn detectors_reject_the_wrong_input() {
+    let yaml = concat!(
+        "      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop  # note\n",
+        "      # - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@main\n",
+        "      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@main\n",
     );
-    assert!(
-        contents.contains("customManagers"),
-        "renovate.json must use a customManagers entry to track the \
-         markdownlint-cli2 version embedded in the workflow (Issue #1484)"
+    assert_eq!(
+        uses_references(yaml),
+        vec![
+            CORE_ACTION,
+            "stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@main"
+        ]
     );
-    assert!(
-        contents.contains("\"npm\""),
-        "renovate.json must declare the npm datasource for the \
-         markdownlint-cli2 custom manager (Issue #1484)"
-    );
-    // The npm bump must inherit the >= 24h quarantine window.
-    assert!(
-        contents.contains("minimumReleaseAge"),
-        "renovate.json must apply a minimumReleaseAge quarantine to the \
-         markdownlint-cli2 npm dependency (Issue #1484)"
-    );
+    assert!(installs_markdownlint(
+        "        run: npm install -g --ignore-scripts markdownlint-cli2@0.23.0\n"
+    ));
+    assert!(!installs_markdownlint(
+        "      # npm install -g markdownlint-cli2@0.23.0\n"
+    ));
 }

@@ -348,27 +348,24 @@ fn security_workflow_cargo_installs_are_quiet_locked_and_pinned() {
 }
 
 // ============================================================================
-// 4. markdown-lint.yml and renovate-validate.yml: npm installs are quiet and
-//    keep --ignore-scripts.
+// 4. renovate-validate.yml: npm installs are quiet and keep --ignore-scripts.
+//    markdown-lint.yml installs nothing itself since NEAT-AI-core#1079; core's
+//    Markdown lint action does.
 // ============================================================================
 
 #[test]
 fn npm_installs_are_quiet_and_skip_lifecycle_scripts() {
-    for relative in [
-        ".github/workflows/markdown-lint.yml",
-        ".github/workflows/renovate-validate.yml",
-    ] {
-        let body = read_repo_file(relative);
-        let install = workflow_run_commands(&body)
-            .into_iter()
-            .find(|command| command.starts_with("npm install"))
-            .unwrap_or_else(|| panic!("{relative} must install a tool via npm (Issue #2555)"));
-        assert!(
-            is_quiet_npm_install(&install),
-            "the npm install in {relative} must carry `--loglevel=error` and \
-             `--ignore-scripts` (Issue #2555): {install}"
-        );
-    }
+    let relative = ".github/workflows/renovate-validate.yml";
+    let body = read_repo_file(relative);
+    let install = workflow_run_commands(&body)
+        .into_iter()
+        .find(|command| command.starts_with("npm install"))
+        .unwrap_or_else(|| panic!("{relative} must install a tool via npm (Issue #2555)"));
+    assert!(
+        is_quiet_npm_install(&install),
+        "the npm install in {relative} must carry `--loglevel=error` and \
+         `--ignore-scripts` (Issue #2555): {install}"
+    );
 }
 
 // ============================================================================
