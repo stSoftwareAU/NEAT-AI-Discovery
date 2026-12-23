@@ -18,7 +18,7 @@ crate-type = ["cdylib", "rlib"]  # cdylib for .so/.dylib, rlib for Rust integrat
 
 [dependencies]
 # Squash maths and the squash name table are owned by core (Issue #2611).
-neat-compact-f32 = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.47.11" }
+neat-compact-f32 = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.47.15" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 anyhow = "1.0"
