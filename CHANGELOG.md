@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+#### Dependabot moves the Markdown lint pin to each core release (NEAT-AI-core#1081)
+
+The new `.github/dependabot.yml` runs the `github-actions` updater weekly,
+allowed only NEAT-AI-core, with a seven-day cooldown. The pin's trailing
+comment in `.github/workflows/markdown-lint.yml` now names the core release
+the SHA is (`v0.47.15`), so Dependabot rewrites the SHA and the comment
+together instead of someone editing them by hand.
+
 #### Markdown lint runs NEAT-AI-core's shared action (NEAT-AI-core#1079)
 
 The `markdownlint` job in `.github/workflows/markdown-lint.yml` keeps its

@@ -14,7 +14,8 @@
 //!   1. `.github/workflows/markdown-lint.yml` runs
 //!      `stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint` exactly once,
 //!      pinned to a 40-character core commit SHA (the organisation requires
-//!      SHA-pinned actions; any SHA, so moving the lint forward is one edit).
+//!      SHA-pinned actions; any SHA, so Dependabot's moves of the pin to each
+//!      new core release still pass, NEAT-AI-core#1081).
 //!   2. It does not install markdownlint-cli2 itself, so no second,
 //!      unmanaged copy of the pin can drift from core's.
 

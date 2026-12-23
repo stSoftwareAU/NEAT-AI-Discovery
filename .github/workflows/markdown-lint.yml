@@ -55,10 +55,11 @@ jobs:
       # against this repository's own `.markdownlint-cli2.jsonc`. The checkout
       # above stays here because lint_scope.sh needs the tree and HEAD^1 before
       # the action runs, so the action's own checkout is off. It is pinned to a
-      # core commit because the organisation requires SHA-pinned actions;
-      # moving the lint forward means moving this SHA.
+      # core commit because the organisation requires SHA-pinned actions. The
+      # trailing comment names the core release that SHA is, so Dependabot
+      # moves both to each new core release (NEAT-AI-core#1081).
       - name: Run NEAT-AI-core's Markdown lint
-        uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # NEAT-AI-core Develop 2026-12-23
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # v0.47.15
         if: steps.scope.outputs.run == 'true'
         with:
           checkout: "false"
