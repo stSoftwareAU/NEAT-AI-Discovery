@@ -402,7 +402,8 @@ fn test_threshold_effect_produces_addneuron_candidate() {
                 neuron("hidden-steep", "hidden", "TANH"),
                 neuron("output-1", "output", "IDENTITY"),
             ],
-            vec![],
+            // Issue #2640: the dampening neuron goes in series on this input -> steep synapse.
+            vec![synapse("input-threshold", "hidden-steep", 0.5)],
         ),
     );
 

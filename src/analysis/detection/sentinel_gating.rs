@@ -39,14 +39,16 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::types::DiscoverRecord;
-use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
+use crate::{CoordinatedStructuralCandidateJson, CreatureJson};
 
 // Constants moved to constants.rs (Issue #424)
 use crate::analysis::constants::{
     CANDIDATE_SENTINELS, MIN_DISCOVERY_SAMPLE_COUNT as MIN_SAMPLES, SENTINEL_TOLERANCE,
 };
 // Shared sentinel-cluster rule (Issue #2042)
-use crate::analysis::detection::helpers::{existing_neuron_uuids, first_free_neuron_uuid};
+use crate::analysis::detection::helpers::{
+    evaluation_order, existing_neuron_uuids, first_free_neuron_uuid, gate_operations,
+};
 use crate::analysis::detection::sentinel_cluster::assess_sentinel_cluster;
 use crate::analysis::utils::deadline_passed;
 
@@ -215,7 +217,8 @@ fn estimate_gating_improvement(
 /// For an observation `obs` with sentinel at `s` connected to targets `[t1, t2, ...]`:
 ///
 /// 1. **`AddNeuron`** — gate neuron with `STEP` squash and bias computed to place the
-///    step threshold between the sentinel and useful range.
+///    step threshold between the sentinel and useful range, placed before its earliest
+///    downstream target (Issue #2640).
 /// 2. **`AddSynapse`** (obs → gate) — weight 1.0 feeding the observation into the gate.
 /// 3. **`AddSynapse`** (gate → `t_i`) — for each downstream target, a synapse carrying
 ///    the gated signal with the original connection weight.
@@ -257,6 +260,7 @@ fn sentinel_gating_to_coordinated_candidates_with_observer(
     work_observer: &mut impl FnMut(),
 ) -> Vec<CoordinatedStructuralCandidateJson> {
     let existing = existing_neuron_uuids(creature);
+    let order = evaluation_order(creature);
 
     // Issue #2479: from_uuid -> [(to_uuid, weight)], in synapse order, built once.
     let mut downstream_by_source: HashMap<&str, Vec<(&str, f32)>> = HashMap::new();
@@ -305,32 +309,16 @@ fn sentinel_gating_to_coordinated_candidates_with_observer(
             }
         });
 
-        let mut operations = Vec::new();
-
-        // 1. Add the gate neuron with STEP activation
-        operations.push(CoordinatedStructuralOpJson::AddNeuron {
-            neuron_uuid: gate_uuid.clone(),
-            neuron_type: "hidden".to_string(),
-            squash: "STEP".to_string(),
-            bias: gate_bias,
-            insert_before_neuron_uuid: None,
-        });
-
-        // 2. Connect observation → gate
-        operations.push(CoordinatedStructuralOpJson::AddSynapse {
-            from_neuron_uuid: c.neuron_uuid.clone(),
-            to_neuron_uuid: gate_uuid.clone(),
-            weight: 1.0,
-        });
-
-        // 3. Connect gate → each downstream target
-        for (target_uuid, original_weight) in &downstream_targets {
-            operations.push(CoordinatedStructuralOpJson::AddSynapse {
-                from_neuron_uuid: gate_uuid.clone(),
-                to_neuron_uuid: target_uuid.to_string(),
-                weight: *original_weight,
-            });
-        }
+        // Gate STEP neuron, obs -> gate, then gate -> each target (Issue #2640: placed before its first target).
+        let operations = gate_operations(
+            &c.neuron_uuid,
+            &gate_uuid,
+            "STEP",
+            gate_bias,
+            1.0,
+            &downstream_targets,
+            &order,
+        );
 
         results.push(CoordinatedStructuralCandidateJson {
             remove_neuron_compensation: None,
@@ -361,6 +349,7 @@ fn sentinel_gating_to_coordinated_candidates_with_observer(
 #[cfg(test)]
 mod issue_2479_tests {
     use super::*;
+    use crate::CoordinatedStructuralOpJson;
 
     fn candidate(uuid: &str) -> SentinelGatingCandidate {
         SentinelGatingCandidate {

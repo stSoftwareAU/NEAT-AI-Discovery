@@ -15,13 +15,15 @@
 //! | [`weighted_confidence`] | Multi-factor confidence scoring | 14+ |
 //! | [`existing_neuron_uuids`] | Set of UUIDs the creature already has (Issue #2359) | 10 |
 //! | [`first_free_neuron_uuid`] | Re-salt a synthetic UUID until it is unused (Issue #2359) | 10 |
+//! | [`evaluation_order`] | Position of each neuron in `creature.neurons` (Issue #2640) | bounded_range, sentinel_gating |
+//! | [`gate_operations`] | Gate neuron wired source → gate → targets, placed before its first target (Issue #2640) | bounded_range, sentinel_gating |
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for neural network computation (Issue #873)
 
 use std::collections::{HashMap, HashSet};
 
 use crate::types::DiscoverRecord;
-use crate::{CoordinatedStructuralCandidateJson, CreatureJson};
+use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
 
 /// Most inputs one new hidden neuron is connected to (Issue #2635).
 ///
@@ -249,4 +251,60 @@ pub fn first_free_neuron_uuid(
         }
     }
     unreachable!("a finite set of existing neurons cannot occupy every u32 salt (Issue #2359)")
+}
+
+/// Position of each neuron in `creature.neurons` (Issue #2640).
+///
+/// On a duplicate uuid the first entry wins, as a `find` would.
+pub(crate) fn evaluation_order(creature: &CreatureJson) -> HashMap<&str, usize> {
+    let mut order = HashMap::with_capacity(creature.neurons.len());
+    for (position, n) in creature.neurons.iter().enumerate() {
+        order.entry(n.uuid.as_str()).or_insert(position);
+    }
+    order
+}
+
+/// Ops for a gate neuron that reads `source_uuid` and feeds each of `targets` (Issue #2640).
+///
+/// The source's own synapses stay. The gate is placed before the earliest listed target
+/// (`insert_before_neuron_uuid`): with no hint the controller inserts a hidden neuron just
+/// before the first output, and a forward-only creature then refuses the gate's synapse
+/// into a hidden target. `direction` is 1.0, or -1.0 for a gate that reads the source
+/// inverted; outgoing weights are inverted too, so each target sees the source's sign.
+pub(crate) fn gate_operations(
+    source_uuid: &str,
+    gate_uuid: &str,
+    squash: &str,
+    gate_bias: f32,
+    direction: f32,
+    targets: &[(&str, f32)],
+    order: &HashMap<&str, usize>,
+) -> Vec<CoordinatedStructuralOpJson> {
+    let placement = targets
+        .iter()
+        .filter_map(|(target, _)| order.get(target).map(|&position| (position, *target)))
+        .min()
+        .map(|(_, target)| target.to_string());
+
+    let mut operations = Vec::with_capacity(2 + targets.len());
+    operations.push(CoordinatedStructuralOpJson::AddNeuron {
+        neuron_uuid: gate_uuid.to_string(),
+        neuron_type: "hidden".to_string(),
+        squash: squash.to_string(),
+        bias: gate_bias,
+        insert_before_neuron_uuid: placement,
+    });
+    operations.push(CoordinatedStructuralOpJson::AddSynapse {
+        from_neuron_uuid: source_uuid.to_string(),
+        to_neuron_uuid: gate_uuid.to_string(),
+        weight: direction,
+    });
+    for (target, original_weight) in targets {
+        operations.push(CoordinatedStructuralOpJson::AddSynapse {
+            from_neuron_uuid: gate_uuid.to_string(),
+            to_neuron_uuid: target.to_string(),
+            weight: original_weight * direction,
+        });
+    }
+    operations
 }

@@ -28,7 +28,9 @@
 //! ## Recommended Actions
 //!
 //! When bimodality is detected, we recommend adding a new neuron to split the
-//! bimodal neuron. Each candidate includes bias offsets targeting each mode.
+//! bimodal neuron. Each candidate includes bias offsets targeting each mode. The split
+//! neuron reads the original's strongest inputs (at most `MAX_NEW_NEURON_INPUTS`) and
+//! feeds each of the original's targets at half weight (Issue #2640).
 //!
 //! ## `CATEGORICAL_ERROR` / quantised error regime (Issue #1247)
 //!
@@ -48,11 +50,19 @@
     clippy::cast_precision_loss,
     clippy::cast_sign_loss
 )] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use super::helpers::{build_record_map, existing_neuron_uuids, first_free_neuron_uuid};
+use std::collections::HashMap;
+
+use super::helpers::{
+    MAX_NEW_NEURON_INPUTS, build_record_map, existing_neuron_uuids, first_free_neuron_uuid,
+};
+use crate::analysis::utils::top_k::select_top_k_by;
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
 
 use crate::analysis::constants::MIN_DISCOVERY_SAMPLE_COUNT;
+
+/// Factor on each original outgoing weight for the split neuron's synapse to that target (Issue #2640).
+const SPLIT_OUTGOING_WEIGHT_FACTOR: f32 = 0.5;
 
 /// Minimum ratio of the largest gap to the median gap to consider a distribution
 /// bimodal. A value of 5.0 means the biggest gap must be at least 5× the median.
@@ -277,8 +287,13 @@ fn variance(values: &[f32]) -> f32 {
 
 /// Convert bimodal neuron candidates into coordinated structural candidates.
 ///
-/// Each bimodal neuron produces an `AddNeuron` coordinated candidate to split
-/// the neuron into two, with bias offsets targeting each mode.
+/// Each bimodal neuron produces a coordinated candidate that adds a split neuron
+/// with bias offsets targeting each mode (Issue #2359).
+///
+/// The split neuron is wired like the original (Issue #2640): it reads the original's
+/// incoming synapses at their own weight, keeping the `MAX_NEW_NEURON_INPUTS` strongest
+/// by |weight|, and feeds each outgoing target at half the original weight. A neuron
+/// with no incoming or no outgoing synapse is skipped.
 ///
 /// The new neuron's UUID is `{uuid}-split-lower`, or `{uuid}-split-lower-{n}`
 /// when that is already taken, so it never reuses an existing neuron UUID
@@ -288,27 +303,67 @@ pub fn bimodal_neurons_to_coordinated_candidates(
     creature: &CreatureJson,
 ) -> Vec<CoordinatedStructuralCandidateJson> {
     let existing = existing_neuron_uuids(creature);
+    // Issue #2640: per-neuron incoming and outgoing synapses, in synapse order, built once.
+    let mut incoming: HashMap<&str, Vec<(&str, f32)>> = HashMap::new();
+    let mut outgoing: HashMap<&str, Vec<(&str, f32)>> = HashMap::new();
+    for s in &creature.synapses {
+        incoming
+            .entry(s.to_uuid.as_str())
+            .or_default()
+            .push((s.from_uuid.as_str(), s.weight));
+        outgoing
+            .entry(s.from_uuid.as_str())
+            .or_default()
+            .push((s.to_uuid.as_str(), s.weight));
+    }
     let mut results = Vec::with_capacity(candidates.len());
 
     for c in candidates {
+        let (Some(inputs), Some(targets)) = (
+            incoming.get(c.neuron_uuid.as_str()),
+            outgoing.get(c.neuron_uuid.as_str()),
+        ) else {
+            continue;
+        };
+
+        // Keep the strongest inputs, best first (Issue #2640)
+        let inputs = select_top_k_by(inputs.clone(), MAX_NEW_NEURON_INPUTS, |a, b| {
+            b.1.abs().total_cmp(&a.1.abs())
+        });
+
         // Create a new neuron biased toward the mode that the original neuron
         // does not naturally favour. The original neuron keeps its current bias
         // (close to one mode); the new neuron is biased toward the other mode.
         let new_neuron_bias = c.lower_mode_mean;
+        let new_uuid = first_free_neuron_uuid(&existing, |salt| {
+            if salt == 0 {
+                format!("{}-split-lower", c.neuron_uuid)
+            } else {
+                format!("{}-split-lower-{salt}", c.neuron_uuid)
+            }
+        });
 
-        let operations = vec![CoordinatedStructuralOpJson::AddNeuron {
-            neuron_uuid: first_free_neuron_uuid(&existing, |salt| {
-                if salt == 0 {
-                    format!("{}-split-lower", c.neuron_uuid)
-                } else {
-                    format!("{}-split-lower-{salt}", c.neuron_uuid)
-                }
-            }),
+        let mut operations = vec![CoordinatedStructuralOpJson::AddNeuron {
+            neuron_uuid: new_uuid.clone(),
             neuron_type: "hidden".to_string(),
             squash: c.current_squash.clone(),
             bias: new_neuron_bias,
             insert_before_neuron_uuid: Some(c.neuron_uuid.clone()),
         }];
+        for (from, weight) in inputs {
+            operations.push(CoordinatedStructuralOpJson::AddSynapse {
+                from_neuron_uuid: from.to_string(),
+                to_neuron_uuid: new_uuid.clone(),
+                weight,
+            });
+        }
+        for (to, weight) in targets {
+            operations.push(CoordinatedStructuralOpJson::AddSynapse {
+                from_neuron_uuid: new_uuid.clone(),
+                to_neuron_uuid: to.to_string(),
+                weight: weight * SPLIT_OUTGOING_WEIGHT_FACTOR,
+            });
+        }
 
         results.push(CoordinatedStructuralCandidateJson {
             remove_neuron_compensation: None,
