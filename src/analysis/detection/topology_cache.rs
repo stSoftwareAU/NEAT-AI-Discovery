@@ -5,7 +5,7 @@
 //! Input and output UUID sets grow from neurons listed in the creature, not
 //! from its declared observation widths.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::CreatureJson;
 
@@ -14,6 +14,9 @@ use crate::CreatureJson;
 /// Computed once per `analyze_all` call and shared (via `Arc`) across all
 /// detection modules in the parallel dispatch phase, eliminating redundant
 /// `HashMap` / `HashSet` construction.
+///
+/// The UUID sets are ordered because detection modules walk them to build their
+/// candidates, and a hash order would differ between identical runs (Issue #2634).
 #[derive(Debug)]
 pub struct CreatureTopologyCache {
     /// Maps `to_uuid → [from_uuid, …]` (incoming synapses per neuron).
@@ -21,11 +24,11 @@ pub struct CreatureTopologyCache {
     /// Maps `from_uuid → [to_uuid, …]` (outgoing synapses per neuron).
     pub fan_out: HashMap<String, Vec<String>>,
     /// UUIDs of hidden neurons.
-    pub hidden_uuids: HashSet<String>,
+    pub hidden_uuids: BTreeSet<String>,
     /// UUIDs of output neurons.
-    pub output_uuids: HashSet<String>,
+    pub output_uuids: BTreeSet<String>,
     /// UUIDs of input neurons.
-    pub input_uuids: HashSet<String>,
+    pub input_uuids: BTreeSet<String>,
     /// Nested map for zero-copy synapse existence checks: `from_uuid → {to_uuid, …}`.
     existing_synapse_set: HashMap<String, HashSet<String>>,
     /// Nested map for zero-copy synapse weight lookups: `from_uuid → (to_uuid → weight)`.
@@ -42,9 +45,9 @@ impl CreatureTopologyCache {
         let synapse_count = creature.synapses.len();
 
         // Classify neurons by type in a single pass.
-        let mut hidden_uuids = HashSet::with_capacity(neuron_count);
-        let mut output_uuids = HashSet::new();
-        let mut input_uuids = HashSet::new();
+        let mut hidden_uuids = BTreeSet::new();
+        let mut output_uuids = BTreeSet::new();
+        let mut input_uuids = BTreeSet::new();
 
         for n in &creature.neurons {
             match n.neuron_type.as_str() {

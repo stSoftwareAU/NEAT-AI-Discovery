@@ -296,7 +296,7 @@ pub fn detect_skip_connection_candidates_observed(
     deadline: &Option<SystemTime>,
     mut on_step: impl FnMut(),
 ) -> SkipConnectionScan {
-    let hidden_uuids: HashSet<&str> = creature
+    let hidden_uuids: Vec<&str> = creature
         .neurons
         .iter()
         .filter(|n| n.neuron_type == "hidden")
@@ -313,12 +313,12 @@ pub fn detect_skip_connection_candidates_observed(
     // Only consider hidden neurons with sufficient samples
     let qualified_hidden: Vec<&str> = hidden_uuids
         .iter()
-        .filter(|&&uuid| {
+        .copied()
+        .filter(|uuid| {
             records_map
                 .get(uuid)
                 .is_some_and(|r| r.len() >= MIN_DISCOVERY_SAMPLE_COUNT)
         })
-        .copied()
         .collect();
 
     if qualified_hidden.is_empty() {

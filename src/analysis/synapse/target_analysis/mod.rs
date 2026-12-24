@@ -26,6 +26,7 @@ use crate::analysis::cache::RecordCache;
 use crate::analysis::diagnostics::TargetMap;
 use crate::analysis::gpu::GpuWorkQueue;
 use crate::analysis::samples::HelpfulSample;
+use crate::analysis::synapse::adaptive_proposal::{AcceptanceTracker, WeightSearch};
 use crate::analysis::utils::{
     OrderedNeuron, deadline_passed, order_eligible_sources, verbose_enabled,
 };
@@ -58,9 +59,6 @@ pub(crate) struct TargetAnalysisContext<'a> {
     pub timing_collector: Arc<crate::analysis::shared::TimingCollector>,
     pub deadline: Option<SystemTime>,
     pub threshold: f32,
-    /// Issue #1019: Adaptive proposal acceptance tracker for sigma adaptation.
-    pub acceptance_tracker:
-        Arc<std::sync::Mutex<crate::analysis::synapse::adaptive_proposal::AcceptanceTracker>>,
     /// Issue #1020: Temperature for exploration-exploitation balance.
     ///
     /// Default 1.0 preserves existing behaviour. Higher values lower effective
@@ -86,10 +84,6 @@ pub(crate) struct TargetAnalysisContext<'a> {
     /// candidate; every disposition in that loop — accept or counted rejection —
     /// counts once on the accounted side.
     pub ledger: Arc<crate::analysis::candidate_reconciliation::CandidateLedger>,
-    /// Issue #4140: remaining targets are skipped once `target_saturated` dominates.
-    pub saturation_aborted: Arc<std::sync::atomic::AtomicBool>,
-    /// Issue #4140: a productive pass must not abort even if later targets saturate.
-    pub any_candidates: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Results from analysing a single target neuron.
@@ -109,6 +103,18 @@ pub(crate) struct TargetAnalysisResults {
     /// *scored* existing synapse, positive or not, and how many of the
     /// source's outgoing synapses were scored in this target pass.
     pub removal_gain_by_source: HashMap<String, (f32, usize)>,
+    /// Issue #1019: this target's own copy of the acceptance tracker.
+    pub acceptance_tracker: AcceptanceTracker,
+    /// Each weight search this target ran, for the tracker that the next wave
+    /// starts from (Issue #2634).
+    pub weight_searches: Vec<WeightSearch>,
+}
+
+impl TargetAnalysisResults {
+    /// Whether this target kept any candidate.
+    pub(crate) fn is_productive(&self) -> bool {
+        !self.helpful.is_empty() || !self.harmful.is_empty() || !self.coordinated.is_empty()
+    }
 }
 
 /// Metadata about input neurons with records, for inclusion in analysis metadata.
@@ -161,6 +167,7 @@ pub(crate) fn analyse_single_target(
     cache: &RecordCache,
     gpu: &GpuWorkQueue,
     ctx: &TargetAnalysisContext,
+    acceptance_tracker: AcceptanceTracker,
 ) -> Result<TargetAnalysisResults> {
     let mut results = TargetAnalysisResults {
         helpful: Vec::new(),
@@ -175,6 +182,8 @@ pub(crate) fn analyse_single_target(
             max_index: 0,
         },
         removal_gain_by_source: HashMap::new(),
+        acceptance_tracker,
+        weight_searches: Vec::new(),
     };
 
     crate::watchdog::beat(format!(
@@ -359,23 +368,6 @@ pub(crate) fn analyse_single_target(
             let dropped = u32::try_from(sources_to_process.len()).unwrap_or(u32::MAX);
             ctx.diagnostics.record_target_saturated_drops(dropped);
             sources_to_process.clear();
-            let saturated = ctx.diagnostics.target_saturated_drop_count();
-            let candidates_kept = ctx
-                .any_candidates
-                .load(std::sync::atomic::Ordering::Relaxed);
-            if crate::analysis::diagnostics::target_saturated_should_abort_pass(
-                saturated,
-                saturated,
-                candidates_kept,
-            ) {
-                ctx.saturation_aborted
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-                tracing::warn!(
-                    saturated_drops = saturated,
-                    "pass aborted: saturation-dominant (target_saturated), \
-                     remaining targets skipped"
-                );
-            }
         }
     }
 
@@ -482,12 +474,6 @@ pub(crate) fn analyse_single_target(
             cache,
             &mut results,
         )?;
-    }
-
-    if !results.helpful.is_empty() || !results.harmful.is_empty() || !results.coordinated.is_empty()
-    {
-        ctx.any_candidates
-            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     Ok(results)

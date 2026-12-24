@@ -120,16 +120,19 @@ pub fn pearson_correlation_samples(
 /// Pairs values by shared keys (typically `obs_index`). Returns `0.0` when
 /// the number of shared entries is below `min_samples` or variance is near
 /// zero, and is never non-finite: an `f32` covariance or variance overflow
-/// from finite inputs returns `0.0` (Issue #2343).
+/// from finite inputs returns `0.0` (Issue #2343). Pairs are summed in key order,
+/// because a float sum in hash order differs between identical runs (Issue #2634).
 pub fn pearson_correlation_hashmaps(
     map_a: &HashMap<u32, f32>,
     map_b: &HashMap<u32, f32>,
     min_samples: usize,
 ) -> f32 {
-    let vals: Vec<(f32, f32)> = map_a
+    let mut shared: Vec<(u32, f32, f32)> = map_a
         .iter()
-        .filter_map(|(k, &va)| map_b.get(k).map(|&vb| (va, vb)))
+        .filter_map(|(&k, &va)| map_b.get(&k).map(|&vb| (k, va, vb)))
         .collect();
+    shared.sort_unstable_by_key(|&(k, _, _)| k);
+    let vals: Vec<(f32, f32)> = shared.into_iter().map(|(_, a, b)| (a, b)).collect();
     pearson_correlation_pairs(&vals, min_samples)
 }
 

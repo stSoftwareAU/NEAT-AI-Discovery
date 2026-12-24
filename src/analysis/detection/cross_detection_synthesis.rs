@@ -25,7 +25,7 @@
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson};
 
@@ -68,8 +68,8 @@ fn primary_neuron_uuid(candidate: &CoordinatedStructuralCandidateJson) -> Option
 /// Returns a map from neuron UUID to the indices of candidates targeting that neuron.
 pub fn group_candidates_by_neuron(
     candidates: &[CoordinatedStructuralCandidateJson],
-) -> HashMap<String, Vec<usize>> {
-    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+) -> BTreeMap<String, Vec<usize>> {
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
 
     for (i, candidate) in candidates.iter().enumerate() {
         if let Some(uuid) = primary_neuron_uuid(candidate) {

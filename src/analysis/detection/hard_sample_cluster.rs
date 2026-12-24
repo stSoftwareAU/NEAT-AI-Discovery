@@ -22,7 +22,7 @@
 //! systematically hard for the entire network.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
@@ -122,7 +122,7 @@ pub fn detect_hard_sample_clusters(
     }
 
     // Identify output neuron UUIDs
-    let output_uuids: HashSet<&str> = creature
+    let output_uuids: Vec<&str> = creature
         .neurons
         .iter()
         .filter(|n| n.neuron_type == "output")
@@ -226,11 +226,11 @@ pub fn detect_hard_sample_clusters(
 /// For each `obs_index`, computes the mean of the mean-absolute-errors from
 /// every output neuron that has a record at that index.
 fn aggregate_obs_errors(
-    output_uuids: &HashSet<&str>,
+    output_uuids: &[&str],
     records_map: &HashMap<&str, &[DiscoverRecord]>,
-) -> HashMap<u32, f32> {
+) -> BTreeMap<u32, f32> {
     // obs_index -> (sum_of_mean_abs_error, count_of_neurons)
-    let mut obs_aggregated: HashMap<u32, (f32, u32)> = HashMap::new();
+    let mut obs_aggregated: BTreeMap<u32, (f32, u32)> = BTreeMap::new();
 
     for &uuid in output_uuids {
         if let Some(records) = records_map.get(uuid) {

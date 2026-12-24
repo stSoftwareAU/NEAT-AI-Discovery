@@ -3,7 +3,7 @@
 //! Groups synapse candidates by their `to_neuron_uuid` and deduplicates by
 //! source neuron, keeping the best candidate per source.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use crate::CandidateSynapseJson;
 
@@ -18,7 +18,7 @@ pub fn detect_compressible_groups(
     helpful_synapses: &[CandidateSynapseJson],
 ) -> Vec<CompressibleGroup> {
     // Group by target neuron.
-    let mut by_target: HashMap<String, Vec<CandidateSynapseJson>> = HashMap::new();
+    let mut by_target: BTreeMap<String, Vec<CandidateSynapseJson>> = BTreeMap::new();
     for candidate in helpful_synapses {
         by_target
             .entry(candidate.to_neuron_uuid.clone())
@@ -26,10 +26,11 @@ pub fn detect_compressible_groups(
             .push(candidate.clone());
     }
 
+    // Ordered maps keep groups and members in UUID order (Issue #2634).
     let mut groups = Vec::new();
     for (to_uuid, candidates) in by_target {
         // Deduplicate by from_neuron_uuid — keep the best candidate per source.
-        let mut best_by_source: HashMap<String, CandidateSynapseJson> = HashMap::new();
+        let mut best_by_source: BTreeMap<String, CandidateSynapseJson> = BTreeMap::new();
         for c in candidates {
             best_by_source
                 .entry(c.from_neuron_uuid.clone())
@@ -51,8 +52,6 @@ pub fn detect_compressible_groups(
         }
     }
 
-    // Sort groups by target UUID for deterministic output.
-    groups.sort_by(|a, b| a.to_neuron_uuid.cmp(&b.to_neuron_uuid));
     groups
 }
 

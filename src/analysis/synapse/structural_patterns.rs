@@ -15,7 +15,7 @@ use crate::analysis::scoring::weights::calculate_optimal_outgoing_weight;
 use crate::analysis::utils::deadline_passed;
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, SynapseJson};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::SystemTime;
 use tracing::warn;
 
@@ -213,11 +213,11 @@ fn detect_noisy_vs_trusted_observed(
             let trusted_map = activation_map(trusted_records_arc.as_ref());
 
             let mut delta_samples: Vec<HelpfulSample> = Vec::with_capacity(target_map.map.len());
-            for (obs_index, target) in &target_map.map {
-                let Some(noisy_act) = noisy_map.get(obs_index) else {
+            for (obs_index, target) in target_map.iter() {
+                let Some(noisy_act) = noisy_map.get(&obs_index) else {
                     continue;
                 };
-                let Some(trusted_act) = trusted_map.get(obs_index) else {
+                let Some(trusted_act) = trusted_map.get(&obs_index) else {
                     continue;
                 };
                 let Some(activation) =
@@ -429,7 +429,8 @@ fn detect_collapsible_hidden_neurons_observed(
         if a_map.is_empty() || h_records.is_empty() || target_map_b.map.is_empty() {
             continue;
         }
-        let h_map = build_act_map(h_records.as_ref());
+        // Ordered, because the sample order feeds the sums below (Issue #2634).
+        let h_map: BTreeMap<u32, f32> = build_act_map(h_records.as_ref()).into_iter().collect();
 
         // Driven from the hidden neuron's own samples, so the per-neuron cost
         // tracks h's record count rather than the shared target's.

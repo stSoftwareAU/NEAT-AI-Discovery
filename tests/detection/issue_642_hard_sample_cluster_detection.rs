@@ -336,11 +336,12 @@ fn test_dominant_inputs_identified() {
 
     let mut all_records: Vec<(String, Vec<DiscoverRecord>)> = Vec::new();
 
-    // Output neurons: high error on obs 50-99
+    // Output neurons: high error on obs 60-99. An even split would put the hard
+    // error exactly on the mean + 1 std dev threshold (Issue #2634).
     for output_id in &["output-1", "output-2"] {
         let records: Vec<DiscoverRecord> = (0..100)
             .map(|i| {
-                let error = if i >= 50 { 0.8 } else { 0.02 };
+                let error = if i >= 60 { 0.8 } else { 0.02 };
                 record(output_id, i, 0.5, vec![error])
             })
             .collect();
@@ -352,7 +353,7 @@ fn test_dominant_inputs_identified() {
         "input-1".to_string(),
         (0..100)
             .map(|i| {
-                let activation = if i >= 50 { 0.95 } else { 0.05 };
+                let activation = if i >= 60 { 0.95 } else { 0.05 };
                 record("input-1", i, activation, vec![])
             })
             .collect(),

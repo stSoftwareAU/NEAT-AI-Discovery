@@ -1,8 +1,8 @@
-//! Benchmark for Issue #835: Lock contention on shared cache in impact computation.
+//! Benchmark for Issue #835: the shared cache in impact computation.
 //!
 //! Measures the cost of `compute_impacts_public()` with networks of varying size
-//! and depth. The key optimisation replaces Mutex<HashMap> with `DashMap` to
-//! reduce lock contention during parallel recursive impact computation.
+//! and depth. One thread fills the cache, because a parallel fill gave the
+//! neurons of a cycle different impacts from run to run (Issue #2634).
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use criterion::{Criterion, criterion_group, criterion_main};

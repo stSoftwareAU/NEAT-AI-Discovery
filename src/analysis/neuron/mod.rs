@@ -22,12 +22,13 @@ use crate::{AnalyzeNeuronsInput, CandidateNeuronJson};
 use anyhow::{Context, Result};
 
 // Import shared types from the analysis module structure
+use crate::analysis::constants::TARGETS_PER_WAVE;
 use crate::analysis::shared::{AnalyzeNeuronsResult, TimingScope};
 
 // Import utilities
 use crate::analysis::utils::{
-    build_deadline, deadline_passed, deadline_too_short_to_analyse, log_analysis_start,
-    shuffle_slice, verbose_enabled,
+    build_deadline, deadline_passed, deadline_too_short_to_analyse, lock_or_bail,
+    log_analysis_start, shuffle_slice, verbose_enabled,
 };
 
 // Import diagnostics and rejection tracking (Issue #271)
@@ -313,8 +314,6 @@ pub fn analyze_neurons_with_cache_and_gpu_queue(
     // Issue #1802: per-pass candidate reconciliation ledger for this surface.
     // Same lifetime and sharing model as the counters above.
     let ledger = Arc::new(crate::analysis::candidate_reconciliation::CandidateLedger::new());
-    // Issue #4140: abort remaining targets once target_saturated dominates.
-    let saturation_aborted = Arc::new(AtomicBool::new(false));
 
     let focus_order_arc = Arc::new(focus_order);
     let ordered_neurons_arc = Arc::new(ordered_neurons);
@@ -338,13 +337,28 @@ pub fn analyze_neurons_with_cache_and_gpu_queue(
     // if later targets are skipped when the deadline is reached.
     // Issue #834: Use Rayon fold/reduce to collect error values lock-free.
     // Each thread accumulates its own Vec<f32>, merged after the parallel loop.
-    let error_values_for_distribution: Vec<f32> = focus_order_arc
+    //
+    // Issue #2634: targets run in waves of `TARGETS_PER_WAVE`. What one target
+    // learns from others is settled between waves, so it cannot depend on
+    // which of them happened to finish first.
+    let mut error_values_for_distribution: Vec<f32> = Vec::new();
+    for wave in focus_order_arc.chunks(TARGETS_PER_WAVE) {
+        let pass_productive = !lock_or_bail(&helpful_map, "helpful_map")?.is_empty();
+        // Issue #4140: skip the remaining targets once target_saturated dominates.
+        if evaluation::saturation_dominates_pass(
+            &diagnostics,
+            &ledger,
+            &within_batch_failures,
+            pass_productive,
+        ) {
+            break;
+        }
+        let wave_error_values = wave
         .par_iter()
         .try_fold(
             Vec::<f32>::new,
             |mut error_acc, target_uuid| -> Result<Vec<f32>> {
             if analysis_timed_out.load(Ordering::Relaxed)
-                || saturation_aborted.load(Ordering::Relaxed)
                 || deadline_passed(&deadline)
             {
                 if deadline_passed(&deadline) {
@@ -510,7 +524,7 @@ pub fn analyze_neurons_with_cache_and_gpu_queue(
                     within_batch_failures: &within_batch_failures,
                     evaluation_drops: &evaluation_drops,
                     ledger: &ledger,
-                    saturation_aborted: &saturation_aborted,
+                    pass_productive,
                 };
                 evaluation::evaluate_neuron_candidates(
                     &work_results,
@@ -536,6 +550,8 @@ pub fn analyze_neurons_with_cache_and_gpu_queue(
             a.extend(b);
             Ok(a)
         })?;
+        error_values_for_distribution.extend(wave_error_values);
+    }
 
     // Issue #1164: surface the within-batch short-circuit savings.
     let within_batch_skips = within_batch_failures.skip_count();

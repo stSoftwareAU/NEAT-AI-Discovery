@@ -89,7 +89,7 @@ fn neuron_region(doc: &str) -> &str {
 /// Split a Markdown table row into trimmed cells, on `|` **not** preceded by
 /// a backslash, unescaping `\|` to a literal `|` in the cell text. Several
 /// cells in this ledger carry a GFM-escaped `||` guard expression (e.g.
-/// `` analysis_timed_out \|\| saturation_aborted \|\| deadline_passed(&deadline) ``)
+/// `` analysis_timed_out \|\| deadline_passed(&deadline) ``)
 /// and a naive `split('|')` would slice that expression apart.
 fn split_row_cells(line: &str) -> Vec<String> {
     let inner = line.trim().trim_matches('|');
@@ -481,10 +481,9 @@ fn the_try_fold_traversal_row_is_cancellation_checked_per_focus_target() {
          got: {cancellation}"
     );
     assert!(
-        cancellation
-            .contains("analysis_timed_out || saturation_aborted || deadline_passed(&deadline)"),
+        cancellation.contains("analysis_timed_out || deadline_passed(&deadline)"),
         "the try_fold row's Cancellation-checked cell must quote the guard expression \
-         `analysis_timed_out || saturation_aborted || deadline_passed(&deadline)` (after \
+         `analysis_timed_out || deadline_passed(&deadline)` (after \
          unescaping `\\|` back to `|`), got: {cancellation}"
     );
 }
