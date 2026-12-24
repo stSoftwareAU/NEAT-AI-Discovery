@@ -12,6 +12,3 @@ pub mod multi_hop;
 pub mod output_bias_drift;
 pub mod output_competition;
 pub mod sample_weighted;
-
-#[cfg(test)]
-mod input_scan_deadline_tests;

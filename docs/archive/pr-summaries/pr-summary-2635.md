@@ -26,5 +26,5 @@ Backend change, no UI. With `unlisted_input_uuids()` forced to return nothing, a
 ## Test Plan
 
 - Added `tests/issue_2635_unlisted_inputs.rs`: one test per detector on a creature that lists no input neurons, with records loaded through `RecordCache`, plus the cache itself, the shared list, the 15-input cap and the first-input fallbacks.
-- Added `src/analysis/recommendation/input_scan_deadline_tests.rs`: fan-in and multi-hop stop part-way through one target.
+- Added `src/analysis/input_scan_deadline_tests.rs`: fan-in and multi-hop stop part-way through one target.
 - Edited two fixtures (`input_sensitivity.rs`, `structural_specs_issue_2489_tests.rs`) that declare `input: 1` but named that input `input` or `in`; it is now `input-0`, as the contract names it. No assertion was changed.

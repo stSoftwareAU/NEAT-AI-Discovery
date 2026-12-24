@@ -1,7 +1,9 @@
 //! Issue #2635: a production creature can have thousands of inputs, so the scans over
 //! them must stop part-way through one target, not only between targets.
 
-use super::{fan_in::detect_fan_in_candidates, multi_hop::detect_multi_hop_candidates};
+use super::recommendation::{
+    fan_in::detect_fan_in_candidates, multi_hop::detect_multi_hop_candidates,
+};
 use crate::analysis::utils::deadline_override::DeadlineOverrideGuard;
 use crate::types::DiscoverRecord;
 use crate::{CreatureJson, NeuronJson};
