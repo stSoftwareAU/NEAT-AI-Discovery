@@ -13,7 +13,9 @@ use neat_ai_discovery::CoordinatedStructuralCandidateJson;
 use neat_ai_discovery::analysis::discovery_dispatch::{
     DiscoveryDetectionResult, DiscoveryModuleSpec,
 };
-use neat_ai_discovery::analysis::module_weights::{ModuleOutcomeTracker, ModuleStats};
+use neat_ai_discovery::analysis::module_weights::{
+    CandidateProposers, ModuleOutcomeTracker, ModuleStats,
+};
 use neat_ai_discovery::analysis::shared::{AnalyzeSynapsesResult, SynapseAnalysisMetadata};
 
 // =============================================================================
@@ -176,6 +178,7 @@ fn module_boost_applied_to_coordinated_candidates() {
     neat_ai_discovery::analysis::module_weights::apply_module_boost_to_candidates(
         &mut candidates,
         &tracker,
+        &CandidateProposers::default(),
     );
 
     // After boosting, high-success candidate should have higher gain
@@ -218,6 +221,7 @@ fn empty_tracker_produces_neutral_boost() {
     neat_ai_discovery::analysis::module_weights::apply_module_boost_to_candidates(
         &mut candidates,
         &tracker,
+        &CandidateProposers::default(),
     );
 
     // With an empty tracker, gain should be unchanged (neutral boost = 1.0)
@@ -281,12 +285,19 @@ fn ensemble_scoring_uses_real_tracker() {
     };
 
     // With historical tracker — high-success module should be preferred
-    let result_with_tracker =
-        ensemble_scoring::apply_ensemble_scoring(vec![c1.clone(), c2.clone()], &tracker);
+    let result_with_tracker = ensemble_scoring::apply_ensemble_scoring(
+        vec![c1.clone(), c2.clone()],
+        &tracker,
+        &CandidateProposers::default(),
+    );
 
     // With empty tracker — neutral weighting
     let empty_tracker = ModuleOutcomeTracker::new();
-    let result_empty = ensemble_scoring::apply_ensemble_scoring(vec![c1, c2], &empty_tracker);
+    let result_empty = ensemble_scoring::apply_ensemble_scoring(
+        vec![c1, c2],
+        &empty_tracker,
+        &CandidateProposers::default(),
+    );
 
     // Both should produce an ensemble candidate
     assert_eq!(result_with_tracker.ensemble_candidates, 1);

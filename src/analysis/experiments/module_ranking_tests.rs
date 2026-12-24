@@ -1,5 +1,5 @@
 use super::*;
-use crate::analysis::module_weights::apply_module_boost_to_candidates;
+use crate::analysis::module_weights::{apply_module_boost_to_candidates, comment_module_name};
 use crate::ffi_types::CoordinatedStructuralOpJson;
 use serde_json::json;
 
@@ -211,7 +211,7 @@ fn corrupt_counters_still_give_a_usable_sample() {
     for module in ["overcounted", "negative", "huge"] {
         let sample = sample(&run, module);
         assert!((0.0..=1.0).contains(&sample), "{module}: {sample}");
-        let weight = run.weight(Some(module), 1.0);
+        let weight = run.weight(module, 1.0);
         assert!((0.5..=2.0).contains(&weight), "{module}: {weight}");
     }
 }
@@ -247,7 +247,7 @@ fn control_and_zero_mixing_change_nothing() {
         assert!(!run.enabled());
         assert!(!run.annotates);
         assert!(run.record().modules["proven"].sample.is_none());
-        assert_eq!(run.weight(Some("proven"), 1.3), 1.3);
+        assert_eq!(run.weight("proven", 1.3), 1.3);
     }
 }
 
@@ -310,7 +310,7 @@ fn the_rerank_swaps_the_boost_for_the_sample_instead_of_adding_to_it() {
 
     let raw = candidate("proven", 0, 0.8);
     let mut boosted = vec![raw.clone()];
-    apply_module_boost_to_candidates(&mut boosted, &history);
+    apply_module_boost_to_candidates(&mut boosted, &history, &CandidateProposers::default());
 
     for mixing in [0.25, 0.5, 1.0] {
         let run = started(SEED, HISTORY, thompson(mixing));
@@ -328,11 +328,10 @@ fn a_comment_that_names_no_module_uses_the_module_that_proposed_it() {
     let mut run = started(SEED, HISTORY, thompson(1.0));
     let mut anonymous = candidate("proven", 0, 0.5);
     anonymous.comment = Some("remove a -> out: test".to_string());
-    assert_eq!(run.module_of(&anonymous), None);
     assert_eq!(run.rerank_factor(&anonymous, &tracker(HISTORY)), 1.0);
 
     run.note_ranked("proven", std::slice::from_ref(&anonymous));
-    assert_eq!(run.module_of(&anonymous).as_deref(), Some("proven"));
+    assert_eq!(run.proposers().module_of(&anonymous), "proven");
 }
 
 #[test]

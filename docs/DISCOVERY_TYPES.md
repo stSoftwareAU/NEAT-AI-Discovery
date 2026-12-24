@@ -2357,9 +2357,10 @@ only that pass's own candidates and is left alone. The quality-based early stop
 (Issue #1074) can trigger at a different module, because it reads the pool that
 the earlier cuts left.
 
-**Which module a candidate belongs to**: the module named at the start of its
-comment when that name has history, as the existing boost does. Otherwise the
-module that proposed it.
+**Which module a candidate belongs to**: the module that dispatch ran to propose
+it. The module boost and the ensemble weighting use the same record
+(Issue #2633). A candidate that no module proposed, such as a cross-detection
+synthesis, goes by the name its comment starts with.
 
 **Settings**: `NEAT_AI_DISCOVERY_MODULE_RANKING` and
 `NEAT_AI_DISCOVERY_MODULE_RANKING_MIXING`, both in
