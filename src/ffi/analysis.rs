@@ -219,6 +219,7 @@ pub unsafe extern "C" fn analyze_parallel(
                     memory_pressure_cancelled: None,
                     environmentally_disabled: None,
                     zero_candidate_summary: None,
+                    experiments: None,
                     error: Some(err_msg),
                     error_kind,
                     retryable,

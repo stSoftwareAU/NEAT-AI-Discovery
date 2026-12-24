@@ -496,12 +496,13 @@ fn an_unfinished_chunk_says_so_above_its_table() {
 
 #[test]
 fn region_13a_files_swept_rows_are_decided() {
-    const SMALL_MODULES: [&str; 5] = [
+    const SMALL_MODULES: [&str; 6] = [
         "src/config/helpers.rs",
         "src/config/detection.rs",
         "src/config/drought_mitigation.rs",
         "src/config/observability.rs",
         "src/config/mod.rs",
+        "src/config/experiments.rs",
     ];
     let body = files_swept_body();
     let rows = file_rows(section(&body, "### small modules"));
@@ -517,7 +518,7 @@ fn region_13a_files_swept_rows_are_decided() {
     );
     assert_eq!(
         paths, expected,
-        "`### small modules` in {RECORD} must carry the five 13a files"
+        "`### small modules` in {RECORD} must carry the six 13a files"
     );
 
     for row in &rows {

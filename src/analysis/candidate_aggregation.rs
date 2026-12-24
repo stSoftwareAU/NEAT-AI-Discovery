@@ -20,6 +20,7 @@ use super::constants::{
     MIN_COORDINATED_MULTI_OP_GAIN, coordinated_empirical_discount,
     coordinated_post_discount_noise_floor,
 };
+use super::experiments::module_ranking::ModuleRankingRun;
 use super::{cache, shared, synapse};
 
 /// Filter coordinated-structural candidates below the post-discount noise
@@ -351,9 +352,31 @@ pub fn validate_coordinated_candidate_gain(candidate: &CoordinatedStructuralCand
 /// "no candidates found" failures without re-running analysis.
 pub(crate) fn merge_coordinated_structural_replacements(
     synapse: &mut shared::AnalyzeSynapsesResult,
+    replacements: Vec<CoordinatedStructuralCandidateJson>,
+    max_synapse_candidates: Option<usize>,
+    diversify: bool,
+) {
+    merge_coordinated_replacements_ranked(
+        synapse,
+        replacements,
+        max_synapse_candidates,
+        diversify,
+        None,
+    );
+}
+
+/// [`merge_coordinated_structural_replacements`] with the module-ranking
+/// experiment choosing which coordinated candidates the limit keeps (Issue #2630).
+///
+/// `ranking` names the merge (a module, or `compression`) and carries the run's
+/// settings. `None` and a control run both keep exactly what the plain merge
+/// keeps. The number of coordinated candidates kept is the same either way.
+pub(crate) fn merge_coordinated_replacements_ranked(
+    synapse: &mut shared::AnalyzeSynapsesResult,
     mut replacements: Vec<CoordinatedStructuralCandidateJson>,
     max_synapse_candidates: Option<usize>,
     diversify: bool,
+    ranking: Option<(&str, &mut ModuleRankingRun)>,
 ) {
     use crate::analysis::diagnostics::rejection_reasons::{
         REJECTION_BELOW_MULTI_OP_FLOOR, REJECTION_NON_FINITE_GAIN, REJECTION_NON_FINITE_OPERATION,
@@ -442,6 +465,11 @@ pub(crate) fn merge_coordinated_structural_replacements(
     }
 
     if let Some(limit) = max_synapse_candidates {
+        let pool_size = synapse.coordinated_structural_candidates.len();
+        let pool = ranking
+            .as_ref()
+            .filter(|(_, run)| run.enabled())
+            .map(|_| synapse.coordinated_structural_candidates.clone());
         let (helpful, harmful, coordinated) = synapse::truncate_combined_synapse_candidate_sets(
             mem::take(&mut synapse.helpful_synapses),
             mem::take(&mut synapse.harmful_synapses),
@@ -452,6 +480,19 @@ pub(crate) fn merge_coordinated_structural_replacements(
         synapse.helpful_synapses = helpful;
         synapse.harmful_synapses = harmful;
         synapse.coordinated_structural_candidates = coordinated;
+
+        let kept = synapse.coordinated_structural_candidates.len();
+        if kept < pool_size
+            && let Some((stage, run)) = ranking
+        {
+            match pool {
+                Some(pool) => {
+                    synapse.coordinated_structural_candidates =
+                        run.cut(stage, pool, kept, !diversify);
+                }
+                None => run.note_control_cut(stage, pool_size, kept),
+            }
+        }
     }
 
     // Ensure metadata reflects what we actually return to callers.

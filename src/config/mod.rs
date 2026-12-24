@@ -14,6 +14,8 @@
 //! - `detection`: detection-threshold, module-tiering and target-cooldown
 //!   overrides.
 //! - `drought_mitigation`: the startup snapshot of the drought-mitigation levers.
+//! - `experiments`: overrides for the discovery experiments, which reject
+//!   invalid values.
 //! - `observability`: timing, profile and GPU-metrics output, plus candidate
 //!   reconciliation and calibration-miss logging.
 //! - `user_facing`: GPU, streaming, focus-ranking, memory, deadline and
@@ -21,6 +23,7 @@
 
 mod detection;
 mod drought_mitigation;
+mod experiments;
 pub(crate) mod helpers;
 mod observability;
 mod user_facing;
@@ -28,6 +31,7 @@ mod user_facing;
 // Re-export all public items so existing `crate::config::*` paths keep working.
 pub use detection::*;
 pub use drought_mitigation::*;
+pub use experiments::*;
 pub use observability::*;
 pub use user_facing::*;
 

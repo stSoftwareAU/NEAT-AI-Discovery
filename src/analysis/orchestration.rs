@@ -18,6 +18,8 @@ use crate::{AnalyzeAllInput, AnalyzeNeuronsInput, AnalyzeSynapsesInput};
 
 use super::cost_function_hint::CostFunctionHint;
 use super::diagnostics::{RejectionBreakdown, rejection_reasons};
+use super::experiments::DiscoveryExperimentsJson;
+use super::experiments::module_ranking::ModuleRankingRun;
 use super::shared::{AnalyzeAllResult, AnalyzeNeuronsResult, AnalyzeSynapsesResult};
 use super::task_descriptor::TaskDescriptor;
 use super::{
@@ -374,8 +376,35 @@ fn resolve_wall_clock_deadline(
 /// sharing a single `GpuWorkQueue`. This reduces wall-clock time by overlapping
 /// CPU-bound work across both analyses while the shared GPU thread processes
 /// work from both submitters.
+///
+/// # Experiments (Issue #2630)
+///
+/// The settings of each discovery experiment are fixed here, before any work
+/// starts, and the record of what they did is attached to every result. An
+/// invalid override fails the run instead of being ignored.
 #[tracing::instrument(skip_all, fields(focus_neurons = input.focus_neurons.len()))]
 pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
+    let mut module_ranking =
+        ModuleRankingRun::resolve(input, crate::config::module_ranking_overrides()?);
+    match run_analysis(input, &mut module_ranking) {
+        Ok(mut result) => {
+            let module_ranking = module_ranking.finish(&mut result);
+            tracing::debug!(record = ?module_ranking, "Issue #2630: module-ranking run");
+            result.experiments = Some(DiscoveryExperimentsJson { module_ranking });
+            Ok(result)
+        }
+        Err(error) => {
+            tracing::warn!(record = ?module_ranking.fail(), "Issue #2630: module-ranking run failed");
+            Err(error)
+        }
+    }
+}
+
+/// The analysis itself. See [`analyze_all`].
+fn run_analysis(
+    input: &AnalyzeAllInput,
+    module_ranking: &mut ModuleRankingRun,
+) -> Result<AnalyzeAllResult> {
     // Issue #1047: Clear any stale cancellation flag from a previous run
     // so that a prior SIGTERM does not immediately abort this invocation.
     crate::cancellation::reset_cancellation();
@@ -487,6 +516,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
             fingerprint_cache_misses,
             module_outcome_tracker: input.module_outcome_tracker.clone().unwrap_or_default(),
             pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(fingerprint_cache_hits),
+            experiments: None,
         });
     }
 
@@ -512,6 +542,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
             fingerprint_cache_misses,
             module_outcome_tracker: input.module_outcome_tracker.clone().unwrap_or_default(),
             pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(fingerprint_cache_hits),
+            experiments: None,
         });
     }
 
@@ -531,6 +562,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
             fingerprint_cache_misses,
             module_outcome_tracker: input.module_outcome_tracker.clone().unwrap_or_default(),
             pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(fingerprint_cache_hits),
+            experiments: None,
         });
     }
 
@@ -553,6 +585,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
             fingerprint_cache_misses,
             module_outcome_tracker: input.module_outcome_tracker.clone().unwrap_or_default(),
             pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(fingerprint_cache_hits),
+            experiments: None,
         });
     }
 
@@ -578,6 +611,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
                 fingerprint_cache_hits,
                 effective_focus_neurons.len(),
             ),
+            experiments: None,
         });
     }
 
@@ -603,6 +637,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
             fingerprint_cache_misses,
             module_outcome_tracker: input.module_outcome_tracker.clone().unwrap_or_default(),
             pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(fingerprint_cache_hits),
+            experiments: None,
         });
     }
 
@@ -706,6 +741,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
                 pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(
                     fingerprint_cache_hits,
                 ),
+                experiments: None,
             });
         }
         other => other,
@@ -732,6 +768,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
                 pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(
                     fingerprint_cache_hits,
                 ),
+                experiments: None,
             });
         }
         Err(e) => return Err(e).context("failed to load parquet record cache for analysis"),
@@ -763,6 +800,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
             fingerprint_cache_misses,
             module_outcome_tracker: input.module_outcome_tracker.clone().unwrap_or_default(),
             pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(fingerprint_cache_hits),
+            experiments: None,
         });
     }
 
@@ -782,6 +820,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
             fingerprint_cache_misses,
             module_outcome_tracker: input.module_outcome_tracker.clone().unwrap_or_default(),
             pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(fingerprint_cache_hits),
+            experiments: None,
         });
     }
 
@@ -841,6 +880,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
                 pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(
                     fingerprint_cache_hits,
                 ),
+                experiments: None,
             });
         }
     }
@@ -928,6 +968,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
                 pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(
                     fingerprint_cache_hits,
                 ),
+                experiments: None,
             });
         }
         Err(e) => return Err(e).context("failed during analysis dispatch"),
@@ -1062,6 +1103,10 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
             let max_candidates = input.max_synapse_candidates;
             let diversify = input.analysis_deadline_ms.is_some();
 
+            // Issue #2630: draw from the history the control ranks with, before
+            // this run adds anything to it.
+            module_ranking.begin_ranking(&tracker);
+
             // Snapshot data needed by compression (immutable reads).
             let helpful_synapses_snapshot = syn.helpful_synapses.clone();
             let creature_for_compression = input.creature.clone();
@@ -1164,20 +1209,22 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
             // Sequential merge phase: compression results first, then discovery modules.
             // This preserves the same ordering as the previous sequential pipeline.
             if !all_compressed.is_empty() {
-                candidate_aggregation::merge_coordinated_structural_replacements(
+                candidate_aggregation::merge_coordinated_replacements_ranked(
                     syn,
                     all_compressed,
                     max_candidates,
                     diversify,
+                    Some(("compression", &mut *module_ranking)),
                 );
             }
 
-            discovery_dispatch::merge_discovery_module_results(
+            discovery_dispatch::merge_discovery_module_results_ranked(
                 syn,
                 discovery_results,
                 max_candidates,
                 diversify,
                 &mut tracker,
+                Some(&mut *module_ranking),
             );
         }
 
@@ -1207,7 +1254,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
 
         // Issue #610: Diversity-aware reranking — penalise structurally similar candidates.
         if let Some(syn) = synapse_result.as_mut() {
-            module_dispatch_specs::apply_diversity_reranking(syn);
+            module_dispatch_specs::apply_diversity_reranking(syn, &tracker, module_ranking);
         }
 
         // Issue #224: Candidate clustering to reduce redundant ablation tests.
@@ -1723,6 +1770,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
         fingerprint_cache_misses,
         module_outcome_tracker: tracker,
         pass_rejection_breakdown: pass_breakdown_with_fingerprint_skips(fingerprint_cache_hits),
+        experiments: None,
     })
 }
 

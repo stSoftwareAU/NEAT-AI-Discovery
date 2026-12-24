@@ -263,6 +263,22 @@ nothing" — the absence of, say, `helpfulSynapses` means synapse analysis was
 disabled, whereas an empty `helpfulSynapses: []` means it ran and produced no
 candidates.
 
+### Experiment Record (Issue #2630)
+
+- **Field**: `experiments` (optional object, output only)
+- **Content**: one entry per discovery experiment, currently `moduleRanking`.
+  Each holds the settings the run used and where each came from, the seed, the
+  inputs, the budget, the status and what the experiment did.
+
+The field is present on every successful analysis, including a control run and a
+run with no candidates or a passed deadline. It is absent when the call fails;
+the record is then logged. A caller that does not know the field can ignore it.
+
+A returned coordinated candidate whose run took part carries the run and
+candidate IDs at the end of its `comment`, after ` | `. The text before that is
+unchanged, so existing module prefixes still parse. See
+[Module-History Ranking](DISCOVERY_TYPES.md#module-history-ranking).
+
 ### Cancellation Signal (Issue #1047)
 
 Allows the host process to request graceful shutdown of in-flight analysis

@@ -69,6 +69,7 @@ output format, and production success/failure rates.
     - [Remove Harmful Synapse](#remove-harmful-synapse)
     - [Remove Neuron (High Error)](#remove-neuron-high-error)
     - [Batch-Successful Grouping](#batch-successful-grouping)
+    - [Module-History Ranking](#module-history-ranking)
 - [Coordinated Structural Candidates](#coordinated-structural-candidates)
 - [Production Success Rates](#production-success-rates)
 - [Analysis and Recommendations](#analysis-and-recommendations)
@@ -226,6 +227,10 @@ paper.
 | [Remove Harmful Synapse](#remove-harmful-synapse) | `synapse/` | #416 | `removeSynapse` | 🟢 Active — scored by the #2597 loss-aware scorer; removals are counted per reason (#2600), hidden-neuron removals are proposed from the same scores (#2601), and the confirmed-win report is pinned (#2602) | Hassibi & Stork 1993 (OBS); Molchanov et al. 2017 |
 | [Remove Neuron (Error)](#remove-neuron-high-error) | `focus/` | #414 | `removeNeuron` | ⛔ Disabled | LeCun et al. 1989; Zhou et al. 2018 |
 | [Batch-Successful Grouping](#batch-successful-grouping) | `recommendation/batch_successful/` | #965 | `coordinatedStructural` (multiple) | ⛔ Disabled by default | Harik & Goldberg 1997; González et al. 2016 |
+
+[Module-History Ranking](#module-history-ranking) (Issue #2630) proposes nothing
+itself. It is a per-run experiment in which of the coordinated candidates above
+survive the shortlist limit.
 
 ### 🏷️ Status Legend
 
@@ -2205,6 +2210,99 @@ the score, adding both A and B together may produce an even better result.
 
 **Output**: Emitted as `coordinatedStructuralCandidates` with multiple `addSynapse`
 operations grouped together.
+
+---
+
+### Module-History Ranking
+
+**Source**: `src/analysis/experiments/module_ranking.rs` (Issue #2630)
+
+**Purpose**: Tests whether Thompson sampling over each module's record finds
+better candidates than ranking by the posterior mean. A module with little
+history has a wide posterior, so its samples sometimes rank it above a module
+with a known, middling record.
+
+**The two arms**:
+
+| Mode | Ranking weight |
+|------|----------------|
+| `mean` (control) | The current ranking. Limits keep candidates by predicted gain, or in arrival order in a deadline run. Module history enters only afterwards, as a boost on the final order. |
+| `thompson` | `(1 - mixing) * current weight + mixing * clamp(2 * sample, 0.5, 2)`, applied where the limit is enforced and in the final order. |
+
+Each module gets one sample per run, from the same Beta posterior that
+`ModuleStats::success_rate` averages. In the final order the sample replaces
+its share of the boost rather than multiplying it again, so `mixing = 0` is
+exactly the control.
+
+**What stays the same**: the number of candidates returned, the split between
+candidate kinds, module budgets, per-target caps, gain floors, the diversity
+rerank and every reported gain. The first cut, inside the synapse pass, sees
+only that pass's own candidates and is left alone. The quality-based early stop
+(Issue #1074) can trigger at a different module, because it reads the pool that
+the earlier cuts left.
+
+**Which module a candidate belongs to**: the module named at the start of its
+comment when that name has history, as the existing boost does. Otherwise the
+module that proposed it.
+
+**Settings**: `NEAT_AI_DISCOVERY_MODULE_RANKING` and
+`NEAT_AI_DISCOVERY_MODULE_RANKING_MIXING`, both in
+[CONFIGURATION.md](CONFIGURATION.md). A setting left unset is drawn once per
+analysis from `randomSeed`, or from a seed that is drawn and recorded. The draw
+has its own random stream, so it changes nothing else that uses the seed.
+
+**History is required**: samples come from `moduleOutcomeTracker`. With no
+verified attempts in it, the run keeps the current ranking and records the
+constraint `noUsableHistory`. A caller that does not send the tracker therefore
+sees no change.
+
+**Run record**: `experiments.moduleRanking` in the response holds the run ID,
+seed, settings and their source (`explicit`, `drawn` or `constrained`), inputs,
+budget, status, every module's posterior and sample, each cut with the
+candidates that entered and were displaced, and the returned shortlist beside
+its control rank. Three claims are kept apart:
+
+- `enabled`: samples took part in the ranking.
+- `contributed`: the shortlist holds a candidate the control would have cut
+  from the same pool.
+- A verified win: only known downstream. `join_outcomes` matches verdicts to a
+  run by run ID and candidate ID. A candidate with no verdict counts as
+  unknown, never as a win or a loss.
+
+Returned candidates carry the run ID, candidate ID, mode and mixing after ` | `
+at the end of their comment. The note is left off when the control was chosen
+explicitly or there is no history.
+
+**Synthetic result**: `cargo bench --bench issue_2630_module_ranking` replays
+60 pairs of 40 runs with known verdicts. Every arm gets the same starting
+history, candidates, verdicts, seeds and 16 evaluations per run. Figures are
+verified gain per hour against the control, with a 95% interval, charging one
+second per evaluation:
+
+| Arm | Modules differ, limit by gain | Modules differ, in arrival order | Modules equal, limit by gain | Modules equal, in arrival order |
+|-----|------|------|------|------|
+| `thompson` 0.25 | +5.2% ± 0.8% | +42.6% ± 3.9% | -0.1% ± 0.5% | +15.4% ± 3.0% |
+| `thompson` 0.5 | +10.4% ± 1.1% | +66.7% ± 5.0% | -0.3% ± 0.7% | +14.3% ± 3.1% |
+| `thompson` 1 | +19.7% ± 2.0% | +94.9% ± 5.7% | -2.0% ± 1.0% | +10.4% ± 4.2% |
+| Posterior mean at the cuts (ablation) | +22.1% ± 1.8% | +91.7% ± 9.1% | -0.8% ± 0.7% | +5.2% ± 2.3% |
+
+What it shows, on synthetic data only:
+
+- Nearly all of the gain comes from letting history reach the cuts. The
+  ablation does that with no sampling and matches full sampling, so this
+  replay is **no evidence that sampling itself helps**.
+- "Modules equal" is the negative control. With the limit by gain nothing
+  improves, and full sampling costs 2%. In arrival order the gain per candidate
+  rises without any more verified wins: the control fills the limit from the
+  first modules to arrive, and any reweighting spreads it over the best
+  candidates of more modules.
+- In arrival order, modules that began with no history supply none of the
+  control's gain and 24% to 41% of the treatment's. With the limit by gain
+  their share does not move.
+- Ranking costs about 0.2 ms per run against 0.07 ms for the control.
+
+No model is trained, so there is no held-out score. Production value is
+unknown until verified outcomes are joined to real runs.
 
 ---
 

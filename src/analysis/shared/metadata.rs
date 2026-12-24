@@ -378,6 +378,9 @@ pub struct AnalyzeAllResult {
     /// counted here; the counts are merged into the combined breakdown and into
     /// `zeroCandidateSummary` by the FFI layer.
     pub pass_rejection_breakdown: crate::analysis::diagnostics::RejectionBreakdown,
+    /// What this run's experiments were set to and did (Issue #2630). Filled in
+    /// by `analyze_all` on every path that returns a result.
+    pub experiments: Option<crate::analysis::experiments::DiscoveryExperimentsJson>,
 }
 
 /// Reason why no synapse candidate was found for a target neuron

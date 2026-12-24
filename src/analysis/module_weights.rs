@@ -68,19 +68,23 @@ impl ModuleStats {
     /// `attempts` and a non-finite or negative `soft_failures` counts as 0.0.
     /// The result is always finite and within [0, 1].
     pub fn success_rate(&self) -> f64 {
+        let (alpha, beta) = self.posterior();
+        alpha / (alpha + beta)
+    }
+
+    /// The Beta posterior parameters `(alpha, beta)` behind
+    /// [`Self::success_rate`], sanitised in the same way (Issue #2630).
+    ///
+    /// Both are at least 1. A module with no evidence returns the `(1, 1)` prior.
+    pub fn posterior(&self) -> (f64, f64) {
         let soft_failures = if self.soft_failures.is_finite() && self.soft_failures > 0.0 {
             self.soft_failures
         } else {
             0.0
         };
-        if self.attempts == 0 && soft_failures == 0.0 {
-            return 0.5;
-        }
         let successes = self.successes.min(self.attempts);
-        let alpha = successes as f64 + 1.0;
         let real_failures = (self.attempts - successes) as f64;
-        let beta = real_failures + soft_failures + 1.0;
-        alpha / (alpha + beta)
+        (successes as f64 + 1.0, real_failures + soft_failures + 1.0)
     }
 }
 
@@ -481,6 +485,16 @@ pub struct DiscoveryModuleStatsJson {
     pub skipped: Option<String>,
 }
 
+/// The module name a candidate's comment starts with: the text before the first
+/// `:` or `|`, or `"unknown"` when there is no comment.
+pub(crate) fn comment_module_name(candidate: &crate::CoordinatedStructuralCandidateJson) -> &str {
+    candidate
+        .comment
+        .as_deref()
+        .and_then(|comment| comment.split([':', '|']).next())
+        .map_or("unknown", str::trim)
+}
+
 /// Apply module boost factors to coordinated structural candidate expected gains (Issue #792).
 ///
 /// For each candidate, extracts the module name from the comment and multiplies
@@ -495,18 +509,7 @@ pub fn apply_module_boost_to_candidates(
     }
 
     for candidate in candidates.iter_mut() {
-        let module_name = candidate.comment.as_ref().map_or_else(
-            || "unknown".to_string(),
-            |c| {
-                c.split(&[':', '|'][..])
-                    .next()
-                    .unwrap_or("unknown")
-                    .trim()
-                    .to_string()
-            },
-        );
-
-        let boost = tracker.module_boost(&module_name);
+        let boost = tracker.module_boost(comment_module_name(candidate));
         if (boost - 1.0).abs() > f64::EPSILON {
             candidate.expected_creature_score_gain *= boost as f32;
         }
