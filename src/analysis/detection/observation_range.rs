@@ -6,16 +6,17 @@
 //! should not.
 //!
 //! This module detects the "effective range" of each observation (input neuron) by
-//! analysing recorded samples. It identifies sentinel clusters (values with low error
-//! variance, indicating no meaningful correlation) and computes the effective range
-//! where the observation actually influences the output.
+//! analysing recorded samples. It identifies sentinel clusters (values where the
+//! outputs' errors vary little, indicating no meaningful correlation) and computes
+//! the effective range where the observation actually influences the output.
 //!
 //! ## Detection Approach
 //!
-//! 1. For each observation, collect all activation values and their corresponding errors.
+//! 1. For each observation, collect its activation values and the output neurons'
+//!    errors at the same `obs_index` (inputs carry no errors, Issue #2637).
 //! 2. Check candidate sentinel values (-1, 0, +1) for density clusters.
-//! 3. Compare error variance in the sentinel cluster vs the non-sentinel (useful) range.
-//! 4. If the sentinel cluster has lower error variance *and* is clear of the useful
+//! 3. Compare output error variance at the sentinel cluster vs the non-sentinel (useful) range.
+//! 4. If the sentinel cluster has lower output error variance *and* is clear of the useful
 //!    range by at least `MIN_SENTINEL_GAP`, the sentinel values do not meaningfully
 //!    influence the output. That decision is shared with `sentinel_gating` (Issue #400)
 //!    and defined once in
@@ -41,7 +42,9 @@ use crate::analysis::constants::{
     CANDIDATE_SENTINELS, MIN_DISCOVERY_SAMPLE_COUNT as MIN_SAMPLES_FOR_RANGE,
 };
 // Shared sentinel-cluster rule (Issue #2042)
-use crate::analysis::detection::sentinel_cluster::assess_sentinel_cluster;
+use crate::analysis::detection::sentinel_cluster::{
+    align_with_output_errors, assess_sentinel_cluster, output_errors_by_observation,
+};
 
 /// Result of observation range analysis for a single input neuron.
 #[derive(Debug, Clone)]
@@ -68,7 +71,9 @@ pub struct ObservationRangeResult {
 ///
 /// # Arguments
 /// * `creature` - The creature's network topology (used to identify input neurons).
-/// * `neuron_records` - List of `(neuron_uuid, records)` tuples with recorded activations.
+/// * `neuron_records` - List of `(neuron_uuid, records)` tuples with recorded data.
+///   Must include the output neurons' records (the source of the errors) as well
+///   as the inputs'.
 ///
 /// # Returns
 /// A list of `ObservationRangeResult` for observations where sentinel values were detected,
@@ -80,6 +85,7 @@ pub fn detect_observation_ranges(
     // Only analyse input neurons (observations)
     let input_uuids: HashSet<String> = creature.input_uuids().into_iter().collect();
 
+    let output_errors = output_errors_by_observation(creature, neuron_records);
     let mut results = Vec::with_capacity(neuron_records.len());
 
     for (uuid, records) in neuron_records {
@@ -88,11 +94,12 @@ pub fn detect_observation_ranges(
             continue;
         }
 
-        if records.len() < MIN_SAMPLES_FOR_RANGE {
+        let (activations, errors) = align_with_output_errors(records, &output_errors);
+        if activations.len() < MIN_SAMPLES_FOR_RANGE {
             continue;
         }
 
-        if let Some(result) = analyse_observation_range(uuid, records) {
+        if let Some(result) = analyse_observation_range(uuid, &activations, &errors) {
             results.push(result);
         }
     }
@@ -103,24 +110,13 @@ pub fn detect_observation_ranges(
     results
 }
 
-/// Analyse a single observation's recorded samples to detect sentinel clusters
-/// and compute the effective range.
+/// Analyse a single observation's samples, paired with the output errors, to
+/// detect sentinel clusters and compute the effective range.
 fn analyse_observation_range(
     uuid: &str,
-    records: &[DiscoverRecord],
+    activations: &[f32],
+    errors: &[&[f32]],
 ) -> Option<ObservationRangeResult> {
-    let activations: Vec<f32> = records.iter().map(|r| r.activation).collect();
-    let errors: Vec<f32> = records
-        .iter()
-        .map(|r| {
-            if r.errors.is_empty() {
-                0.0
-            } else {
-                r.errors[0]
-            }
-        })
-        .collect();
-
     // Compute overall activation range
     let overall_min = activations.iter().copied().fold(f32::INFINITY, f32::min);
     let overall_max = activations
@@ -142,7 +138,7 @@ fn analyse_observation_range(
         // The accept/reject rule lives in one place (Issue #2042): a cluster is a
         // sentinel only when it is dense, clearly separated from the useful range,
         // and carries lower error variance than that range.
-        if let Some(cluster) = assess_sentinel_cluster(&activations, &errors, sentinel) {
+        if let Some(cluster) = assess_sentinel_cluster(activations, errors, sentinel) {
             detected_sentinels.push(cluster.sentinel_value);
             sentinel_indices.extend(cluster.sentinel_indices);
         }
@@ -186,6 +182,6 @@ fn analyse_observation_range(
         effective_max,
         sentinel_values: detected_sentinels,
         utilisation_ratio,
-        sample_count: records.len(),
+        sample_count: activations.len(),
     })
 }

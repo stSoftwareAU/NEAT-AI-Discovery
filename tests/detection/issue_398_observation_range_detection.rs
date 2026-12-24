@@ -17,7 +17,7 @@
 //! 9. Multiple observations — independent ranges per neuron
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use crate::common::{make_creature, neuron, output, synapse};
+use crate::common::{as_recorded, make_creature, neuron, output, synapse};
 use neat_ai_discovery::analysis::detection::observation_range::detect_observation_ranges;
 use neat_ai_discovery::types::DiscoverRecord;
 
@@ -63,7 +63,8 @@ fn test_detects_effective_range_excluding_sentinel_at_minus_one() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let results = detect_observation_ranges(&creature, &[("input-obs".to_string(), records)]);
+    let results =
+        detect_observation_ranges(&creature, &as_recorded("input-obs", "output-1", records));
 
     assert_eq!(results.len(), 1, "Should detect one observation range");
     let r = &results[0];
@@ -113,7 +114,8 @@ fn test_detects_effective_range_with_sentinel_at_zero() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let results = detect_observation_ranges(&creature, &[("input-obs".to_string(), records)]);
+    let results =
+        detect_observation_ranges(&creature, &as_recorded("input-obs", "output-1", records));
 
     assert_eq!(results.len(), 1);
     let r = &results[0];
@@ -150,7 +152,8 @@ fn test_uniform_distribution_full_range_effective() {
         })
         .collect();
 
-    let results = detect_observation_ranges(&creature, &[("input-obs".to_string(), records)]);
+    let results =
+        detect_observation_ranges(&creature, &as_recorded("input-obs", "output-1", records));
 
     // With uniform distribution, no sentinel cluster exists
     if results.len() == 1 {
@@ -186,7 +189,8 @@ fn test_observation_range_insufficient_samples_no_detection() {
         .map(|i| record_with_error("input-obs", i, -1.0, 0.01))
         .collect();
 
-    let results = detect_observation_ranges(&creature, &[("input-obs".to_string(), records)]);
+    let results =
+        detect_observation_ranges(&creature, &as_recorded("input-obs", "output-1", records));
 
     assert!(
         results.is_empty(),
@@ -219,7 +223,8 @@ fn test_utilisation_ratio_computed_correctly() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let results = detect_observation_ranges(&creature, &[("input-obs".to_string(), records)]);
+    let results =
+        detect_observation_ranges(&creature, &as_recorded("input-obs", "output-1", records));
 
     assert_eq!(results.len(), 1);
     let r = &results[0];
@@ -291,7 +296,8 @@ fn test_error_correlation_distinguishes_sentinel() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let results = detect_observation_ranges(&creature, &[("input-obs".to_string(), records)]);
+    let results =
+        detect_observation_ranges(&creature, &as_recorded("input-obs", "output-1", records));
 
     assert_eq!(results.len(), 1);
     let r = &results[0];
@@ -342,13 +348,14 @@ fn test_multiple_observations_independent_ranges() {
         records_b.push(record_with_error("obs-b", i, val, 0.4 - val));
     }
 
-    let results = detect_observation_ranges(
-        &creature,
-        &[
-            ("obs-a".to_string(), records_a),
-            ("obs-b".to_string(), records_b),
-        ],
-    );
+    // Both inputs share output-1, whose errors are obs-a's.
+    let mut recorded = as_recorded("obs-a", "output-1", records_a);
+    for r in &mut records_b {
+        r.errors.clear();
+    }
+    recorded.push(("obs-b".to_string(), records_b));
+
+    let results = detect_observation_ranges(&creature, &recorded);
 
     assert_eq!(
         results.len(),
@@ -393,7 +400,8 @@ fn test_all_identical_values_no_detection() {
         .map(|i| record_with_error("input-obs", i, 0.5, 0.01))
         .collect();
 
-    let results = detect_observation_ranges(&creature, &[("input-obs".to_string(), records)]);
+    let results =
+        detect_observation_ranges(&creature, &as_recorded("input-obs", "output-1", records));
 
     assert!(
         results.is_empty(),

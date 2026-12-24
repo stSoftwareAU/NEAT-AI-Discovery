@@ -34,7 +34,8 @@ fn fixture(n: usize) -> (Vec<f32>, Vec<f32>) {
 fn assess_sentinel_cluster_partitions_every_sample_once() {
     for n in [101_usize, 10, 5] {
         let (acts, errs) = fixture(n);
-        let cluster = assess_sentinel_cluster(&acts, &errs, -1.0)
+        let rows: Vec<&[f32]> = errs.chunks(1).collect();
+        let cluster = assess_sentinel_cluster(&acts, &rows, -1.0)
             .unwrap_or_else(|| panic!("fixture n={n} must be accepted"));
 
         let evens: Vec<usize> = (0..n).filter(|i| i % 2 == 0).collect();

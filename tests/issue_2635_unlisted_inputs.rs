@@ -121,8 +121,8 @@ fn shared_error(width: usize, scale: f32) -> (CreatureJson, RecordCache) {
 
 /// Half the samples at the sentinel with steady errors, the rest well clear of it.
 ///
-/// The detectors under test compare the error spread of the two halves, so these
-/// inputs carry errors.
+/// The detectors under test compare the error spread of the two halves, which the
+/// output carries.
 fn sentinel_input() -> (CreatureJson, RecordCache) {
     let creature = creature(
         1,
@@ -130,15 +130,21 @@ fn sentinel_input() -> (CreatureJson, RecordCache) {
         vec![synapse("input-0", "o", 1.0)],
     );
     let cache = cache(vec![
-        series("input-0", |obs| {
+        input(0, |obs| {
             if obs.is_multiple_of(2) {
-                (-1.0, vec![0.1])
+                -1.0
             } else {
-                let spread = (obs % 16) as f32 / 16.0;
-                (0.5 + 0.5 * spread, vec![spread])
+                0.5 + 0.5 * ((obs % 16) as f32 / 16.0)
             }
         }),
-        series("o", |_| (0.0, vec![0.1])),
+        series("o", |obs| {
+            let error = if obs.is_multiple_of(2) {
+                0.1
+            } else {
+                (obs % 16) as f32 / 16.0
+            };
+            (0.0, vec![error])
+        }),
     ]);
     (creature, cache)
 }
@@ -313,7 +319,7 @@ fn input_sensitivity_flags_a_threshold_effect_from_an_unlisted_input() {
 #[test]
 fn sentinel_gating_examines_unlisted_inputs() {
     let (creature, cache) = sentinel_input();
-    let records = cache.load_records_for_neuron_types(&creature, &["input"]);
+    let records = cache.load_records_for_neuron_types(&creature, &["input", "output"]);
     let found = sentinel_gating::detect_sentinel_gating_candidates(&creature, &records);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].neuron_uuid, "input-0");
@@ -322,7 +328,7 @@ fn sentinel_gating_examines_unlisted_inputs() {
 #[test]
 fn observation_range_examines_unlisted_inputs() {
     let (creature, cache) = sentinel_input();
-    let records = cache.load_records_for_neuron_types(&creature, &["input"]);
+    let records = cache.load_records_for_neuron_types(&creature, &["input", "output"]);
     let found = observation_range::detect_observation_ranges(&creature, &records);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].neuron_uuid, "input-0");

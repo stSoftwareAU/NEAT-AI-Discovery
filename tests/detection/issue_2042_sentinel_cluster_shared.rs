@@ -10,7 +10,7 @@
 //! and asserting they agree.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use crate::common::{make_creature, neuron, output, synapse};
+use crate::common::{as_recorded, make_creature, neuron, output, synapse};
 use neat_ai_discovery::analysis::detection::observation_range::detect_observation_ranges;
 use neat_ai_discovery::analysis::detection::sentinel_cluster::{
     assess_sentinel_cluster, compute_error_variance,
@@ -86,7 +86,7 @@ fn test_observation_range_rejects_high_error_variance_cluster() {
 
     let results = detect_observation_ranges(
         &creature,
-        &[("input-obs".to_string(), records_high_variance_cluster())],
+        &as_recorded("input-obs", "output-1", records_high_variance_cluster()),
     );
 
     assert!(
@@ -105,11 +105,11 @@ fn test_both_detectors_reject_high_error_variance_cluster() {
 
     let ranges = detect_observation_ranges(
         &creature,
-        &[("input-obs".to_string(), records_high_variance_cluster())],
+        &as_recorded("input-obs", "output-1", records_high_variance_cluster()),
     );
     let gating = detect_sentinel_gating_candidates(
         &creature,
-        &[("input-obs".to_string(), records_high_variance_cluster())],
+        &as_recorded("input-obs", "output-1", records_high_variance_cluster()),
     );
 
     assert_eq!(
@@ -130,11 +130,11 @@ fn test_both_detectors_accept_low_error_variance_cluster() {
 
     let ranges = detect_observation_ranges(
         &creature,
-        &[("input-obs".to_string(), records_low_variance_cluster())],
+        &as_recorded("input-obs", "output-1", records_low_variance_cluster()),
     );
     let gating = detect_sentinel_gating_candidates(
         &creature,
-        &[("input-obs".to_string(), records_low_variance_cluster())],
+        &as_recorded("input-obs", "output-1", records_low_variance_cluster()),
     );
 
     assert_eq!(
@@ -178,10 +178,14 @@ fn test_both_detectors_reject_insufficient_gap() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let ranges =
-        detect_observation_ranges(&creature, &[("input-obs".to_string(), records.clone())]);
-    let gating =
-        detect_sentinel_gating_candidates(&creature, &[("input-obs".to_string(), records)]);
+    let ranges = detect_observation_ranges(
+        &creature,
+        &as_recorded("input-obs", "output-1", records.clone()),
+    );
+    let gating = detect_sentinel_gating_candidates(
+        &creature,
+        &as_recorded("input-obs", "output-1", records),
+    );
 
     assert!(
         ranges.is_empty(),
@@ -206,7 +210,8 @@ fn test_assess_sentinel_cluster_accepts_and_reports_evidence() {
         errors.push(if i % 2 == 0 { -1.0 } else { 1.0 });
     }
 
-    let cluster = assess_sentinel_cluster(&activations, &errors, -1.0)
+    let rows: Vec<&[f32]> = errors.chunks(1).collect();
+    let cluster = assess_sentinel_cluster(&activations, &rows, -1.0)
         .expect("dense, separated, decorrelated cluster is a sentinel");
 
     assert!((cluster.sentinel_value + 1.0).abs() < f32::EPSILON);
@@ -234,8 +239,9 @@ fn test_assess_sentinel_cluster_rejects_non_sentinels() {
         activations.push(0.1 + 0.7 * (i as f32 / 95.0));
         errors.push(if i % 2 == 0 { -1.0 } else { 1.0 });
     }
+    let rows: Vec<&[f32]> = errors.chunks(1).collect();
     assert!(
-        assess_sentinel_cluster(&activations, &errors, -1.0).is_none(),
+        assess_sentinel_cluster(&activations, &rows, -1.0).is_none(),
         "a sparse cluster is not a sentinel"
     );
 
@@ -246,8 +252,9 @@ fn test_assess_sentinel_cluster_rejects_non_sentinels() {
         activations.push(-1.0 + 2.0 * (i as f32 / 59.0));
         errors.push(if i % 2 == 0 { -1.0 } else { 1.0 });
     }
+    let rows: Vec<&[f32]> = errors.chunks(1).collect();
     assert!(
-        assess_sentinel_cluster(&activations, &errors, 0.0).is_none(),
+        assess_sentinel_cluster(&activations, &rows, 0.0).is_none(),
         "a cluster inside the useful range is not a sentinel"
     );
 

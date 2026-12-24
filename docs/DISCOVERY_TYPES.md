@@ -1732,24 +1732,26 @@ before a stop are retained.
 
 **Source**: `src/analysis/detection/sentinel_gating.rs` (Issue #400)
 
-**Purpose**: Detects input neurons where sentinel values actively degrade
-network performance. When sentinel values (e.g., -1 for "missing data") are
-processed as normal inputs, they introduce systematic error. This module
-proposes gated neuron structures using STEP activation to mask sentinel
-regions.
+**Purpose**: Detects input neurons whose sentinel values carry no useful
+signal. A sentinel value (e.g., -1 for "missing data") is otherwise processed
+as a normal input. This module proposes gated neuron structures using STEP
+activation to mask sentinel regions.
 
 **Detection criteria**:
 
 1. **Sentinel value presence**: The input has a distinct cluster of values
    at a boundary (e.g., exactly -1 or 0).
-2. **Error decorrelation**: The sentinel cluster's error variance is *lower*
-   than the useful range's, indicating the sentinel does not influence the
-   output. Shared with observation range detection — the single accept/reject
-   rule lives in `src/analysis/detection/sentinel_cluster.rs` (Issue #2042).
+2. **Error decorrelation**: The outputs' error variance at the sentinel's
+   observations is *lower* than at the rest, indicating the sentinel does not
+   influence the outputs. An input has no recorded error of its own, so each
+   input sample is matched on `obs_index` to the output neurons' recorded
+   errors and the variance is summed over the outputs (Issue #2637). Shared
+   with observation range detection — the single accept/reject rule lives in
+   `src/analysis/detection/sentinel_cluster.rs` (Issue #2042).
 3. **Separation**: The cluster is clear of the useful range by at least
    `MIN_SENTINEL_GAP`.
 4. **Input neurons only**: Only input neurons are analysed.
-5. **Minimum samples**: At least 20 samples for reliability.
+5. **Minimum samples**: At least 20 samples with a recorded output error.
 
 **Recommended actions**:
 
@@ -1775,7 +1777,8 @@ hidden neurons.
 input neurons. Inputs with low effective range (most values clustered in a
 tiny region) are not contributing meaningful information to the network.
 Proposes a bias adjustment on each downstream target to compensate for the
-sentinel-induced offset.
+sentinel-induced offset. The sentinel clusters come from the same rule as
+sentinel gating, judged by the outputs' errors (Issue #2637).
 
 **Detection criteria**:
 

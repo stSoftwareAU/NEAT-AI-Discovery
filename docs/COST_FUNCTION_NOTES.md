@@ -131,8 +131,6 @@ Classifications:
 | `monotonicity.rs::detect_non_monotonic_neurons` | `.abs()` of series | MAGNITUDE | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ❌ |
 | `noise_signal.rs::detect_noisy_neurons` | `errors.first()` | RESIDUAL | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | `noise_signal.rs::detect_noisy_synapses` | (obs, err) for noise stats | RESIDUAL | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
-| `observation_range.rs::analyse_observation_range` | presence | PRESENCE | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `observation_range.rs::analyse_observation_range` | `errors[0]` raw | RESIDUAL | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | `output_conflict.rs::detect_output_conflict_neurons` | presence | PRESENCE | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `output_conflict.rs::detect_output_conflict_neurons` | length check vs output count | PRESENCE | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `output_conflict.rs::detect_output_conflict_neurons` | per-output residual accumulator | RESIDUAL | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ❌ |
@@ -151,7 +149,8 @@ Classifications:
 | `squash_weight_rescale.rs::detect_squash_weight_rescale_candidates` | `.abs()` | MAGNITUDE | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | `skip_connection.rs::detect_skip_connection_candidates` | `Σ |e|` + length | MAGNITUDE | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | `weight_magnitude_reset.rs::detect_stuck_synapse_weight_resets` | `errors.first().abs()` | MAGNITUDE | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
-| `sentinel_gating.rs::analyse_observation_for_sentinel` | presence + `errors[0]` | RESIDUAL | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ❌ |
+| `sentinel_cluster.rs::output_errors_by_observation` | output `errors.first()` presence | PRESENCE | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `sentinel_cluster.rs::assess_sentinel_cluster` | per-output `errors.first()` variance, sentinel vs rest | DISTRIBUTION | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ❌ |
 | `opposing_synapse.rs::detect_opposing_synapses` | `errors.first()` | RESIDUAL | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ❌ |
 | `weight_polarity_flip.rs::detect_weight_polarity_flip_candidates` | `errors.first().is_finite()` | RESIDUAL | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ | ❌ |
 | `high_error_squash_exploration.rs::evaluate_neuron` | `act + err` ≈ implied target | RESIDUAL | ✅ | ✅ | ⚠️ | ⚠️ | ❌ | ⚠️ | ❌ |
@@ -333,11 +332,12 @@ Concretely:
   `monotonicity.rs::detect_non_monotonic_neurons`,
   `weight_polarity_flip.rs::detect_weight_polarity_flip_candidates`,
   `opposing_synapse.rs::detect_opposing_synapses`,
-  `sentinel_gating.rs::analyse_observation_for_sentinel`,
   `output_conflict.rs::detect_output_conflict_neurons`,
   `multi_hop.rs::detect_multi_hop_candidates`,
   `output_bias_drift.rs::detect_output_bias_drift`) are biased — the
   regression slope no longer matches the gradient.
+  `sentinel_cluster.rs::assess_sentinel_cluster` is also ❌: it compares the
+  variance of the 0/1 flag, which is not a residual spread.
 - ❌ **`activation + error = implied target`** patterns are wrong (target is
   not bounded by the activation range). **Fixed in Issue #1250** —
   `CostFunctionHint::from_name("CATEGORICAL_ERROR")` gates both sites off.
