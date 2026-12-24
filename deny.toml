@@ -56,6 +56,10 @@ highlight = "lowest-version"
 # the check instead of warning, so a stale suppression is caught by the tooling
 # rather than by an audit years later (Issue #1917).
 unused-ignored-advisory = "deny"
+# Check transitive crates too. Newer cargo-deny releases check only direct
+# dependencies by default, so the chrono ignore below would match nothing and
+# fail the check; CI's pinned 0.20.2 already defaults to "all".
+unmaintained = "all"
 # One advisory is suppressed: RUSTSEC-2026-0543 (chrono, unmaintained, no safe
 # upgrade available). `chrono` enters only transitively via the Apache Arrow
 # crates behind `arrow` and `parquet`, which this crate cannot replace; it is
