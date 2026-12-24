@@ -187,9 +187,19 @@ fn create_bounded_range_creature(
         bias: 0.0,
     });
 
+    // Issue #2640: the converter skips a neuron with no outgoing synapse, so each hidden neuron feeds output-0.
+    let synapses = (0..neuron_count)
+        .map(|n| SynapseJson {
+            from_uuid: format!("hidden-{n}"),
+            to_uuid: "output-0".to_string(),
+            weight: 0.5,
+            synapse_type: None,
+        })
+        .collect();
+
     let creature = CreatureJson {
         neurons,
-        synapses: Vec::new(),
+        synapses,
         input: neuron_count,
         output: 1,
     };

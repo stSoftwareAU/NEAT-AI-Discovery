@@ -288,7 +288,7 @@ fn variance(values: &[f32]) -> f32 {
 /// Convert bimodal neuron candidates into coordinated structural candidates.
 ///
 /// Each bimodal neuron produces a coordinated candidate that adds a split neuron
-/// with bias offsets targeting each mode (Issue #2359).
+/// with bias offsets targeting each mode.
 ///
 /// The split neuron is wired like the original (Issue #2640): it reads the original's
 /// incoming synapses at their own weight, keeping the `MAX_NEW_NEURON_INPUTS` strongest

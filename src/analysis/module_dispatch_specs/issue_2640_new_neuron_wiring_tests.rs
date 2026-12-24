@@ -508,7 +508,7 @@ fn every_converter_that_adds_a_neuron_connects_it() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Two-hidden-neuron fixture with a steep TANH hidden neuron fed by an unlisted input.
+/// One-hidden-neuron fixture with a steep TANH hidden neuron fed by an unlisted input.
 fn dispatch_creature() -> CreatureJson {
     CreatureJson {
         neurons: vec![neuron("steep", "hidden"), neuron("out", "output")],
