@@ -136,6 +136,17 @@ uses the same list. Because a production creature can have thousands of inputs,
 fan-in and multi-hop check the deadline once per input instead of once per
 target, and a new neuron joins at most its 15 strongest inputs.
 
+#### Module history now reaches every candidate the module proposed (Issue #2633)
+
+The module boost and the ensemble weighting looked up a module's history by the
+text a candidate's comment starts with. Many comments don't start with the name
+dispatch uses (`Bimodal neuron h-10` against `bimodal neuron detection`), so the
+lookup found nothing and the history had no effect. Both now use the module that
+dispatch ran to propose the candidate, the same record the module-history
+ranking (Issue #2630) uses. Comments are unchanged. The public
+`apply_module_boost_to_candidates` and `apply_ensemble_scoring` take the new
+`CandidateProposers`; an empty one falls back to the comment.
+
 #### GPU integration tests no longer race on `XDG_RUNTIME_DIR` (Issue #2538)
 
 The `gpu` integration test binary built the issue #713 smoke tests and the issue #1873 `setup_gpu_environment` tests as plain parallel `#[test]`s. The first `ensure_xdg_runtime_dir()` call fires a process-wide `Once` that writes `XDG_RUNTIME_DIR`, which could land between the two calls of `setup_gpu_environment_is_safe_and_consistent` and make its "same verdict" assertion fail intermittently. Those tests are now `#[serial_test::serial]`, each asserts it holds the serial lock, and a shared `EnvGuard` (`tests/gpu/env_guard.rs`) restores `XDG_RUNTIME_DIR` and the Mesa variables on exit. Other GPU integration tests that initialise the GPU now use the same serial lock so their setup reads cannot overlap those writes. Test-only change.

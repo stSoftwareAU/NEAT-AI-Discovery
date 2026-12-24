@@ -495,21 +495,66 @@ pub(crate) fn comment_module_name(candidate: &crate::CoordinatedStructuralCandid
         .map_or("unknown", str::trim)
 }
 
+/// Which module proposed each candidate, as dispatch recorded it.
+///
+/// History is kept under the dispatch name, and many comments don't start with
+/// it (`Bimodal neuron h-10: ...` comes from `bimodal neuron detection`), so
+/// everything that weighs a candidate by its module's history asks here
+/// (Issue #2633). Candidates are matched by their operations, which no scoring
+/// step changes.
+#[derive(Debug, Default)]
+pub struct CandidateProposers {
+    /// Candidate ID to the proposing module and the gain it proposed.
+    by_id: HashMap<String, (String, f32)>,
+}
+
+impl CandidateProposers {
+    /// Record that `module` proposed `candidates`.
+    ///
+    /// When two modules propose the same operations, the higher gain names the
+    /// proposer, because cross-module deduplication keeps that candidate.
+    pub fn note(&mut self, module: &str, candidates: &[crate::CoordinatedStructuralCandidateJson]) {
+        for candidate in candidates {
+            let gain = candidate.expected_creature_score_gain;
+            let id = super::experiments::candidate_id(candidate);
+            if self.by_id.get(&id).is_none_or(|(_, noted)| gain > *noted) {
+                self.by_id.insert(id, (module.to_string(), gain));
+            }
+        }
+    }
+
+    /// The module whose history applies to `candidate`: the one that proposed
+    /// it, or the name its comment starts with when no module did.
+    #[must_use]
+    pub fn module_of<'a>(
+        &'a self,
+        candidate: &'a crate::CoordinatedStructuralCandidateJson,
+    ) -> &'a str {
+        self.by_id
+            .get(&super::experiments::candidate_id(candidate))
+            .map_or_else(
+                || comment_module_name(candidate),
+                |(module, _)| module.as_str(),
+            )
+    }
+}
+
 /// Apply module boost factors to coordinated structural candidate expected gains (Issue #792).
 ///
-/// For each candidate, extracts the module name from the comment and multiplies
-/// `expected_creature_score_gain` by the tracker's `module_boost()` for that module.
-/// Candidates from unknown modules or an empty tracker receive a neutral boost (1.0).
+/// Multiplies each candidate's `expected_creature_score_gain` by the tracker's
+/// `module_boost()` for the module `proposers` names. Candidates from unknown
+/// modules or an empty tracker receive a neutral boost (1.0).
 pub fn apply_module_boost_to_candidates(
     candidates: &mut [crate::CoordinatedStructuralCandidateJson],
     tracker: &ModuleOutcomeTracker,
+    proposers: &CandidateProposers,
 ) {
     if tracker.is_empty() {
         return;
     }
 
     for candidate in candidates.iter_mut() {
-        let boost = tracker.module_boost(comment_module_name(candidate));
+        let boost = tracker.module_boost(proposers.module_of(candidate));
         if (boost - 1.0).abs() > f64::EPSILON {
             candidate.expected_creature_score_gain *= boost as f32;
         }
@@ -518,7 +563,23 @@ pub fn apply_module_boost_to_candidates(
 
 #[cfg(test)]
 mod tests {
-    use super::ModuleStats;
+    use super::{ModuleStats, comment_module_name};
+
+    #[test]
+    fn a_comment_names_its_module_before_the_first_separator() {
+        let mut candidate = crate::CoordinatedStructuralCandidateJson {
+            remove_neuron_compensation: None,
+            constant_neuron_bias_fold: None,
+            operations: vec![],
+            expected_creature_score_gain: 0.01,
+            comment: None,
+        };
+        assert_eq!(comment_module_name(&candidate), "unknown");
+        for comment in ["saturation detection: found 3", "saturation detection | x"] {
+            candidate.comment = Some(comment.to_string());
+            assert_eq!(comment_module_name(&candidate), "saturation detection");
+        }
+    }
 
     fn stats(attempts: u32, successes: u32, soft_failures: f64) -> ModuleStats {
         ModuleStats {

@@ -12,7 +12,7 @@ use neat_ai_discovery::analysis::detection::correlated_error::{
 };
 use neat_ai_discovery::analysis::detection::output_squash_mismatch::detect_output_squash_mismatches;
 use neat_ai_discovery::analysis::ensemble_scoring::apply_ensemble_scoring;
-use neat_ai_discovery::analysis::module_weights::ModuleOutcomeTracker;
+use neat_ai_discovery::analysis::module_weights::{CandidateProposers, ModuleOutcomeTracker};
 use neat_ai_discovery::analysis::samples::HelpfulSample;
 use neat_ai_discovery::analysis::scoring::confidence::compute_confidence_metrics;
 use neat_ai_discovery::types::DiscoverRecord;
@@ -66,7 +66,7 @@ fn test_ensemble_scoring_single_candidate_no_panic() {
     }];
 
     let tracker = ModuleOutcomeTracker::new();
-    let result = apply_ensemble_scoring(candidates, &tracker);
+    let result = apply_ensemble_scoring(candidates, &tracker, &CandidateProposers::default());
     assert_eq!(result.candidates.len(), 1);
     assert_eq!(result.single_module_candidates, 1);
 }
@@ -98,7 +98,7 @@ fn test_ensemble_scoring_agreeing_candidates_no_panic() {
     ];
 
     let tracker = ModuleOutcomeTracker::new();
-    let result = apply_ensemble_scoring(candidates, &tracker);
+    let result = apply_ensemble_scoring(candidates, &tracker, &CandidateProposers::default());
     // Should combine into one ensemble candidate
     assert_eq!(result.candidates.len(), 1);
     assert_eq!(result.ensemble_candidates, 1);

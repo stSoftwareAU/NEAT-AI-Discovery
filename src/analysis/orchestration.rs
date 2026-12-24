@@ -1241,7 +1241,11 @@ fn run_analysis(
 
         // Issue #572: Ensemble candidate scoring — combine predictions across modules.
         if let Some(syn) = synapse_result.as_mut() {
-            module_dispatch_specs::apply_ensemble_scoring(syn, &tracker);
+            module_dispatch_specs::apply_ensemble_scoring(
+                syn,
+                &tracker,
+                module_ranking.proposers(),
+            );
         }
 
         // Issue #792: Apply per-module boost factors to candidate expected gains.
@@ -1249,6 +1253,7 @@ fn run_analysis(
             module_weights::apply_module_boost_to_candidates(
                 &mut syn.coordinated_structural_candidates,
                 &tracker,
+                module_ranking.proposers(),
             );
         }
 

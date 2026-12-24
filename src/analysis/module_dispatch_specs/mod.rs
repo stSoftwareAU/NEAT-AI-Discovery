@@ -30,7 +30,7 @@ use super::experiments::module_ranking::ModuleRankingRun;
 use super::task_descriptor::TaskDescriptor;
 use super::{
     cache, candidate_clustering, candidate_diversity, discovery_dispatch, ensemble_scoring,
-    module_weights::{self, CandidateBudgetConfig, ModuleOutcomeTracker},
+    module_weights::{self, CandidateBudgetConfig, CandidateProposers, ModuleOutcomeTracker},
     shared, utils,
 };
 
@@ -457,6 +457,7 @@ pub(crate) fn apply_diversity_reranking(
 pub(crate) fn apply_ensemble_scoring(
     syn: &mut shared::AnalyzeSynapsesResult,
     tracker: &ModuleOutcomeTracker,
+    proposers: &CandidateProposers,
 ) {
     use crate::observability::PhaseTimer;
 
@@ -472,6 +473,7 @@ pub(crate) fn apply_ensemble_scoring(
     let result = ensemble_scoring::apply_ensemble_scoring(
         std::mem::take(&mut syn.coordinated_structural_candidates),
         tracker,
+        proposers,
     );
 
     syn.coordinated_structural_candidates = result.candidates;
@@ -493,6 +495,10 @@ pub(crate) fn apply_ensemble_scoring(
 
     crate::watchdog::beat("analysis::analyze_all → ensemble scoring finished");
 }
+
+#[cfg(test)]
+#[path = "module_boost_issue_2633_tests.rs"]
+mod module_boost_issue_2633_tests;
 
 #[cfg(test)]
 mod tests {
