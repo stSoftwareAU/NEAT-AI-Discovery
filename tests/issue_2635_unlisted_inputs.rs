@@ -4,6 +4,8 @@
 //! Every fixture lists no input neurons and loads its records through `RecordCache`
 //! the way the module dispatch does.
 
+#![allow(clippy::cast_precision_loss)] // Sample numbers are small.
+
 mod common;
 
 use std::collections::HashMap;
