@@ -85,11 +85,13 @@ pub fn detect_bounded_range_neurons(
     neuron_records: &[(String, impl AsRef<[DiscoverRecord]>)],
 ) -> Vec<BoundedRangeCandidate> {
     // Only consider input and hidden neurons (exclude output)
+    let input_uuids = creature.input_uuids();
     let eligible_uuids: HashSet<&str> = creature
         .neurons
         .iter()
-        .filter(|n| n.neuron_type == "input" || n.neuron_type == "hidden")
+        .filter(|n| n.neuron_type == "hidden")
         .map(|n| n.uuid.as_str())
+        .chain(input_uuids.iter().map(String::as_str))
         .collect();
 
     let mut candidates = Vec::with_capacity(neuron_records.len());

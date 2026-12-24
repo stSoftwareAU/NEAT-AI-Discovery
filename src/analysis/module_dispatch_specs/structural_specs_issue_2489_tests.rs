@@ -23,7 +23,7 @@ const SAMPLES: u32 = 30;
 /// Matches the private `RecordCacheLoader` alias in `cache::mod`.
 type TestRecordLoader = dyn Fn(&str, &str) -> anyhow::Result<Vec<DiscoverRecord>> + Send + Sync;
 
-/// Input `in` with a direct synapse to each of two outputs, `out-0` and `out-1`.
+/// Input `input-0` with a direct synapse to each of two outputs, `out-0` and `out-1`.
 fn fan_in_creature() -> CreatureJson {
     let neuron = |uuid: &str, neuron_type: &str| NeuronJson {
         uuid: uuid.to_string(),
@@ -39,11 +39,11 @@ fn fan_in_creature() -> CreatureJson {
     };
     CreatureJson {
         neurons: vec![
-            neuron("in", "input"),
+            neuron("input-0", "input"),
             neuron("out-0", "output"),
             neuron("out-1", "output"),
         ],
-        synapses: vec![synapse("in", "out-0"), synapse("in", "out-1")],
+        synapses: vec![synapse("input-0", "out-0"), synapse("input-0", "out-1")],
         input: 1,
         output: 2,
     }

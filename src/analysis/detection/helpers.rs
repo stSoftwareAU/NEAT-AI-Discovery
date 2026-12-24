@@ -23,6 +23,12 @@ use std::collections::{HashMap, HashSet};
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CreatureJson};
 
+/// Most inputs one new hidden neuron is connected to (Issue #2635).
+///
+/// A production creature can have thousands of inputs, and a detector that joins every
+/// matching one to a new neuron would saturate it.
+pub const MAX_NEW_NEURON_INPUTS: usize = 15;
+
 /// Build a lookup map from neuron UUID strings to their discovery records.
 ///
 /// Many detection modules need to look up records by neuron UUID. This

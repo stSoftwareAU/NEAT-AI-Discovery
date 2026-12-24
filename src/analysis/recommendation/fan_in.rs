@@ -94,9 +94,10 @@ pub struct FanInCandidate {
 /// # Arguments
 /// * `creature` - Network topology.
 /// * `neuron_records` - Recorded activations and errors per neuron.
-/// * `deadline` - Discovery deadline (Issue #2183). Checked before each target;
-///   once it passes, or global cancellation is requested, the scan stops and
-///   returns the candidates found so far, logging a warning.
+/// * `deadline` - Discovery deadline (Issue #2183). Checked before each target and
+///   each input scored for it (Issue #2635); once it passes, or global cancellation is
+///   requested, the scan stops and returns the candidates found so far, logging a
+///   warning.
 ///
 /// # Returns
 /// Fan-in candidates sorted by estimated improvement (best first).
@@ -130,12 +131,7 @@ pub fn detect_fan_in_candidates(
         .collect();
 
     // Identify input neurons.
-    let input_uuids: Vec<&str> = creature
-        .neurons
-        .iter()
-        .filter(|n| n.neuron_type == "input")
-        .map(|n| n.uuid.as_str())
-        .collect();
+    let input_uuids = creature.input_uuids();
 
     // Identify target neurons (output and hidden) with sufficient error records.
     let target_uuids: Vec<&str> = creature
@@ -153,15 +149,19 @@ pub fn detect_fan_in_candidates(
 
     let mut candidates = Vec::new();
 
-    for (processed, &target_uuid) in target_uuids.iter().enumerate() {
+    let warn_stopped = |processed: usize| {
+        // Issue #2183: stop loudly so a truncated scan never looks complete.
+        tracing::warn!(
+            detector = "fan-in",
+            processed,
+            total = target_uuids.len(),
+            "fan-in scan stopped early (deadline passed or cancelled) — returning partial candidates"
+        );
+    };
+
+    'targets: for (processed, &target_uuid) in target_uuids.iter().enumerate() {
         if deadline_passed(deadline) {
-            // Issue #2183: stop loudly so a truncated scan never looks complete.
-            tracing::warn!(
-                detector = "fan-in",
-                processed,
-                total = target_uuids.len(),
-                "fan-in scan stopped early (deadline passed or cancelled) — returning partial candidates"
-            );
+            warn_stopped(processed);
             break;
         }
         let target_records = match record_map.get(target_uuid) {
@@ -181,46 +181,44 @@ pub fn detect_fan_in_candidates(
         }
 
         // Score each input by correlation with target error.
-        let mut input_scores: Vec<(&str, f32, HashMap<u32, f32>)> = Vec::new();
+        let mut input_scores: Vec<(&str, f32, &[DiscoverRecord])> = Vec::new();
 
-        for &input_uuid in &input_uuids {
-            let input_records = match record_map.get(input_uuid) {
+        for input_uuid in &input_uuids {
+            // Issue #2635: a production creature can have thousands of inputs.
+            if deadline_passed(deadline) {
+                warn_stopped(processed);
+                break 'targets;
+            }
+            let input_records = match record_map.get(input_uuid.as_str()) {
                 Some(r) => *r,
                 None => continue,
             };
 
-            // Build input activation map.
-            let input_activations: HashMap<u32, f32> = input_records
+            // Pair activations and errors on shared observation indices.
+            let (acts, errs): (Vec<f32>, Vec<f32>) = input_records
                 .iter()
-                .map(|r| (r.obs_index, r.activation))
-                .collect();
+                .filter_map(|r| Some((r.activation, *target_errors.get(&r.obs_index)?)))
+                .unzip();
 
-            // Find shared observation indices.
-            let shared_indices: Vec<u32> = target_errors
-                .keys()
-                .copied()
-                .filter(|idx| input_activations.contains_key(idx))
-                .collect();
-
-            if shared_indices.len() < MIN_DISCOVERY_SAMPLE_COUNT {
+            if acts.len() < MIN_DISCOVERY_SAMPLE_COUNT {
                 continue;
             }
 
-            // Compute correlation between input activation and target error.
-            let acts: Vec<f32> = shared_indices
-                .iter()
-                .map(|idx| input_activations[idx])
-                .collect();
-            let errs: Vec<f32> = shared_indices
-                .iter()
-                .map(|idx| target_errors[idx])
-                .collect();
-
             let corr = pearson_correlation(&acts, &errs);
-            input_scores.push((input_uuid, corr, input_activations));
+            input_scores.push((input_uuid, corr, input_records));
         }
 
-        let input_scores = rank_input_scores(input_scores);
+        // Issue #2635: only the ranked inputs get an activation map.
+        let input_scores: Vec<(&str, f32, HashMap<u32, f32>)> = rank_input_scores(input_scores)
+            .into_iter()
+            .map(|(uuid, corr, records)| {
+                let activations = records
+                    .iter()
+                    .map(|r| (r.obs_index, r.activation))
+                    .collect();
+                (uuid, corr, activations)
+            })
+            .collect();
 
         // Evaluate all pairs for fan-in opportunity.
         for i in 0..input_scores.len() {

@@ -29,7 +29,10 @@
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use std::collections::{HashMap, HashSet};
 
-use crate::analysis::detection::helpers::{existing_neuron_uuids, first_free_neuron_uuid};
+use crate::analysis::detection::helpers::{
+    build_record_map, existing_neuron_uuids, first_free_neuron_uuid,
+};
+use crate::analysis::detection::stats::pearson_correlation_activations;
 use crate::analysis::utils::deadline_passed;
 use crate::analysis::utils::top_k::select_top_k_by;
 use crate::types::DiscoverRecord;
@@ -72,9 +75,10 @@ pub struct MultiHopCandidate {
 /// * `creature` - The creature's network topology (neurons and synapses).
 /// * `neuron_records` - List of `(neuron_uuid, records)` tuples with recorded
 ///   activations and errors.
-/// * `deadline` - Discovery deadline (Issue #2183). Checked before each target;
-///   once it passes, or global cancellation is requested, the scan stops and
-///   returns the candidates found so far, logging a warning.
+/// * `deadline` - Discovery deadline (Issue #2183). Checked before each target and
+///   each source scored for it (Issue #2635); once it passes, or global cancellation is
+///   requested, the scan stops and returns the candidates found so far, logging a
+///   warning.
 ///
 /// # Returns
 /// A list of `MultiHopCandidate` sorted by estimated improvement (best first).
@@ -102,12 +106,7 @@ pub fn detect_multi_hop_candidates(
         .map(|n| n.uuid.as_str())
         .collect();
 
-    let input_uuids: HashSet<&str> = creature
-        .neurons
-        .iter()
-        .filter(|n| n.neuron_type == "input")
-        .map(|n| n.uuid.as_str())
-        .collect();
+    let input_uuids = creature.input_uuids();
 
     let hidden_uuids: HashSet<&str> = creature
         .neurons
@@ -116,22 +115,22 @@ pub fn detect_multi_hop_candidates(
         .map(|n| n.uuid.as_str())
         .collect();
 
-    // Build per-neuron activation-by-obs and error-by-obs maps
-    let mut activation_by_obs: HashMap<&str, HashMap<u32, f32>> = HashMap::new();
+    // Issue #2635: sources are read from their records, so a wide creature does not
+    // hold an activation map per input.
+    let records_by_uuid = build_record_map(neuron_records);
+
+    // Build per-neuron error-by-obs maps
     let mut error_by_obs: HashMap<&str, HashMap<u32, f32>> = HashMap::new();
 
     for (uuid, records) in neuron_records {
         let records = records.as_ref();
         let uuid_str = uuid.as_str();
-        let mut act_map = HashMap::new();
         let mut err_map = HashMap::new();
         for r in records {
-            act_map.insert(r.obs_index, r.activation);
             if let Some(&err) = r.errors.first() {
                 err_map.insert(r.obs_index, err);
             }
         }
-        activation_by_obs.insert(uuid_str, act_map);
         if !err_map.is_empty() {
             error_by_obs.insert(uuid_str, err_map);
         }
@@ -156,26 +155,30 @@ pub fn detect_multi_hop_candidates(
     // Neurons that can serve as intermediates or sources (input + hidden)
     let source_candidate_uuids: Vec<&str> = input_uuids
         .iter()
-        .chain(hidden_uuids.iter())
-        .filter(|&&uuid| {
-            activation_by_obs
+        .map(String::as_str)
+        .chain(hidden_uuids.iter().copied())
+        .filter(|uuid| {
+            records_by_uuid
                 .get(uuid)
-                .is_some_and(|a| a.len() >= MIN_SAMPLES_FOR_CORRELATION)
+                .is_some_and(|r| r.len() >= MIN_SAMPLES_FOR_CORRELATION)
         })
-        .copied()
         .collect();
 
     let mut all_candidates: Vec<MultiHopCandidate> = Vec::new();
 
-    for (processed, &target_uuid) in target_uuids.iter().enumerate() {
+    let warn_stopped = |processed: usize| {
+        // Issue #2183: stop loudly so a truncated scan never looks complete.
+        tracing::warn!(
+            detector = "multi-hop",
+            processed,
+            total = target_uuids.len(),
+            "multi-hop scan stopped early (deadline passed or cancelled) — returning partial candidates"
+        );
+    };
+
+    'targets: for (processed, &target_uuid) in target_uuids.iter().enumerate() {
         if deadline_passed(deadline) {
-            // Issue #2183: stop loudly so a truncated scan never looks complete.
-            tracing::warn!(
-                detector = "multi-hop",
-                processed,
-                total = target_uuids.len(),
-                "multi-hop scan stopped early (deadline passed or cancelled) — returning partial candidates"
-            );
+            warn_stopped(processed);
             break;
         }
         let target_errors = match error_by_obs.get(target_uuid) {
@@ -188,6 +191,10 @@ pub fn detect_multi_hop_candidates(
         let mut intermediates: Vec<(&str, f32)> = Vec::new();
 
         for &source_uuid in &source_candidate_uuids {
+            if deadline_passed(deadline) {
+                warn_stopped(processed);
+                break 'targets;
+            }
             if source_uuid == target_uuid {
                 continue;
             }
@@ -197,12 +204,16 @@ pub fn detect_multi_hop_candidates(
                 continue;
             }
 
-            let source_activations = match activation_by_obs.get(source_uuid) {
-                Some(a) => a,
+            let source_records = match records_by_uuid.get(source_uuid) {
+                Some(r) => *r,
                 None => continue,
             };
 
-            let corr = compute_activation_error_correlation(source_activations, target_errors);
+            let corr = pearson_correlation_activations(
+                source_records,
+                target_errors,
+                MIN_SAMPLES_FOR_CORRELATION,
+            );
 
             if corr.abs() >= CORRELATION_THRESHOLD {
                 intermediates.push((source_uuid, corr));
@@ -214,6 +225,12 @@ pub fn detect_multi_hop_candidates(
 
         // Build two-hop candidates: source → intermediate → target
         for &(intermediate_uuid, corr) in &intermediates {
+            // Each one can scan every source again for a three-hop path.
+            if deadline_passed(deadline) {
+                warn_stopped(processed);
+                break 'targets;
+            }
+
             // For a two-hop path, find a source that connects to or correlates
             // with the intermediate
             let estimated_improvement = corr.abs() * compute_mean_abs_error(target_errors) * 0.01;
@@ -237,7 +254,7 @@ pub fn detect_multi_hop_candidates(
                     target_uuid,
                     intermediate_target_corr: corr,
                     source_candidates: &source_candidate_uuids,
-                    activation_by_obs: &activation_by_obs,
+                    records_by_uuid: &records_by_uuid,
                     existing_synapses: &existing_synapses,
                     output_uuids: &output_uuids,
                     target_errors,
@@ -274,7 +291,7 @@ struct ThreeHopContext<'a> {
     target_uuid: &'a str,
     intermediate_target_corr: f32,
     source_candidates: &'a [&'a str],
-    activation_by_obs: &'a HashMap<&'a str, HashMap<u32, f32>>,
+    records_by_uuid: &'a HashMap<&'a str, &'a [DiscoverRecord]>,
     existing_synapses: &'a HashSet<(&'a str, &'a str)>,
     output_uuids: &'a HashSet<&'a str>,
     target_errors: &'a HashMap<u32, f32>,
@@ -284,10 +301,14 @@ struct ThreeHopContext<'a> {
 /// (source → intermediate → target) by finding sources whose activation correlates
 /// with the intermediate's activation.
 fn find_three_hop_extensions(ctx: &ThreeHopContext<'_>, candidates: &mut Vec<MultiHopCandidate>) {
-    let intermediate_activations = match ctx.activation_by_obs.get(ctx.intermediate_uuid) {
-        Some(a) => a,
-        None => return,
-    };
+    let intermediate_activations: HashMap<u32, f32> =
+        match ctx.records_by_uuid.get(ctx.intermediate_uuid) {
+            Some(records) => records
+                .iter()
+                .map(|r| (r.obs_index, r.activation))
+                .collect(),
+            None => return,
+        };
 
     for &source_uuid in ctx.source_candidates {
         if source_uuid == ctx.intermediate_uuid || source_uuid == ctx.target_uuid {
@@ -315,14 +336,17 @@ fn find_three_hop_extensions(ctx: &ThreeHopContext<'_>, candidates: &mut Vec<Mul
             continue;
         }
 
-        let source_activations = match ctx.activation_by_obs.get(source_uuid) {
-            Some(a) => a,
+        let source_records = match ctx.records_by_uuid.get(source_uuid) {
+            Some(r) => *r,
             None => continue,
         };
 
         // Check correlation between source activation and intermediate activation
-        let source_intermediate_corr =
-            compute_activation_activation_correlation(source_activations, intermediate_activations);
+        let source_intermediate_corr = pearson_correlation_activations(
+            source_records,
+            &intermediate_activations,
+            MIN_SAMPLES_FOR_CORRELATION,
+        );
 
         // Issue #2182: a NaN correlation loses `<` and would be kept.
         if !source_intermediate_corr.is_finite()
@@ -356,31 +380,6 @@ fn find_three_hop_extensions(ctx: &ThreeHopContext<'_>, candidates: &mut Vec<Mul
             return;
         }
     }
-}
-
-/// Compute Pearson correlation between a neuron's activation and a target's error,
-/// both indexed by `obs_index`.
-fn compute_activation_error_correlation(
-    activations: &HashMap<u32, f32>,
-    errors: &HashMap<u32, f32>,
-) -> f32 {
-    crate::analysis::detection::stats::pearson_correlation_hashmaps(
-        activations,
-        errors,
-        MIN_SAMPLES_FOR_CORRELATION,
-    )
-}
-
-/// Compute Pearson correlation between two activation vectors indexed by `obs_index`.
-fn compute_activation_activation_correlation(
-    activations_a: &HashMap<u32, f32>,
-    activations_b: &HashMap<u32, f32>,
-) -> f32 {
-    crate::analysis::detection::stats::pearson_correlation_hashmaps(
-        activations_a,
-        activations_b,
-        MIN_SAMPLES_FOR_CORRELATION,
-    )
 }
 
 /// Compute mean absolute error from an error-by-obs map.

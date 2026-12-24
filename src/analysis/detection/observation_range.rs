@@ -78,12 +78,7 @@ pub fn detect_observation_ranges(
     neuron_records: &[(String, impl AsRef<[DiscoverRecord]>)],
 ) -> Vec<ObservationRangeResult> {
     // Only analyse input neurons (observations)
-    let input_uuids: HashSet<&str> = creature
-        .neurons
-        .iter()
-        .filter(|n| n.neuron_type == "input")
-        .map(|n| n.uuid.as_str())
-        .collect();
+    let input_uuids: HashSet<String> = creature.input_uuids().into_iter().collect();
 
     let mut results = Vec::with_capacity(neuron_records.len());
 

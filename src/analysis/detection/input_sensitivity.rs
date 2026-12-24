@@ -208,12 +208,7 @@ fn detect_dominant_inputs_observed(
     let records_map = build_record_map(neuron_records);
 
     // Identify input neurons
-    let input_uuids: HashSet<&str> = creature
-        .neurons
-        .iter()
-        .filter(|n| n.neuron_type == "input")
-        .map(|n| n.uuid.as_str())
-        .collect();
+    let input_uuids = creature.input_uuids();
     let mut candidates = Vec::with_capacity(input_uuids.len());
 
     // Identify output neurons
@@ -252,7 +247,7 @@ fn detect_dominant_inputs_observed(
                 stop: Some(DominantInputStop::DeadlinePassed),
             };
         }
-        let Some(input_records) = records_map.get(*input_uuid) else {
+        let Some(input_records) = records_map.get(input_uuid.as_str()) else {
             continue;
         };
 
@@ -270,7 +265,7 @@ fn detect_dominant_inputs_observed(
         }
 
         // Get connected outputs (direct or via hidden)
-        let Some(connections) = synapse_map.get(*input_uuid) else {
+        let Some(connections) = synapse_map.get(input_uuid.as_str()) else {
             continue;
         };
 
@@ -359,7 +354,7 @@ fn detect_dominant_inputs_observed(
             let estimated_improvement = 0.001 * (sample_factor * 0.3 + sensitivity_factor * 0.7);
 
             candidates.push(DominantInputCandidate {
-                input_neuron_uuid: input_uuid.to_string(),
+                input_neuron_uuid: input_uuid.clone(),
                 target_neuron_uuid: target_uuid.to_string(),
                 sensitivity_score,
                 leverage_ratio,
@@ -399,12 +394,7 @@ pub fn detect_threshold_effects(
     let records_map = build_record_map(neuron_records);
 
     // Identify input neurons
-    let input_uuids: HashSet<&str> = creature
-        .neurons
-        .iter()
-        .filter(|n| n.neuron_type == "input")
-        .map(|n| n.uuid.as_str())
-        .collect();
+    let input_uuids = creature.input_uuids();
 
     // Build neuron info lookup
     let neuron_info: HashMap<&str, (&str, f32)> = creature
@@ -426,7 +416,7 @@ pub fn detect_threshold_effects(
 
     // Check each input -> hidden path for threshold effects
     for input_uuid in &input_uuids {
-        let Some(input_records) = records_map.get(*input_uuid) else {
+        let Some(input_records) = records_map.get(input_uuid.as_str()) else {
             continue;
         };
 
@@ -434,7 +424,7 @@ pub fn detect_threshold_effects(
             continue;
         }
 
-        let Some(connections) = synapse_map.get(*input_uuid) else {
+        let Some(connections) = synapse_map.get(input_uuid.as_str()) else {
             continue;
         };
 
@@ -561,7 +551,7 @@ pub fn detect_threshold_effects(
                 .map_or_else(|| "output-0".to_string(), |(to, _)| to.to_string());
 
             candidates.push(ThresholdEffectCandidate {
-                input_neuron_uuid: input_uuid.to_string(),
+                input_neuron_uuid: input_uuid.clone(),
                 intermediate_neuron_uuid: Some(hidden_uuid.to_string()),
                 target_neuron_uuid: target_uuid,
                 gradient_magnitude: effective_gradient,
@@ -821,13 +811,13 @@ mod issue_2379_tests {
     #[test]
     fn issue_2379_dominant_input_deadline_keeps_completed_connection_candidates() {
         let size = 130;
-        let mut neurons = vec![neuron("input".to_string(), "input")];
+        let mut neurons = vec![neuron("input-0".to_string(), "input")];
         let mut synapses = Vec::with_capacity(size);
-        let mut neuron_records = vec![("input".to_string(), records("input"))];
+        let mut neuron_records = vec![("input-0".to_string(), records("input-0"))];
         for index in 0..size {
             let output = format!("output-{index}");
             neurons.push(neuron(output.clone(), "output"));
-            synapses.push(edge("input", output.clone()));
+            synapses.push(edge("input-0", output.clone()));
             neuron_records.push((output.clone(), records(&output)));
         }
         let creature = CreatureJson {
