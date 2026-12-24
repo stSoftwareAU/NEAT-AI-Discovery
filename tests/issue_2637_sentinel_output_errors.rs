@@ -8,10 +8,14 @@ mod common;
 use common::{output, synapse};
 use neat_ai_discovery::analysis::cache::RecordCache;
 use neat_ai_discovery::analysis::detection::observation_range::detect_observation_ranges;
-use neat_ai_discovery::analysis::detection::sentinel_gating::detect_sentinel_gating_candidates;
+use neat_ai_discovery::analysis::detection::sentinel_gating::{
+    detect_sentinel_gating_candidates, sentinel_gating_to_coordinated_candidates,
+};
 use neat_ai_discovery::record::record_discovery_data;
 use neat_ai_discovery::types::DiscoverRecord;
-use neat_ai_discovery::{CreatureJson, NeuronData, RecordDiscoveryInput, TrainingRecord};
+use neat_ai_discovery::{
+    CoordinatedStructuralOpJson, CreatureJson, NeuronData, RecordDiscoveryInput, TrainingRecord,
+};
 use serial_test::serial;
 
 const SAMPLES: u32 = 64;
@@ -55,9 +59,13 @@ fn creature(outputs: &[&str]) -> CreatureJson {
 
 /// The input as the recorder writes it: activations, no errors.
 fn input() -> (String, Vec<DiscoverRecord>) {
+    input_from(activation)
+}
+
+fn input_from(f: impl Fn(u32) -> f32) -> (String, Vec<DiscoverRecord>) {
     let records = (0..SAMPLES)
         .map(|obs| {
-            let a = activation(obs);
+            let a = f(obs);
             DiscoverRecord::new(obs, "input-0".to_string(), Some(a), a, Vec::new())
         })
         .collect();
@@ -223,4 +231,62 @@ fn an_output_with_no_errors_is_ignored_and_a_partial_one_limits_the_samples() {
 fn no_output_errors_means_no_candidate() {
     let records = [input(), out("o", 0..SAMPLES, |_| Vec::new())];
     assert_eq!(detect(&creature(&["o"]), &records), rejected());
+}
+
+#[test]
+fn the_gate_is_off_at_the_sentinel_and_on_across_the_useful_range() {
+    let below = |obs: u32| activation(obs);
+    let above = |obs: u32| {
+        if obs < 32 {
+            1.0
+        } else {
+            (obs - 32) as f32 / 64.0
+        }
+    };
+    assert_gate(-1.0, below);
+    assert_gate(1.0, above);
+}
+
+fn assert_gate(sentinel: f32, f: impl Fn(u32) -> f32 + Copy) {
+    let creature = creature(&["o"]);
+    let records = [
+        input_from(f),
+        out("o", 0..SAMPLES, |obs| vec![steady_at_sentinel(obs)]),
+    ];
+    let candidates = detect_sentinel_gating_candidates(&creature, &records);
+    assert_eq!(candidates.len(), 1);
+    assert!((candidates[0].sentinel_value - sentinel).abs() < f32::EPSILON);
+
+    let coordinated = sentinel_gating_to_coordinated_candidates(&candidates, &creature);
+    assert_eq!(coordinated.len(), 1);
+    let ops = &coordinated[0].operations;
+    let bias = ops
+        .iter()
+        .find_map(|op| match op {
+            CoordinatedStructuralOpJson::AddNeuron { squash, bias, .. } => {
+                assert_eq!(squash, "STEP");
+                Some(*bias)
+            }
+            _ => None,
+        })
+        .expect("gate neuron");
+    let weight = ops
+        .iter()
+        .find_map(|op| match op {
+            CoordinatedStructuralOpJson::AddSynapse {
+                from_neuron_uuid,
+                weight,
+                ..
+            } if from_neuron_uuid == "input-0" => Some(*weight),
+            _ => None,
+        })
+        .expect("input to gate synapse");
+
+    for obs in 0..SAMPLES {
+        assert_eq!(
+            weight * f(obs) + bias > 0.0,
+            obs >= 32,
+            "sentinel {sentinel}, obs {obs}"
+        );
+    }
 }

@@ -117,7 +117,8 @@ graph LR
 | **Add gating neuron** | `addNeuron` + `addSynapse` (input → gate) + `addSynapse` (gate → each target) | STEP gate that separates sentinel from useful data |
 
 The gate neuron's synapses to downstream targets preserve the original
-synapse weights.
+synapse weights. The input → gate synapse has weight 1, or −1 when the sentinel
+is above the useful range (e.g. +1), so the gate is 0 at the sentinel either way.
 
 ---
 

@@ -132,7 +132,8 @@ cluster is accepted only when the output error variance, summed over the
 outputs, is lower at its observations than at the rest. At least 20 matched
 samples are needed. Observation utilisation builds on observation range, so
 candidates from it and from sentinel gating can now appear on recorded data for
-the first time.
+the first time. The proposed STEP gate was inverted for a sentinel above the
+useful range, and is now 0 at the sentinel on either side.
 
 #### Input detectors see production inputs (Issue #2635)
 

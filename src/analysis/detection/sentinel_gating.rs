@@ -213,7 +213,8 @@ fn estimate_gating_improvement(
 ///
 /// 1. **`AddNeuron`** — gate neuron with `STEP` squash and bias computed to place the
 ///    step threshold between the sentinel and useful range.
-/// 2. **`AddSynapse`** (obs → gate) — weight 1.0 feeding the observation into the gate.
+/// 2. **`AddSynapse`** (obs → gate) — feeds the observation into the gate with weight
+///    1.0, or -1.0 when the sentinel is above the useful range.
 /// 3. **`AddSynapse`** (gate → `t_i`) — for each downstream target, a synapse carrying
 ///    the gated signal with the original connection weight.
 ///
@@ -283,16 +284,16 @@ fn sentinel_gating_to_coordinated_candidates_with_observer(
             continue;
         }
 
-        // Compute the bias for the STEP gate neuron.
-        // The STEP function outputs 1 when input >= 0, 0 otherwise.
-        // We want: gate(sentinel) ≈ 0, gate(useful) ≈ 1
-        // input to gate = activation * weight + bias
-        // For sentinel: sentinel * 1.0 + bias < 0 → bias < -sentinel
-        // For useful_min: useful_min * 1.0 + bias >= 0 → bias >= -useful_min
-        // So bias should be between -useful_min and -sentinel.
-        // We pick the midpoint of the gap.
-        let threshold = (c.sentinel_value + SENTINEL_TOLERANCE + c.useful_range_min) / 2.0;
-        let gate_bias = -threshold;
+        // STEP gate, input = activation * weight + bias: off at the sentinel, on
+        // across the useful range. The threshold is the midpoint of the gap, and
+        // the weight is negated when the sentinel is above the useful range.
+        let (gate_weight, gate_bias) = if c.sentinel_value > c.useful_range_max {
+            let threshold = (c.sentinel_value - SENTINEL_TOLERANCE + c.useful_range_max) / 2.0;
+            (-1.0, threshold)
+        } else {
+            let threshold = (c.sentinel_value + SENTINEL_TOLERANCE + c.useful_range_min) / 2.0;
+            (1.0, -threshold)
+        };
 
         let gate_uuid = first_free_neuron_uuid(&existing, |salt| {
             if salt == 0 {
@@ -317,7 +318,7 @@ fn sentinel_gating_to_coordinated_candidates_with_observer(
         operations.push(CoordinatedStructuralOpJson::AddSynapse {
             from_neuron_uuid: c.neuron_uuid.clone(),
             to_neuron_uuid: gate_uuid.clone(),
-            weight: 1.0,
+            weight: gate_weight,
         });
 
         // 3. Connect gate → each downstream target

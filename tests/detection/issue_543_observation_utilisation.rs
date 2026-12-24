@@ -162,7 +162,8 @@ fn hidden_neurons_ignored() {
             if i < 25 {
                 make_record("hidden-0", i, -1.0, 0.01)
             } else {
-                make_record("hidden-0", i, 0.5, 0.1)
+                let error = if i % 2 == 0 { 0.1 } else { 0.3 };
+                make_record("hidden-0", i, 0.5, error)
             }
         })
         .collect();
