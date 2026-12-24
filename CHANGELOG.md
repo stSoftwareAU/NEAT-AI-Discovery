@@ -123,6 +123,21 @@ detection behaviour are unchanged.
 
 ### Fixed
 
+#### New neurons are connected to the network (Issue #2640)
+
+Several `addNeuron` candidates added a neuron the network never used: the
+bounded range gate fed nothing, and the dampening and bimodal neurons had no
+synapses. Bounded range now adds a RELU gate, wired from the source and to every
+neuron the source feeds at the source's own weight, and it reads the source
+inverted when the sentinel sits above the useful range. A candidate needs the
+useful values to spread over more than the sentinel tolerance, so a two-valued
+signal is no longer flagged. The bounded range and sentinel gates are inserted
+before the earliest neuron they feed, so a forward-only creature accepts their
+synapses. The threshold effect dampening neuron now sits in series between the
+input and the steep neuron, with the dampening to steep weight at 0.3. The
+bimodal split neuron reads the original's incoming synapses (at most the 15
+strongest) and feeds each neuron the original feeds at half the original weight.
+
 #### Input detectors see production inputs (Issue #2635)
 
 A production creature gives only its `input` count and lists no input neurons,

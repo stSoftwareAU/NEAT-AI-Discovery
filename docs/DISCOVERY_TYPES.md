@@ -157,7 +157,7 @@ paper.
 | [Saturated Neuron](#saturated-neuron-detection) | `detection/saturation.rs` | #342 | `changeSquash`, `setBias` | 🟢 Active | Glorot & Bengio 2010; Ioffe & Szegedy 2015 |
 | [Dead Neuron](#dead-neuron-detection) | `detection/dead_neuron.rs` | #341 | `removeNeuron` | 🟢 Active | Lu et al. 2019 (dying ReLU) |
 | [Oscillating Neuron](#oscillating-neuron-detection) | `detection/oscillating_neuron.rs` | #358 | `changeSquash`, `setBias` | 🟢 Active | No close precedent found (nearest: Riedmiller & Braun 1993, sign-change damping) |
-| [Bimodal Neuron](#bimodal-neuron-detection) | `detection/bimodal_neuron.rs` | #640 | `addNeuron` | 🟢 Active | Wu et al. 2020 (Firefly neuron splitting) |
+| [Bimodal Neuron](#bimodal-neuron-detection) | `detection/bimodal_neuron.rs` | #640 | `addNeuron`, `addSynapse` | 🟢 Active | Wu et al. 2020 (Firefly neuron splitting) |
 | [Restricted Range](#restricted-range-detection) | `detection/restricted_range.rs` | #399 | `changeSquash`, `setBias`, `setWeight` | 🟢 Active | Glorot & Bengio 2010; Ioffe & Szegedy 2015 |
 | [Operating Point](#operating-point-analysis) | `detection/operating_point.rs` | #401 | `setBias`, `setWeight` | 🟢 Active | Glorot & Bengio 2010; LeCun et al. 1998 |
 | [Unbounded Capping](#unbounded-capping-detection) | `detection/unbounded_capping.rs` | #441 | `changeSquash` | 🟢 Active | Howard et al. 2017 (ReLU6) |
@@ -213,7 +213,7 @@ paper.
 | [Bounded Range](#bounded-range-detection) | `detection/bounded_range.rs` | #395 | `addNeuron`, `addSynapse` | 🟢 Active | LeCun et al. 1998 |
 | [Sentinel Gating](#sentinel-gating-detection) | `detection/sentinel_gating.rs` | #400 | `addNeuron`, `addSynapse` | 🟢 Active | Little & Rubin 2002 (missing-data indicators) |
 | [Observation Utilisation](#observation-utilisation-detection) | `detection/observation_utilisation.rs` | #543 | `setBias` | 🟢 Active | Guyon & Elisseeff 2003 |
-| [Input Sensitivity](#input-sensitivity-detection) | `detection/input_sensitivity.rs` | #435 | `setWeight`, `addNeuron`, `setBias` | 🟢 Active | Simonyan et al. 2014 (gradient saliency) |
+| [Input Sensitivity](#input-sensitivity-detection) | `detection/input_sensitivity.rs` | #435 | `setWeight`, `addNeuron`, `addSynapse`, `removeSynapse`, `setBias` | 🟢 Active | Simonyan et al. 2014 (gradient saliency) |
 
 ### 💡 Scoring & Recommendation
 
@@ -531,10 +531,14 @@ into separate neurons allows each to specialise on one regime.
 **Recommended actions**:
 
 1. **Add neuron**: Split the bimodal neuron by adding a new hidden neuron to
-   handle one of the two activation regimes.
+   handle one of the two activation regimes. The new neuron reads the
+   original's incoming synapses at their own weights (at most the 15
+   strongest) and feeds every neuron the original feeds at half the original
+   weight.
 
-**Output**: Emitted as `coordinatedStructuralCandidates` with `addNeuron`
-operations.
+**Output**: Emitted as `coordinatedStructuralCandidates` with `addNeuron` and
+`addSynapse` operations. No candidate is emitted if the original neuron has no
+incoming or no outgoing synapse.
 
 ---
 
@@ -1698,12 +1702,19 @@ gated out.
    sentinel cluster and a data cluster.
 3. **Input or hidden neurons**: Both input and hidden neurons are analysed.
 4. **Minimum samples**: At least 20 samples for reliability.
+5. **Useful spread**: The useful (non-sentinel) values spread over more than
+   `SENTINEL_TOLERANCE` (0.02), so a two-valued signal is not flagged.
 
 **Recommended actions**:
 
-1. **Add gating neuron**: Insert a STEP-gated neuron that suppresses the
-   sentinel region, passing through only the data region.
-2. **Add synapse**: Connect the gating neuron to downstream targets.
+1. **Add gating neuron**: Insert a RELU-gated neuron that suppresses the
+   sentinel region, passing through only the data region. The gate is placed
+   before the earliest neuron it feeds (`insertBeforeNeuronUuid`).
+2. **Add synapses**: Connect the source to the gate, and the gate to each
+   neuron the source feeds, at the source's own weight to that neuron. A source
+   that feeds nothing gives no candidate. When the sentinel sits above the
+   useful range, the gate reads the source inverted (source → gate weight −1,
+   bias +centre, outgoing weights negated).
 
 **Output**: Emitted as `coordinatedStructuralCandidates` with `addNeuron`
 and `addSynapse` operations.
@@ -1749,7 +1760,9 @@ regions.
 **Output**: Emitted as `coordinatedStructuralCandidates` with `addNeuron`
 and `addSynapse` operations. The legacy gate UUID is retained when free; if
 already present in the creature, conversion salts it and uses that UUID in the
-gate's synapses.
+gate's synapses. The gate is inserted before the earliest neuron it feeds
+(`insertBeforeNeuronUuid`), so a forward-only creature accepts its synapses into
+hidden neurons.
 
 ---
 
@@ -1810,11 +1823,16 @@ small input changes cause disproportionate output swings.
 **Recommended actions**:
 
 1. **Reduce weight**: Dampen dominant inputs via `setWeight`.
-2. **Add neuron**: Insert a smoothing neuron to reduce threshold effects.
+2. **Add dampening neuron**: Insert an IDENTITY neuron in series between the
+   input and the steep neuron. The input → dampening synapse keeps the existing
+   weight, the dampening → steep synapse is 0.3 (`WEIGHT_REDUCTION_FACTOR`), and
+   the direct input → steep synapse is removed. No candidate is emitted if that
+   synapse is not in the creature.
 3. **Adjust bias**: Shift the operating point away from thresholds.
 
 **Output**: Emitted as `coordinatedStructuralCandidates` with `setWeight`,
-`addNeuron`, or `setBias` operations. Threshold-effect conversion receives the
+`addNeuron`, `addSynapse`, `removeSynapse`, or `setBias` operations.
+Threshold-effect conversion receives the
 creature topology so its dampening UUID can retain the legacy spelling when
 free or be salted around an existing UUID. The `setBias` and `setWeight`
 actions are unchanged.
