@@ -15,8 +15,8 @@
 //! | [`weighted_confidence`] | Multi-factor confidence scoring | 14+ |
 //! | [`existing_neuron_uuids`] | Set of UUIDs the creature already has (Issue #2359) | 10 |
 //! | [`first_free_neuron_uuid`] | Re-salt a synthetic UUID until it is unused (Issue #2359) | 10 |
-//! | [`evaluation_order`] | Position of each neuron in `creature.neurons` (Issue #2640) | bounded_range, sentinel_gating |
-//! | [`gate_operations`] | Gate neuron wired source → gate → targets, placed before its first target (Issue #2640) | bounded_range, sentinel_gating |
+//! | `evaluation_order` | Position of each neuron in `creature.neurons` (Issue #2640) | bounded_range, sentinel_gating |
+//! | `gate_operations` | Gate neuron wired source → gate → targets, placed before its first target (Issue #2640) | bounded_range, sentinel_gating |
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for neural network computation (Issue #873)
 
