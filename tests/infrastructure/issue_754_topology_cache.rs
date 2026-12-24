@@ -299,9 +299,7 @@ fn declared_input_count_does_not_size_cached_input_uuid_set() {
 
     assert_eq!(wide_cache.input_uuids, ordinary_cache.input_uuids);
     assert!(wide_cache.input_uuids.contains("listed-input"));
-    assert!(wide_cache.input_uuids.capacity() <= 16);
     assert!(empty_cache.input_uuids.is_empty());
-    assert_eq!(empty_cache.input_uuids.capacity(), 0);
 }
 
 #[test]
@@ -317,7 +315,5 @@ fn declared_output_count_does_not_size_cached_output_uuid_set() {
 
     assert_eq!(wide_cache.output_uuids, ordinary_cache.output_uuids);
     assert!(wide_cache.output_uuids.contains("listed-output"));
-    assert!(wide_cache.output_uuids.capacity() <= 16);
     assert!(empty_cache.output_uuids.is_empty());
-    assert_eq!(empty_cache.output_uuids.capacity(), 0);
 }

@@ -7,7 +7,7 @@
 use crate::CandidateSynapseJson;
 use crate::analysis::diagnostics::compute_impact_scores_for_discounting;
 use crate::analysis::utils::{char_prefix, shuffle_within_top_k, verbose_enabled};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::filtering::truncate_combined_synapse_candidate_sets;
 use super::scoring::{
@@ -194,8 +194,9 @@ pub fn scale_by_error_fraction(
 fn compute_neuron_error_sq_map<'a>(
     input: &'a crate::AnalyzeSynapsesInput,
     cache: &RecordCache,
-) -> HashMap<&'a str, f32> {
-    let mut error_sq_map = HashMap::new();
+) -> BTreeMap<&'a str, f32> {
+    // Ordered, because the caller sums the values (Issue #2634).
+    let mut error_sq_map = BTreeMap::new();
     for neuron in &input.creature.neurons {
         if let Ok(records) = cache.get(&neuron.uuid) {
             // Issue #2167: a finite error still squares to `+∞` once it exceeds

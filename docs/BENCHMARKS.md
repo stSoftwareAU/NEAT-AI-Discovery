@@ -136,7 +136,7 @@ The following suites are defined in `Cargo.toml`:
 | `gpu_buffer_transfers` | GPU buffer transfer overhead |
 | `gpu_helpful_chunk_reuse` | GPU buffer reuse across helpful-batch chunks (Issue #1369) |
 | `gpu_shader_workgroup` | GPU shader workgroup optimisation |
-| `impact_cache_contention` | Shared-cache contention across wide, deep and diamond-mesh networks (Issue #835) |
+| `impact_cache_contention` | Impact computation over a shared cache on wide, deep and diamond-mesh networks (Issue #835) |
 | `impact_uuid_cloning` | UUID string cloning in focus/impact hot loops |
 | `input_uuid_precompute` | Input-neuron UUID construction on the recording hot path (Issue #1368) |
 | `issue_2379_synapse_rescans` | Observation-utilisation and dominant-input detection, synapse rescan cost as creature size grows (Issue #2379) |

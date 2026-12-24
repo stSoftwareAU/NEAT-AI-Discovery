@@ -27,7 +27,7 @@
 //! `AddSynapse` operations.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::analysis::detection::helpers::{
     build_record_map, existing_neuron_uuids, first_free_neuron_uuid,
@@ -99,7 +99,7 @@ pub fn detect_multi_hop_candidates(
         .collect();
 
     // Classify neurons by type
-    let output_uuids: HashSet<&str> = creature
+    let output_uuids: BTreeSet<&str> = creature
         .neurons
         .iter()
         .filter(|n| n.neuron_type == "output")
@@ -108,7 +108,7 @@ pub fn detect_multi_hop_candidates(
 
     let input_uuids = creature.input_uuids();
 
-    let hidden_uuids: HashSet<&str> = creature
+    let hidden_uuids: BTreeSet<&str> = creature
         .neurons
         .iter()
         .filter(|n| n.neuron_type == "hidden")
@@ -222,6 +222,7 @@ pub fn detect_multi_hop_candidates(
 
         // Keep the strongest intermediates by absolute correlation (best first)
         let intermediates = rank_intermediates(intermediates);
+        let target_mean_abs_error = compute_mean_abs_error(target_errors);
 
         // Build two-hop candidates: source → intermediate → target
         for &(intermediate_uuid, corr) in &intermediates {
@@ -233,7 +234,7 @@ pub fn detect_multi_hop_candidates(
 
             // For a two-hop path, find a source that connects to or correlates
             // with the intermediate
-            let estimated_improvement = corr.abs() * compute_mean_abs_error(target_errors) * 0.01;
+            let estimated_improvement = corr.abs() * target_mean_abs_error * 0.01;
 
             // Issue #2182: `+inf` and NaN both win `<= 0.0`; reject them explicitly.
             if !estimated_improvement.is_finite() || estimated_improvement <= 0.0 {
@@ -257,7 +258,7 @@ pub fn detect_multi_hop_candidates(
                     records_by_uuid: &records_by_uuid,
                     existing_synapses: &existing_synapses,
                     output_uuids: &output_uuids,
-                    target_errors,
+                    target_mean_abs_error,
                 };
                 find_three_hop_extensions(&three_hop_ctx, &mut all_candidates);
             }
@@ -293,8 +294,8 @@ struct ThreeHopContext<'a> {
     source_candidates: &'a [&'a str],
     records_by_uuid: &'a HashMap<&'a str, &'a [DiscoverRecord]>,
     existing_synapses: &'a HashSet<(&'a str, &'a str)>,
-    output_uuids: &'a HashSet<&'a str>,
-    target_errors: &'a HashMap<u32, f32>,
+    output_uuids: &'a BTreeSet<&'a str>,
+    target_mean_abs_error: f32,
 }
 
 /// Extend a two-hop candidate (intermediate → target) to a three-hop candidate
@@ -359,8 +360,7 @@ fn find_three_hop_extensions(ctx: &ThreeHopContext<'_>, candidates: &mut Vec<Mul
         let combined_corr =
             (source_intermediate_corr.abs() * ctx.intermediate_target_corr.abs()).sqrt();
 
-        let estimated_improvement =
-            combined_corr * compute_mean_abs_error(ctx.target_errors) * 0.005;
+        let estimated_improvement = combined_corr * ctx.target_mean_abs_error * 0.005;
 
         if !estimated_improvement.is_finite() || estimated_improvement <= 0.0 {
             continue;
@@ -385,13 +385,15 @@ fn find_three_hop_extensions(ctx: &ThreeHopContext<'_>, candidates: &mut Vec<Mul
 /// Compute mean absolute error from an error-by-obs map.
 ///
 /// Returns `0.0` when the f32 sum overflows (Issue #2182), so the caller's
-/// `<= 0.0` gate drops the candidate instead of ranking it at `+inf`.
+/// `<= 0.0` gate drops the candidate instead of ranking it at `+inf`. Errors are
+/// summed in `obs_index` order so identical runs agree (Issue #2634).
 fn compute_mean_abs_error(errors: &HashMap<u32, f32>) -> f32 {
     if errors.is_empty() {
         return 0.0;
     }
 
-    let sum: f32 = errors.values().map(|e| e.abs()).sum();
+    let ordered: BTreeMap<u32, f32> = errors.iter().map(|(&obs, &e)| (obs, e)).collect();
+    let sum: f32 = ordered.values().map(|e| e.abs()).sum();
     if !sum.is_finite() {
         return 0.0;
     }

@@ -66,9 +66,9 @@ pub(crate) struct NeuronEvalContext<'a> {
     /// leaves the two out of balance, which fails the invariant instead of
     /// losing the candidate silently.
     pub ledger: &'a Arc<crate::analysis::candidate_reconciliation::CandidateLedger>,
-    /// Issue #4140: set when `target_saturated` dominates so remaining
-    /// sources and later targets are skipped.
-    pub saturation_aborted: &'a Arc<AtomicBool>,
+    /// Whether an earlier wave kept a candidate, which rules out the
+    /// saturation early exit (Issue #4140).
+    pub pass_productive: bool,
 }
 
 /// Evaluate neuron candidates for all sources with samples against a single
@@ -83,12 +83,17 @@ pub(crate) fn evaluate_neuron_candidates(
     deadline: &Option<SystemTime>,
     analysis_timed_out: &Arc<AtomicBool>,
 ) -> Result<()> {
+    // Counted for this target alone: the pass-wide count also moves with
+    // whichever targets run alongside, which differs between runs (Issue #2634).
+    let mut saturated_drops = 0;
     for result in work_results {
         // Check deadline before each evaluation batch
-        if deadline_passed(deadline) || ctx.saturation_aborted.load(Ordering::Relaxed) {
-            if deadline_passed(deadline) {
-                analysis_timed_out.store(true, Ordering::Relaxed);
-            }
+        if deadline_passed(deadline) {
+            analysis_timed_out.store(true, Ordering::Relaxed);
+            break;
+        }
+        if target_saturated_should_abort_pass(saturated_drops, saturated_drops, ctx.pass_productive)
+        {
             break;
         }
 
@@ -126,7 +131,7 @@ pub(crate) fn evaluate_neuron_candidates(
         }
 
         // ReLU evaluation: split by TARGET neuron's error sign.
-        evaluate_relu_split(
+        saturated_drops += evaluate_relu_split(
             result.source_uuid,
             target_uuid,
             &result.samples,
@@ -136,7 +141,7 @@ pub(crate) fn evaluate_neuron_candidates(
         )?;
 
         // Issue #201: Evaluate all activation specs in a single batched GPU call
-        evaluate_activation_specs(
+        saturated_drops += evaluate_activation_specs(
             result.source_uuid,
             target_uuid,
             &result.samples,
@@ -149,6 +154,8 @@ pub(crate) fn evaluate_neuron_candidates(
 }
 
 /// Evaluate `ReLU` candidates with positive/negative error split.
+///
+/// Returns how many it dropped because the target is saturated.
 fn evaluate_relu_split(
     source_uuid: &str,
     target_uuid: &str,
@@ -156,7 +163,7 @@ fn evaluate_relu_split(
     target_squash: Option<&str>,
     source_variance_discount: f32,
     ctx: &NeuronEvalContext<'_>,
-) -> Result<()> {
+) -> Result<u32> {
     let split_result = {
         let _timing = TimingScope::shader(ctx.timing_collector, "relu");
         evaluate_relu_candidates_split(
@@ -180,11 +187,10 @@ fn evaluate_relu_split(
     // HARD_TANH output cannot absorb new gradient from a `ReLU` intermediate
     // any more than from `ArcTan` or `BENT_IDENTITY`.
     if ctx.target_saturation.rejects_candidates() {
-        ctx.diagnostics
-            .record_target_saturated_drops(u32::try_from(formed).unwrap_or(u32::MAX));
+        let dropped = u32::try_from(formed).unwrap_or(u32::MAX);
+        ctx.diagnostics.record_target_saturated_drops(dropped);
         ctx.ledger.record_accounted(formed);
-        maybe_abort_saturated_pass(ctx);
-        return Ok(());
+        return Ok(dropped);
     }
 
     if let Some(mut candidate) = split_result.positive_error_candidate {
@@ -286,10 +292,12 @@ fn evaluate_relu_split(
         }
     }
 
-    Ok(())
+    Ok(0)
 }
 
 /// Evaluate all activation function specs in a single batched GPU call.
+///
+/// Returns how many it dropped because the target is saturated.
 fn evaluate_activation_specs(
     source_uuid: &str,
     target_uuid: &str,
@@ -297,7 +305,7 @@ fn evaluate_activation_specs(
     target_squash: Option<&str>,
     source_variance_discount: f32,
     ctx: &NeuronEvalContext<'_>,
-) -> Result<()> {
+) -> Result<u32> {
     let batched_candidates = {
         let _timing = TimingScope::shader(ctx.timing_collector, "activation");
         evaluate_all_activation_specs_batched(
@@ -323,12 +331,10 @@ fn evaluate_activation_specs(
     ctx.ledger.record_considered(batched_candidates.len());
 
     if ctx.target_saturation.rejects_candidates() {
-        ctx.diagnostics.record_target_saturated_drops(
-            u32::try_from(batched_candidates.len()).unwrap_or(u32::MAX),
-        );
+        let dropped = u32::try_from(batched_candidates.len()).unwrap_or(u32::MAX);
+        ctx.diagnostics.record_target_saturated_drops(dropped);
         ctx.ledger.record_accounted(batched_candidates.len());
-        maybe_abort_saturated_pass(ctx);
-        return Ok(());
+        return Ok(dropped);
     }
 
     for mut candidate in batched_candidates {
@@ -358,7 +364,6 @@ fn evaluate_activation_specs(
             // instead of vanishing.
             ctx.diagnostics.record_target_saturated_drops(1);
             ctx.ledger.record_accounted(1);
-            maybe_abort_saturated_pass(ctx);
             continue;
         }
 
@@ -394,7 +399,7 @@ fn evaluate_activation_specs(
         upsert_candidate(&mut map, candidate);
     }
 
-    Ok(())
+    Ok(0)
 }
 
 /// Issue #1111: Apply target saturation adjustments to a neuron candidate.
@@ -463,26 +468,24 @@ fn apply_cross_validation_penalty(candidate: &mut CandidateNeuronJson, samples: 
     }
 }
 
-/// Issue #4140: abort the rest of the pass when `target_saturated` dominates.
-fn maybe_abort_saturated_pass(ctx: &NeuronEvalContext<'_>) {
-    if ctx.saturation_aborted.load(Ordering::Relaxed) {
-        return;
-    }
-    let saturated = ctx.diagnostics.target_saturated_drop_count();
-    let considered = ctx.ledger.considered();
-    let within_batch = ctx.within_batch_failures.skip_count();
+/// Issue #4140: whether `target_saturated` dominates, so the targets not yet
+/// started should be skipped. Asked between waves, when no target is running.
+pub(crate) fn saturation_dominates_pass(
+    diagnostics: &NeuronDiagnostics,
+    ledger: &crate::analysis::candidate_reconciliation::CandidateLedger,
+    within_batch_failures: &crate::analysis::within_batch_failures::WithinBatchFailureTracker,
+    pass_productive: bool,
+) -> bool {
+    let saturated = diagnostics.target_saturated_drop_count();
+    let considered = ledger.considered();
     // Within-batch short-circuit only ends a batch — exclude it from the
     // sample. Saturated source-drops may never hit the ledger (synapse path);
     // formed-then-saturated items are already in `considered`. Take the max so
     // a 0-proposal / 3080-rejection pass still trips, without double-counting.
-    let other = considered.saturating_sub(within_batch);
+    let other = considered.saturating_sub(within_batch_failures.skip_count());
     let total_rejections = saturated.max(other);
-    let candidates_kept = ctx
-        .helpful_map
-        .try_lock()
-        .is_some_and(|map| !map.is_empty());
-    if target_saturated_should_abort_pass(saturated, total_rejections, candidates_kept) {
-        ctx.saturation_aborted.store(true, Ordering::Relaxed);
+    let abort = target_saturated_should_abort_pass(saturated, total_rejections, pass_productive);
+    if abort {
         tracing::warn!(
             saturated_drops = saturated,
             total_rejections,
@@ -491,6 +494,7 @@ fn maybe_abort_saturated_pass(ctx: &NeuronEvalContext<'_>) {
              targets skipped"
         );
     }
+    abort
 }
 
 #[cfg(test)]

@@ -228,8 +228,8 @@ fn imbalance_loop_deadline_keeps_candidates_found_before_interruption() {
     let topology = CreatureTopologyCache::new(&creature);
     // Preparation, output collection, record/error traversal, input copying,
     // long-path and fan-in checks, and two imbalance-loop elements complete
-    // first. At most one of those two is `rich` (skipped via `continue`), so
-    // the candidate count is 1 or 2 depending on the random hidden_uuids order.
+    // first. Hidden neurons are visited in UUID order (Issue #2634), so those two
+    // are `a` and `b`.
     let mut checks = vec![false; 37];
     checks.push(true);
     let _guard = DeadlineOverrideGuard::with_sequence(checks);
@@ -237,17 +237,14 @@ fn imbalance_loop_deadline_keeps_candidates_found_before_interruption() {
     let scan = detect_topology_issues_with_deadline(&creature, &records, Some(&topology), &None);
 
     assert_eq!(scan.truncation, Some(ScanTruncation::DeadlinePassed));
-    assert!(!scan.candidates.is_empty());
     assert!(
         scan.candidates
             .iter()
             .all(|candidate| candidate.issue_type == "connectivity_imbalance")
     );
-    assert!(
-        (1..=2).contains(&scan.candidates.len()),
-        "cancellation during the imbalance scan preserves its completed candidates; \
-         the count is 1 or 2 because topo.hidden_uuids iteration order is random and \
-         the skipped `rich` neuron may occupy one of the two processed slots, got {}",
-        scan.candidates.len()
+    assert_eq!(
+        scan.candidates.len(),
+        2,
+        "cancellation during the imbalance scan preserves its completed candidates"
     );
 }

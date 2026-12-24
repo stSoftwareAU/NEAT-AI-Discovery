@@ -52,7 +52,7 @@ use crate::analysis::recommendation::epistatic::ScanTruncation;
 use crate::analysis::utils::deadline_passed;
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::SystemTime;
 
 /// Minimum mean absolute error to consider a neuron for bias correction.
@@ -399,13 +399,13 @@ fn detect_weight_corrections(
         }
 
         // Build per-observation maps
-        let source_map: HashMap<u32, f32> = source_records
+        let source_map: BTreeMap<u32, f32> = source_records
             .iter()
             .filter(|r| r.activation.is_finite())
             .map(|r| (r.obs_index, r.activation))
             .collect();
 
-        let target_error_map: HashMap<u32, f32> = target_records
+        let target_error_map: BTreeMap<u32, f32> = target_records
             .iter()
             .filter(|r| r.errors.first().copied().unwrap_or(0.0).is_finite())
             .map(|r| (r.obs_index, r.errors.first().copied().unwrap_or(0.0)))

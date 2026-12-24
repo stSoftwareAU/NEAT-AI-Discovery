@@ -386,7 +386,8 @@ impl NeuronDiagnostics {
     }
 
     pub(crate) fn no_candidate_summaries(&self) -> Vec<NeuronNoCandidateSummary> {
-        self.entries
+        let mut summaries: Vec<NeuronNoCandidateSummary> = self
+            .entries
             .iter()
             // Include entries that never had a candidate
             .filter(|entry_ref| !entry_ref.value().had_candidate)
@@ -503,6 +504,9 @@ impl NeuronDiagnostics {
                     detail: None,
                 }
             })
-            .collect()
+            .collect();
+        // `DashMap` iterates in a different order each run (Issue #2634).
+        summaries.sort_unstable_by(|a, b| a.target_uuid.cmp(&b.target_uuid));
+        summaries
     }
 }

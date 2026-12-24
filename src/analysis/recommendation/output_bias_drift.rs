@@ -27,7 +27,7 @@
 //! This is emitted as a `CoordinatedStructuralCandidateJson` with a `SetBias` operation.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::analysis::task_descriptor::{TargetTopology, TaskDescriptor};
 use crate::types::DiscoverRecord;
@@ -105,7 +105,7 @@ pub fn detect_output_bias_drift(
     neuron_records: &[(String, impl AsRef<[DiscoverRecord]>)],
 ) -> Vec<OutputBiasDriftCandidate> {
     // Identify output neurons with their bias
-    let output_neurons: HashMap<&str, f32> = creature
+    let output_neurons: BTreeMap<&str, f32> = creature
         .neurons
         .iter()
         .filter(|n| n.neuron_type == "output")
@@ -339,7 +339,7 @@ pub fn detect_output_bias_drift_with_descriptor(
         return candidates;
     }
 
-    let output_neurons: HashMap<&str, f32> = creature
+    let output_neurons: BTreeMap<&str, f32> = creature
         .neurons
         .iter()
         .filter(|n| n.neuron_type == "output")

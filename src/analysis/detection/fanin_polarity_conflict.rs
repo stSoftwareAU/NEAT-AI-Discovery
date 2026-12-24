@@ -29,7 +29,7 @@
 //! positive and negative pathways into separate neurons, plus `addSynapse` ops
 //! to wire the new neuron into the network.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
@@ -110,7 +110,7 @@ pub fn detect_fanin_polarity_conflicts(
         .collect();
 
     // Group incoming synapses by target neuron
-    let mut incoming_by_target: HashMap<&str, Vec<f32>> = HashMap::new();
+    let mut incoming_by_target: BTreeMap<&str, Vec<f32>> = BTreeMap::new();
     for synapse in &creature.synapses {
         if hidden_uuids.contains(synapse.to_uuid.as_str()) {
             incoming_by_target

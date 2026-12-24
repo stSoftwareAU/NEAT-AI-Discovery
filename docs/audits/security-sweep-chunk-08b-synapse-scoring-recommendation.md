@@ -121,7 +121,7 @@ one sub-issue's file list.
 | Path | Lines | Outcome |
 | --- | --- | --- |
 | `src/analysis/synapse/mod.rs` | 204 | clean — module declarations, re-exports and two entry wrappers; the only logic is the wedged-GPU and short-deadline early returns, which allocate nothing and compare nothing |
-| `src/analysis/synapse/orchestration.rs` | 374 | clean — the per-target `par_iter` is gated by `deadline_passed` (so also by `cancellation::is_cancelled`); every shared field is an `Arc` of atomics or a mutex, and all of them are read after the rayon join |
+| `src/analysis/synapse/orchestration.rs` | 374 | clean — the per-target `par_iter`, run in waves of `TARGETS_PER_WAVE`, is gated by `deadline_passed` (so also by `cancellation::is_cancelled`); every shared field is an `Arc` of atomics or a mutex, and all of them but the timeout flag are read after the wave's rayon join |
 | `src/analysis/synapse/preparation.rs` | 326 | clean — `NeuronIndex::with_capacity` sums three bounded terms (`creature.input` is capped by `MAX_CREATURE_INPUT_NEURONS`, the other two count live vectors), and the one division is guarded by `std_dev_count > 0` |
 | `src/analysis/synapse/candidate_generation.rs` | 216 | **finding #2161** — `group_sources_by_locality` runs an O(n²) pairwise scan with no deadline or cancellation check; its allocations and the overlap division are bounded |
 | `src/analysis/synapse/cpu_pre_reject.rs` | 125 | clean — the empty slice short-circuits, the two least-squares sums accumulate in `f64` skipping non-finite samples, and the verdict is delegated to `calculate_optimal_outgoing_weight`, which rejects non-finite input |
@@ -519,8 +519,8 @@ mutable state. `metadata.rs::AtomicMetadata` is written from the rayon workers
 with `Relaxed` stores and `fetch_min` / `fetch_max` — both read-modify-write, so
 no update can be lost — and read only in `results.rs::finalise_synapse_results`,
 after `par_iter().collect()` has joined. The same join orders the
-`TimingCollector`, the `AtomicBool` timeout and saturation flags and the
-`completed_count` counter. `orchestration.rs::apply_target_cooldown` takes the
+`TimingCollector`, the `AtomicBool` timeout flag and the `completed_count`
+counter. `orchestration.rs::apply_target_cooldown` takes the
 global tracker lock, recovers a poisoned lock with `into_inner` rather than
 panicking, and holds it only for the filter.
 

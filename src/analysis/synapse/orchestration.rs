@@ -7,7 +7,10 @@
 use crate::AnalyzeSynapsesInput;
 use anyhow::{Context, Result};
 
-use crate::analysis::diagnostics::{TargetDiagnostics, require_unique_focus};
+use crate::analysis::constants::TARGETS_PER_WAVE;
+use crate::analysis::diagnostics::{
+    TargetDiagnostics, require_unique_focus, target_saturated_should_abort_pass,
+};
 use crate::analysis::gpu::{GpuAnalyzer, GpuWorkQueue};
 use crate::analysis::shared::AnalyzeSynapsesResult;
 use crate::analysis::utils::{
@@ -88,9 +91,8 @@ pub(crate) fn analyze_synapses_with_cache_impl(
         preparation::compute_constant_source_threshold_from_cache(input, cache.as_ref());
 
     // Phase 5: Build shared context for per-target analysis
-    let acceptance_tracker = Arc::new(std::sync::Mutex::new(
-        crate::analysis::synapse::adaptive_proposal::AcceptanceTracker::new(),
-    ));
+    let mut acceptance_tracker =
+        crate::analysis::synapse::adaptive_proposal::AcceptanceTracker::new();
     // Issue #1021: MCMC diagnostics tracker for acceptance rate and diversity metrics
     let mcmc_tracker =
         Arc::new(crate::analysis::diagnostics::mcmc_diagnostics::McmcDiagnosticsTracker::new());
@@ -108,7 +110,6 @@ pub(crate) fn analyze_synapses_with_cache_impl(
     // the same lifetime and model as the additive ledger.
     let harmful_counts =
         Arc::new(crate::analysis::harmful_removal_counts::HarmfulRemovalCounts::default());
-    let saturation_aborted = Arc::new(AtomicBool::new(false));
     let ctx = Arc::new(target_analysis::TargetAnalysisContext {
         ordered_neurons: Arc::new(lookups.ordered_neurons),
         order_map: Arc::new(lookups.order_map),
@@ -126,56 +127,81 @@ pub(crate) fn analyze_synapses_with_cache_impl(
         timing_collector: timing_collector.clone(),
         deadline,
         threshold: 0.0,
-        acceptance_tracker,
         temperature: input.temperature,
         mcmc_tracker: mcmc_tracker.clone(),
         harmful_counts: harmful_counts.clone(),
         within_batch_failures: within_batch_failures.clone(),
         evaluation_drops: evaluation_drops.clone(),
         ledger: ledger.clone(),
-        saturation_aborted: saturation_aborted.clone(),
-        any_candidates: Arc::new(AtomicBool::new(false)),
     });
 
     // Phase 6: Process each focus neuron in parallel — thread-local collection (Issue #744)
     //
     // Each thread returns its own TargetAnalysisResults, avoiding mutex contention.
     // Results are merged in a single-threaded pass after the parallel section.
-    let per_target_results: Vec<Option<target_analysis::TargetAnalysisResults>> = focus_order
-        .par_iter()
-        .map(|target_uuid| -> Result<Option<target_analysis::TargetAnalysisResults>> {
-            if analysis_timed_out.load(Ordering::Relaxed)
-                || saturation_aborted.load(Ordering::Relaxed)
-                || deadline_passed(&deadline)
-            {
-                if deadline_passed(&deadline) {
-                    analysis_timed_out.store(true, Ordering::Relaxed);
+    //
+    // Issue #2634: targets run in waves of `TARGETS_PER_WAVE`. What one target
+    // learns from others is settled between waves, in focus order, so it cannot
+    // depend on which of them happened to finish first.
+    let mut per_target_results: Vec<Option<target_analysis::TargetAnalysisResults>> = Vec::new();
+    for wave in focus_order.chunks(TARGETS_PER_WAVE) {
+        // Issue #4140: skip the remaining targets once target_saturated dominates.
+        let saturated = diagnostics.target_saturated_drop_count();
+        let productive = per_target_results
+            .iter()
+            .flatten()
+            .any(target_analysis::TargetAnalysisResults::is_productive);
+        if target_saturated_should_abort_pass(saturated, saturated, productive) {
+            tracing::warn!(
+                saturated_drops = saturated,
+                "pass aborted: saturation-dominant (target_saturated), remaining targets skipped"
+            );
+            break;
+        }
+        let wave_results = wave
+            .par_iter()
+            .map(|target_uuid| -> Result<Option<target_analysis::TargetAnalysisResults>> {
+                if analysis_timed_out.load(Ordering::Relaxed)
+                    || deadline_passed(&deadline)
+                {
+                    if deadline_passed(&deadline) {
+                        analysis_timed_out.store(true, Ordering::Relaxed);
+                    }
+                    return Ok(None);
                 }
-                return Ok(None);
-            }
 
-            let target_results = target_analysis::analyse_single_target(
-                target_uuid,
-                input,
-                cache.as_ref(),
-                &gpu_queue,
-                &ctx,
-            )
-            .with_context(|| {
-                format!("failed during synapse analysis for target neuron {target_uuid}")
-            })?;
+                let target_results = target_analysis::analyse_single_target(
+                    target_uuid,
+                    input,
+                    cache.as_ref(),
+                    &gpu_queue,
+                    &ctx,
+                    acceptance_tracker.clone(),
+                )
+                .with_context(|| {
+                    format!("failed during synapse analysis for target neuron {target_uuid}")
+                })?;
 
-            // Update lock-free atomic metadata
-            metadata.merge_atomic(&target_results);
+                // Update lock-free atomic metadata
+                metadata.merge_atomic(&target_results);
 
-            let completed =
-                completed_count.fetch_add(1, Ordering::Relaxed) + 1;
-            crate::watchdog::beat(format!(
-                "synapse analysis → completed {completed}/{total_focus_count} (last target {target_uuid})"
-            ));
-            Ok(Some(target_results))
-        })
-        .collect::<Result<Vec<_>>>()?;
+                let completed =
+                    completed_count.fetch_add(1, Ordering::Relaxed) + 1;
+                crate::watchdog::beat(format!(
+                    "synapse analysis → completed {completed}/{total_focus_count} (last target {target_uuid})"
+                ));
+                Ok(Some(target_results))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for search in wave_results
+            .iter()
+            .flatten()
+            .flat_map(|result| &result.weight_searches)
+        {
+            acceptance_tracker.record_search(search);
+        }
+        per_target_results.extend(wave_results);
+    }
 
     // Issue #1164: surface the within-batch short-circuit savings.
     let within_batch_skips = within_batch_failures.skip_count();

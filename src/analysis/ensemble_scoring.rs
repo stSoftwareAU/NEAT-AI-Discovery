@@ -20,7 +20,7 @@
 //! contribute more to the ensemble score.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use crate::CoordinatedStructuralCandidateJson;
 use crate::CoordinatedStructuralOpJson;
@@ -71,8 +71,9 @@ pub fn apply_ensemble_scoring(
         };
     }
 
-    // Group candidates by their primary target key.
-    let mut groups: HashMap<String, Vec<CoordinatedStructuralCandidateJson>> = HashMap::new();
+    // Group candidates by their primary target key. Ordered, so candidates with equal
+    // gains keep one order from run to run (Issue #2634).
+    let mut groups: BTreeMap<String, Vec<CoordinatedStructuralCandidateJson>> = BTreeMap::new();
     for c in candidates {
         let key = target_key(&c);
         groups.entry(key).or_default().push(c);

@@ -38,7 +38,7 @@
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Maximum ratio between the best and worst improvement within a cluster.
 /// Candidates whose improvement differs by more than this factor are split
@@ -102,8 +102,9 @@ pub fn cluster_candidates(candidates: &[ClusterableCandidate]) -> Vec<CandidateC
         return Vec::new();
     }
 
-    // Step 1: Group by (to_neuron_uuid, neuron_type)
-    let mut groups: HashMap<(&str, &str), Vec<&ClusterableCandidate>> = HashMap::new();
+    // Step 1: Group by (to_neuron_uuid, neuron_type). Ordered, so clusters with equal
+    // improvements keep one order from run to run (Issue #2634).
+    let mut groups: BTreeMap<(&str, &str), Vec<&ClusterableCandidate>> = BTreeMap::new();
     for c in candidates {
         groups
             .entry((c.to_neuron_uuid.as_str(), c.neuron_type.as_str()))
@@ -275,7 +276,8 @@ pub fn deduplicate_cross_module_candidates(
 
     // Step 1: Group candidates by operation signature.
     // The signature captures what the candidate does (ignoring minor parameter differences).
-    let mut groups: HashMap<String, Vec<CoordinatedStructuralCandidateJson>> = HashMap::new();
+    // Ordered for the same reason as `cluster_candidates` (Issue #2634).
+    let mut groups: BTreeMap<String, Vec<CoordinatedStructuralCandidateJson>> = BTreeMap::new();
     for c in candidates {
         let sig = operation_signature(&c);
         groups.entry(sig).or_default().push(c);

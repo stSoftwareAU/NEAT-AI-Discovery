@@ -34,7 +34,7 @@
 //! scan can be stopped mid-flight.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
@@ -181,11 +181,12 @@ pub fn detect_co_adapted_neurons_with_deadline(
 
     // Pre-compute per-neuron activation vectors indexed by obs_index
     // for consistent pairing across samples.
-    let activation_maps: HashMap<&str, HashMap<u32, f32>> = eligible
+    let activation_maps: HashMap<&str, BTreeMap<u32, f32>> = eligible
         .iter()
         .map(|&uuid| {
             let recs = records_map[uuid];
-            let map: HashMap<u32, f32> = recs.iter().map(|r| (r.obs_index, r.activation)).collect();
+            let map: BTreeMap<u32, f32> =
+                recs.iter().map(|r| (r.obs_index, r.activation)).collect();
             (uuid, map)
         })
         .collect();

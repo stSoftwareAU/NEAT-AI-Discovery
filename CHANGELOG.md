@@ -123,6 +123,19 @@ detection behaviour are unchanged.
 
 ### Fixed
 
+#### Repeated runs return the same candidates (Issue #2634)
+
+Two analyses of the same data with the same `randomSeed` returned the same
+module ranking but not the same candidates: a few differed in score, in
+operations or in the module that proposed them. Three causes are fixed.
+Detectors summed and picked in hash map order, which changes from map to map;
+they now go in record order or by neuron. The impact of the neurons in a cycle
+depended on which thread reached them first; one pass now computes them. Targets
+analysed in parallel learned weights from each other, and the saturation early
+exit fired, whenever each happened to finish; targets now run in waves of
+`TARGETS_PER_WAVE`, and what one wave learns or decides applies from the next.
+A run that hits its deadline still stops wherever it has got to.
+
 #### Input detectors see production inputs (Issue #2635)
 
 A production creature gives only its `input` count and lists no input neurons,

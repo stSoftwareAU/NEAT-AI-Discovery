@@ -8,7 +8,7 @@
 //! the optimisations in `dead_neuron`, bottleneck, and `skip_connection` modules.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use neat_ai_discovery::analysis::detection::dead_neuron::{
@@ -91,7 +91,7 @@ fn create_deep_network(depth: usize, fanout: usize) -> CreatureJson {
 fn bfs_with_string_visited(
     start_uuid: &str,
     fan_out: &std::collections::HashMap<String, Vec<String>>,
-    output_uuids: &HashSet<String>,
+    output_uuids: &BTreeSet<String>,
 ) -> Vec<String> {
     let mut visited: HashSet<String> = HashSet::new();
     let mut queue = vec![start_uuid.to_string()];
@@ -123,7 +123,7 @@ fn bfs_with_string_visited(
 fn bfs_with_str_visited<'a>(
     start_uuid: &'a str,
     fan_out: &'a std::collections::HashMap<String, Vec<String>>,
-    output_uuids: &HashSet<String>,
+    output_uuids: &BTreeSet<String>,
 ) -> Vec<&'a str> {
     let mut visited: HashSet<&str> = HashSet::new();
     let mut queue = vec![start_uuid];

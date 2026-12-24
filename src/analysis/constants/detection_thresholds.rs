@@ -272,3 +272,16 @@ pub fn cooldown_extended_drought_divisor() -> u64 {
 /// Larger values let more candidates be tried before the short-circuit
 /// engages. Override via `NEAT_AI_DISCOVERY_BATCH_TARGET_FAILURE_LIMIT`.
 pub const WITHIN_BATCH_TARGET_FAILURE_LIMIT: u32 = 1;
+
+/// How many focus targets an analysis pass runs side by side before it settles
+/// what they learned from each other.
+///
+/// Issue #2634: the weight search widens or narrows on earlier targets'
+/// acceptance, and a saturation-dominated pass stops early. Read while other
+/// targets are still running, both follow thread timing, and a seeded run then
+/// returns different candidates each time. A wave boundary is a point that every
+/// run reaches in the same state, whatever its thread count.
+///
+/// Must be >= 1. Smaller waves share sooner, and leave more threads waiting for
+/// the last target of each wave.
+pub const TARGETS_PER_WAVE: usize = 16;

@@ -467,7 +467,8 @@ impl TargetDiagnostics {
     }
 
     pub(crate) fn no_candidate_summaries(&self) -> Vec<SynapseNoCandidateSummary> {
-        self.entries
+        let mut summaries: Vec<SynapseNoCandidateSummary> = self
+            .entries
             .iter()
             .filter(|entry_ref| !entry_ref.value().had_candidate)
             .map(|entry_ref| {
@@ -558,7 +559,10 @@ impl TargetDiagnostics {
                     detail: None,
                 }
             })
-            .collect()
+            .collect();
+        // `DashMap` iterates in a different order each run (Issue #2634).
+        summaries.sort_unstable_by(|a, b| a.target_uuid.cmp(&b.target_uuid));
+        summaries
     }
 }
 

@@ -304,11 +304,13 @@ fn evaluate_fan_in_pair(
     neuron_types: &HashMap<&str, &str>,
 ) -> Option<FanInCandidate> {
     // Find shared observation indices across all three neurons.
-    let shared_indices: Vec<u32> = target_errors
+    let mut shared_indices: Vec<u32> = target_errors
         .keys()
         .copied()
         .filter(|idx| acts_a.contains_key(idx) && acts_b.contains_key(idx))
         .collect();
+    // Issue #2634: sums over hash order differ between identical runs.
+    shared_indices.sort_unstable();
 
     if shared_indices.len() < MIN_DISCOVERY_SAMPLE_COUNT {
         return None;

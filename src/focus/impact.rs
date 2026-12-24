@@ -11,7 +11,6 @@ use crate::{CreatureJson, NeuronJson, SynapseJson};
 use anyhow::Result;
 use rayon::prelude::*;
 
-use dashmap::DashMap;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -608,49 +607,30 @@ fn compute_impacts_internal_with_stats_and_contract(
         output_gate_factors,
     };
 
-    // Parallel impact computation using thread-local caches
-    // Each thread computes impacts for a subset of neurons, then we merge results.
-    // This trades some redundant computation for better CPU utilization.
+    // One pass in creature order over a shared cache, so each neuron is computed once.
+    // Inside a cycle the value depends on which neuron is entered first, so computing in
+    // parallel gave identical runs different impacts (Issue #2634).
     //
     // Note: We include ALL neurons (including inputs) to compute their impacts.
     // Input neurons have outgoing synapses and their impact measures their
     // contribution to the final output. This is useful for visualisation/debugging.
-    let all_neurons: Vec<&NeuronJson> = creature.neurons.iter().collect();
+    let mut cache: HashMap<String, f32> = HashMap::with_capacity(creature.neurons.len());
+    let mut visiting = HashSet::new();
+    for neuron in &creature.neurons {
+        compute_impact_with_cache(&neuron.uuid, &ctx, &mut cache, &mut visiting);
+    }
 
-    // Issue #835: Use DashMap for lock-free concurrent reads during recursive
-    // impact computation. This eliminates the Mutex contention that occurred when
-    // many parallel threads repeatedly acquired the lock on every recursive call.
-    let shared_cache: DashMap<String, f32> = DashMap::new();
-
-    all_neurons.par_iter().for_each(|neuron| {
-        // Check if already computed (another thread might have done it).
-        if shared_cache.contains_key(&neuron.uuid) {
-            return;
-        }
-
-        // Compute with a local visiting set (cycle detection is per-path)
-        let mut visiting = HashSet::new();
-
-        // We need to compute recursively, but with shared cache access
-        let impact =
-            compute_impact_with_shared_cache(&neuron.uuid, &ctx, &shared_cache, &mut visiting);
-
-        // Store result
-        shared_cache.insert(neuron.uuid.clone(), impact);
-    });
-
-    Ok(shared_cache.into_iter().collect())
+    Ok(cache)
 }
 
-/// Compute impact with a shared cache for parallel execution.
-fn compute_impact_with_shared_cache(
+/// Compute one neuron's impact, caching it and every impact it needed.
+fn compute_impact_with_cache(
     uuid: &str,
     ctx: &ImpactContext,
-    shared_cache: &DashMap<String, f32>,
+    cache: &mut HashMap<String, f32>,
     visiting: &mut HashSet<String>,
 ) -> f32 {
-    // Check cache first (lock-free read via DashMap sharding).
-    if let Some(value) = shared_cache.get(uuid) {
+    if let Some(value) = cache.get(uuid) {
         return *value;
     }
 
@@ -667,8 +647,7 @@ fn compute_impact_with_shared_cache(
         // Sum across all outgoing edges
         let mut total_impact = 0.0;
         for (to_uuid, weight) in edges {
-            let child_impact =
-                compute_impact_with_shared_cache(to_uuid, ctx, shared_cache, visiting);
+            let child_impact = compute_impact_with_cache(to_uuid, ctx, cache, visiting);
             if child_impact <= 0.0 {
                 continue;
             }
@@ -763,8 +742,7 @@ fn compute_impact_with_shared_cache(
 
     visiting.remove(uuid);
 
-    // Cache the result (lock-free write via DashMap sharding).
-    shared_cache.insert(uuid.to_string(), impact);
+    cache.insert(uuid.to_string(), impact);
 
     impact
 }

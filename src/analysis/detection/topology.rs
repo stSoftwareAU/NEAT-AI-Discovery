@@ -258,7 +258,7 @@ pub fn detect_topology_issues_with_deadline(
         mean_errors.insert(uuid, mean_error);
     }
 
-    // Copy HashSet iteration order once into compact storage, then stop at the
+    // Copy the set's order once into compact storage, then stop at the
     // first source without an existing incoming edge for each starved neuron.
     let mut input_uuids = Vec::with_capacity(topo.input_uuids.len());
     for input_uuid in &topo.input_uuids {

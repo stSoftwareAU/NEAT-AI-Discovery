@@ -6,7 +6,7 @@
 use crate::{AnalyzeNeuronsInput, CandidateNeuronJson};
 use anyhow::Result;
 use parking_lot::Mutex;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -60,6 +60,8 @@ pub(crate) fn build_neuron_results(
         log_analysis_timeout("neuron", completed, params.total_focus_count);
     }
 
+    // Key order, so candidates that rank equally keep one order (Issue #2634).
+    let helpful_map: BTreeMap<u64, CandidateNeuronJson> = helpful_map.into_iter().collect();
     let mut helpful_results: Vec<CandidateNeuronJson> = helpful_map.into_values().collect();
 
     // Issue #1131: Derive per-creature calibration correction from the failure cache.

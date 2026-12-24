@@ -41,6 +41,16 @@ pub struct AcceptanceTracker {
     entries: HashMap<String, AcceptanceEntry>,
 }
 
+/// The outcome of one weight search, for [`AcceptanceTracker::record_search`].
+#[derive(Debug, Clone)]
+pub struct WeightSearch {
+    pub target_type: String,
+    /// Proposals that produced a positive improvement.
+    pub accepted: u32,
+    /// Proposals evaluated.
+    pub proposed: u32,
+}
+
 /// Per-target-type acceptance statistics and adapted sigma.
 #[derive(Debug, Clone)]
 struct AcceptanceEntry {
@@ -111,6 +121,11 @@ impl AcceptanceTracker {
                 .sigma
                 .clamp(ADAPTIVE_PROPOSAL_MIN_SIGMA, ADAPTIVE_PROPOSAL_MAX_SIGMA);
         }
+    }
+
+    /// Records one [`WeightSearch`].
+    pub fn record_search(&mut self, search: &WeightSearch) {
+        self.record_batch(&search.target_type, search.accepted, search.proposed);
     }
 
     /// Returns the acceptance rate for the given target type.

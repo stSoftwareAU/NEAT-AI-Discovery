@@ -27,6 +27,9 @@ pub(crate) struct TargetData {
 /// This avoids rebuilding the `HashMap` for each source when analysing a single target.
 pub(crate) struct TargetMap {
     pub(crate) map: HashMap<u32, TargetData>,
+    /// Keys of `map` in record order. Samples are summed as `f32`, so walking the
+    /// `HashMap` itself would give each run slightly different gains (Issue #2634).
+    obs_order: Vec<u32>,
 }
 
 impl TargetMap {
@@ -34,6 +37,7 @@ impl TargetMap {
     /// This should be done ONCE per focus neuron, then reused for all sources.
     pub(crate) fn from_records(target_records: &[DiscoverRecord]) -> Self {
         let mut map: HashMap<u32, TargetData> = HashMap::with_capacity(target_records.len());
+        let mut obs_order = Vec::with_capacity(target_records.len());
         for record in target_records {
             if record.errors.is_empty() || !record.activation.is_finite() {
                 continue;
@@ -49,7 +53,7 @@ impl TargetMap {
             if count == 0 {
                 continue;
             }
-            map.insert(
+            let replaced = map.insert(
                 record.obs_index,
                 TargetData {
                     avg_error: sum / count as f32,
@@ -57,8 +61,18 @@ impl TargetMap {
                     activation: record.activation,
                 },
             );
+            if replaced.is_none() {
+                obs_order.push(record.obs_index);
+            }
         }
-        Self { map }
+        Self { map, obs_order }
+    }
+
+    /// Each observation and its target data, in record order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, &TargetData)> {
+        self.obs_order
+            .iter()
+            .filter_map(|&obs_index| Some((obs_index, self.map.get(&obs_index)?)))
     }
 
     /// Build samples by matching source records against this pre-built target map.
@@ -131,7 +145,7 @@ impl TargetMap {
             .collect();
 
         // Single pass through target data, building samples for all sources
-        for (&obs_index, target) in &self.map {
+        for (obs_index, target) in self.iter() {
             if !target.avg_error.is_finite() {
                 continue;
             }
@@ -149,5 +163,24 @@ impl TargetMap {
         }
 
         results
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The samples are summed as `f32`, so their order reaches the gains.
+    #[test]
+    fn grouped_samples_follow_record_order() {
+        let records = |uuid: &str| -> Vec<DiscoverRecord> {
+            (0..100)
+                .rev()
+                .map(|obs| DiscoverRecord::new(obs, uuid.to_string(), None, obs as f32, vec![0.5]))
+                .collect()
+        };
+        let target = TargetMap::from_records(&records("output-0"));
+        let order: Vec<u32> = target.iter().map(|(obs, _)| obs).collect();
+        assert_eq!(order, (0..100).rev().collect::<Vec<u32>>());
     }
 }

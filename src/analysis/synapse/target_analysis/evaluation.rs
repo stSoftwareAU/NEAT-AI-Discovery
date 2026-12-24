@@ -27,6 +27,7 @@ use super::statistics::PreparedHarmfulWork;
 use super::{HelpfulWork, TargetAnalysisContext, TargetAnalysisResults};
 
 use crate::analysis::diagnostics::mcmc_diagnostics::CandidateType;
+use crate::analysis::synapse::adaptive_proposal::WeightSearch;
 use crate::analysis::synapse::scoring::{
     compute_synapse_improvement_and_count, compute_synapse_removal_gain,
 };
@@ -223,18 +224,22 @@ pub(crate) fn collect_and_process_helpful_results(
                     .unwrap_or("unknown");
 
                 // Issue #1019: Generate weight candidates using adaptive proposal
-                let weight_candidates = {
-                    let tracker = ctx
-                        .acceptance_tracker
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let weight_candidates =
                     crate::analysis::synapse::adaptive_proposal::generate_weight_candidates(
                         weight,
                         &work.source_uuid,
                         &work.target_uuid,
-                        &tracker,
+                        &results.acceptance_tracker,
                         target_type,
-                    )
+                    );
+                let mut record_search = |accepted: u32| {
+                    let search = WeightSearch {
+                        target_type: target_type.to_string(),
+                        accepted,
+                        proposed: weight_candidates.len() as u32,
+                    };
+                    results.acceptance_tracker.record_search(&search);
+                    results.weight_searches.push(search);
                 };
 
                 if let Some(split) =
@@ -269,17 +274,7 @@ pub(crate) fn collect_and_process_helpful_results(
                     }
 
                     // Issue #1019: Record acceptance outcome for sigma adaptation
-                    {
-                        let mut tracker = ctx
-                            .acceptance_tracker
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        tracker.record_batch(
-                            target_type,
-                            accepted_count,
-                            weight_candidates.len() as u32,
-                        );
-                    }
+                    record_search(accepted_count);
 
                     // Phase 2: Report improvement on validation samples only
                     let validate_samples = collect_samples(&split.validate);
@@ -335,17 +330,7 @@ pub(crate) fn collect_and_process_helpful_results(
                     }
 
                     // Issue #1019: Record acceptance outcome for sigma adaptation
-                    {
-                        let mut tracker = ctx
-                            .acceptance_tracker
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        tracker.record_batch(
-                            target_type,
-                            accepted_count,
-                            weight_candidates.len() as u32,
-                        );
-                    }
+                    record_search(accepted_count);
 
                     (
                         best_weight,
