@@ -10,6 +10,7 @@ use neat_ai_discovery::analysis::GpuAnalyzer;
 use neat_ai_discovery::parquet_format::write_records_to_parquet;
 use neat_ai_discovery::types::DiscoverRecord;
 use neat_ai_discovery::{CreatureJson, NeuronJson, SynapseJson, analyze_parallel_internal};
+use serial_test::serial;
 
 // ---------------------------------------------------------------------------
 // Helper: run the full pipeline (record → analyse → parse output)
@@ -607,7 +608,9 @@ fn e2e_minimal_creature_handles_gracefully() {
 /// A more realistic creature with 3 hidden neurons, 5 synapses, and varied
 /// error patterns. Exercises the full pipeline end-to-end with a topology
 /// closer to what NEAT-AI actually produces.
+// Issue #2646: other serial tests in this binary set the gain floor to 0 for the whole process.
 #[test]
+#[serial]
 fn e2e_realistic_creature_produces_candidates_with_positive_improvement() {
     if !GpuAnalyzer::gpu_is_available() {
         eprintln!("Skipping: no GPU available");
