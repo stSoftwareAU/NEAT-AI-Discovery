@@ -40,9 +40,12 @@
 use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
-use super::helpers::{build_record_map, existing_neuron_uuids, first_free_neuron_uuid};
+use super::helpers::{
+    MAX_NEW_NEURON_INPUTS, build_record_map, existing_neuron_uuids, first_free_neuron_uuid,
+};
 
 use crate::analysis::utils::deadline_passed;
+use crate::analysis::utils::top_k::select_top_k_by;
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
 
@@ -161,12 +164,7 @@ pub fn detect_correlated_error_patterns_with_deadline(
     }
 
     // Identify input neuron UUIDs (for predictive input analysis)
-    let input_uuids: HashSet<&str> = creature
-        .neurons
-        .iter()
-        .filter(|n| n.neuron_type == "input")
-        .map(|n| n.uuid.as_str())
-        .collect();
+    let input_uuids = creature.input_uuids();
 
     // Build records lookup
     let records_map = build_record_map(neuron_records);
@@ -512,7 +510,7 @@ fn count_shared_error_samples(
 /// input iteration, meaning the deadline elapsed or global cancellation was requested.
 fn find_predictive_inputs(
     group_uuids: &[&str],
-    input_uuids: &HashSet<&str>,
+    input_uuids: &[String],
     records_map: &HashMap<&str, &[DiscoverRecord]>,
     error_by_obs: &HashMap<&str, HashMap<u32, f32>>,
     shared_obs: &[u32],
@@ -541,38 +539,33 @@ fn find_predictive_inputs(
     // For each input neuron, compute correlation with the average error
     let mut predictive: Vec<(String, f32)> = Vec::new();
 
-    for &input_uuid in input_uuids {
+    for input_uuid in input_uuids {
         if deadline_passed(deadline) {
             return None;
         }
 
-        let Some(input_records) = records_map.get(input_uuid) else {
+        let Some(input_records) = records_map.get(input_uuid.as_str()) else {
             continue;
         };
 
-        // Build activation-by-obs map for this input
-        let input_activations: HashMap<u32, f32> = input_records
-            .iter()
-            .map(|r| (r.obs_index, r.activation))
-            .collect();
-
         // Compute correlation between input activation and average error
-        let corr = compute_pearson_correlation_vecs(&input_activations, &avg_error);
+        let corr = super::stats::pearson_correlation_activations(
+            input_records,
+            &avg_error,
+            MIN_SAMPLES_FOR_CORRELATION,
+        );
 
         if corr.abs() >= PREDICTIVE_INPUT_THRESHOLD {
-            predictive.push((input_uuid.to_string(), corr.abs()));
+            predictive.push((input_uuid.clone(), corr.abs()));
         }
     }
 
-    // Sort by correlation strength (strongest first)
-    predictive.sort_by(|a, b| b.1.total_cmp(&a.1));
+    // Keep the strongest correlations, best first (Issue #2635)
+    let predictive = select_top_k_by(predictive, MAX_NEW_NEURON_INPUTS, |a, b| {
+        b.1.total_cmp(&a.1)
+    });
 
     Some(predictive.into_iter().map(|(uuid, _)| uuid).collect())
-}
-
-/// Compute Pearson correlation between two f32 vectors indexed by u32 keys.
-fn compute_pearson_correlation_vecs(vec_a: &HashMap<u32, f32>, vec_b: &HashMap<u32, f32>) -> f32 {
-    super::stats::pearson_correlation_hashmaps(vec_a, vec_b, MIN_SAMPLES_FOR_CORRELATION)
 }
 
 /// Compute mean absolute error across all neurons in the group for shared samples.
@@ -642,6 +635,7 @@ pub fn correlated_errors_to_coordinated_candidates(
         .iter()
         .find(|n| n.neuron_type == "output")
         .map(|n| n.uuid.clone());
+    let first_input_uuid = creature.input_uuids().into_iter().next();
 
     let mut results = Vec::new();
 
@@ -679,10 +673,10 @@ pub fn correlated_errors_to_coordinated_candidates(
 
         // If no predictive inputs, connect from a generic input
         if input_sources.is_empty()
-            && let Some(first_input) = creature.neurons.iter().find(|n| n.neuron_type == "input")
+            && let Some(first_input) = first_input_uuid.as_ref()
         {
             operations.push(CoordinatedStructuralOpJson::AddSynapse {
-                from_neuron_uuid: first_input.uuid.clone(),
+                from_neuron_uuid: first_input.clone(),
                 to_neuron_uuid: new_uuid.clone(),
                 weight: 0.5,
             });
@@ -737,7 +731,7 @@ mod tests {
     fn find_predictive_inputs_returns_none_when_deadline_elapsed() {
         const SAMPLES: u32 = 20; // == MIN_SAMPLES_FOR_CORRELATION
         let group_uuids = ["output-0"];
-        let input_uuids: HashSet<&str> = ["input-0"].into_iter().collect();
+        let input_uuids = ["input-0".to_string()];
 
         let mut records_map: HashMap<&str, &[DiscoverRecord]> = HashMap::new();
         let input_records: Vec<DiscoverRecord> = (0..SAMPLES)

@@ -76,16 +76,22 @@ pub fn detect_individually_successful(
         .collect();
 
     // Identify source neurons (input/hidden).
-    let sources: Vec<&str> = creature
-        .neurons
+    let input_uuids = creature.input_uuids();
+    let sources: Vec<&str> = input_uuids
         .iter()
-        .filter(|n| n.neuron_type == "input" || n.neuron_type == "hidden")
-        .filter(|n| {
+        .map(String::as_str)
+        .chain(
+            creature
+                .neurons
+                .iter()
+                .filter(|n| n.neuron_type == "hidden")
+                .map(|n| n.uuid.as_str()),
+        )
+        .filter(|uuid| {
             record_map
-                .get(n.uuid.as_str())
+                .get(uuid)
                 .is_some_and(|recs| recs.len() >= MIN_DISCOVERY_SAMPLE_COUNT)
         })
-        .map(|n| n.uuid.as_str())
         .collect();
 
     let mut candidates = Vec::new();
@@ -144,31 +150,15 @@ fn evaluate_individual(
     target_uuid: &str,
     target_errors: &HashMap<u32, f32>,
 ) -> Option<IndividualCandidate> {
-    // Build source activation map.
-    let source_activations: HashMap<u32, f32> = source_records
+    // Pair activations and errors on shared observation indices.
+    let (activations, errors): (Vec<f32>, Vec<f32>) = source_records
         .iter()
-        .map(|r| (r.obs_index, r.activation))
-        .collect();
+        .filter_map(|r| Some((r.activation, *target_errors.get(&r.obs_index)?)))
+        .unzip();
 
-    // Find shared observation indices.
-    let shared_indices: Vec<u32> = target_errors
-        .keys()
-        .copied()
-        .filter(|idx| source_activations.contains_key(idx))
-        .collect();
-
-    if shared_indices.len() < MIN_DISCOVERY_SAMPLE_COUNT {
+    if activations.len() < MIN_DISCOVERY_SAMPLE_COUNT {
         return None;
     }
-
-    let activations: Vec<f32> = shared_indices
-        .iter()
-        .map(|idx| source_activations[idx])
-        .collect();
-    let errors: Vec<f32> = shared_indices
-        .iter()
-        .map(|idx| target_errors[idx])
-        .collect();
 
     // Issue #1249: the SSE-improvement ratio
     // `1 − residual_sse / original_sse` collapses for `CATEGORICAL_ERROR`-
@@ -235,6 +225,6 @@ fn evaluate_individual(
         target_uuid: target_uuid.to_string(),
         weight,
         improvement,
-        sample_count: shared_indices.len(),
+        sample_count: activations.len(),
     })
 }

@@ -247,6 +247,11 @@ survive the shortlist limit.
 
 ## 📖 Detailed Descriptions
 
+**Input neurons** (Issue #2635): every type below that works on input neurons
+takes them from the creature's `input` count (`input-0` to
+`input-{input - 1}`). Production creatures do not list them in `neurons`; an
+input neuron that is listed is used once.
+
 ### Saturated Neuron Detection
 
 **Source**: `src/analysis/detection/saturation.rs` (Issue #342)
@@ -1152,7 +1157,8 @@ treating each output independently.
 3. **Identify shared error samples**: Find samples where all neurons in a
    cluster err in the same direction.
 4. **Find predictive inputs**: Identify which input neuron activations predict
-   the shared error pattern.
+   the shared error pattern. The 15 strongest are connected to the new neuron
+   (`MAX_NEW_NEURON_INPUTS`).
 
 **Bounds** (Issue #2346): the n_outputs² correlation matrix is only built when
 eligible outputs (output neurons with at least 20 records, at least one
@@ -1576,7 +1582,8 @@ changes to improve performance on those patterns.
 2. **Clustered**: Multiple hard observations share similar input feature
    patterns.
 3. **Discriminative inputs**: Input neuron activations that distinguish hard
-   from easy observations can be identified.
+   from easy observations can be identified. The 15 strongest are connected to
+   the new neuron (`MAX_NEW_NEURON_INPUTS`).
 
 **Recommended actions**:
 

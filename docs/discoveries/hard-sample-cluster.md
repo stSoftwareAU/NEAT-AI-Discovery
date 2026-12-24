@@ -114,7 +114,8 @@ flowchart TD
 3. **Hard-to-easy ratio check**: Only report clusters where the hard group's
    mean error is at least 2× the easy group's mean error
 4. **Dominant input identification**: Compare input neuron activations between
-   hard and easy groups to find which inputs discriminate the two
+   hard and easy groups to find which inputs discriminate the two, keeping the
+   15 strongest
 
 ---
 

@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use crate::analysis::samples::HelpfulSample;
+use crate::types::DiscoverRecord;
 
 /// Compute the arithmetic mean of a slice of values.
 ///
@@ -129,7 +130,25 @@ pub fn pearson_correlation_hashmaps(
         .iter()
         .filter_map(|(k, &va)| map_b.get(k).map(|&vb| (va, vb)))
         .collect();
+    pearson_correlation_pairs(&vals, min_samples)
+}
 
+/// [`pearson_correlation_hashmaps`] for one neuron's recorded activations against a
+/// map keyed by `obs_index`, without building a map for the neuron (Issue #2635).
+pub fn pearson_correlation_activations(
+    records: &[DiscoverRecord],
+    map: &HashMap<u32, f32>,
+    min_samples: usize,
+) -> f32 {
+    let vals: Vec<(f32, f32)> = records
+        .iter()
+        .filter_map(|r| map.get(&r.obs_index).map(|&v| (r.activation, v)))
+        .collect();
+    pearson_correlation_pairs(&vals, min_samples)
+}
+
+/// Shared body of the `obs_index`-paired correlations.
+fn pearson_correlation_pairs(vals: &[(f32, f32)], min_samples: usize) -> f32 {
     let n = vals.len();
     if n < min_samples {
         return 0.0;
@@ -142,7 +161,7 @@ pub fn pearson_correlation_hashmaps(
     let mut cov = 0.0_f32;
     let mut var_a = 0.0_f32;
     let mut var_b = 0.0_f32;
-    for &(a, b) in &vals {
+    for &(a, b) in vals {
         let da = a - mean_a;
         let db = b - mean_b;
         cov += da * db;

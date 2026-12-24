@@ -86,12 +86,7 @@ pub fn detect_sentinel_gating_candidates(
     neuron_records: &[(String, impl AsRef<[DiscoverRecord]>)],
 ) -> Vec<SentinelGatingCandidate> {
     // Only consider input neurons (observations)
-    let input_uuids: HashSet<&str> = creature
-        .neurons
-        .iter()
-        .filter(|n| n.neuron_type == "input")
-        .map(|n| n.uuid.as_str())
-        .collect();
+    let input_uuids: HashSet<String> = creature.input_uuids().into_iter().collect();
 
     let mut candidates = Vec::with_capacity(neuron_records.len());
 
