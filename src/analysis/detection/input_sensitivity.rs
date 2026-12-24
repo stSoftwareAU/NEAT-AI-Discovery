@@ -23,7 +23,7 @@
 //! ## Recommended Actions
 //!
 //! - `setWeight`: Reduce weight of excessive sensitivity connections
-//! - `addNeuron`: Add dampening/smoothing neuron to reduce sharp transitions
+//! - `addNeuron`: Insert a dampening neuron in series between the input and the steep neuron (Issue #2640)
 //! - `setBias`: Shift operating point away from threshold regions
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
@@ -46,7 +46,7 @@ const DEFAULT_GRADIENT_THRESHOLD: f32 = 10.0;
 /// Minimum variance to consider an input non-constant.
 const MIN_VARIANCE: f32 = 1e-8;
 
-/// Weight reduction factor for setWeight recommendations.
+/// Weight reduction factor: setWeight recommendations, and the dampening neuron's outgoing synapse (Issue #2640).
 const WEIGHT_REDUCTION_FACTOR: f32 = 0.3;
 
 /// Configuration for input sensitivity analysis.
@@ -608,19 +608,37 @@ pub fn dominant_inputs_to_coordinated_candidates(
 /// Convert threshold effect candidates to coordinated structural candidates.
 ///
 /// Each threshold effect produces an `AddNeuron`, `SetBias`, or `SetWeight`
-/// coordinated candidate depending on the recommended action. Dampening neuron
+/// coordinated candidate depending on the recommended action. An `addNeuron` effect
+/// puts a dampening neuron in series between the input and the steep neuron, and is
+/// skipped when no input → steep synapse exists (Issue #2640). Dampening neuron
 /// UUIDs are salted when needed to avoid existing neuron UUIDs (Issue #2412).
 pub fn threshold_effects_to_coordinated_candidates(
     candidates: &[ThresholdEffectCandidate],
     creature: &CreatureJson,
 ) -> Vec<CoordinatedStructuralCandidateJson> {
     let existing = existing_neuron_uuids(creature);
+    // Issue #2640: (from, to) -> weight of the first matching synapse, built once.
+    let mut weight_by_link: HashMap<(&str, &str), f32> = HashMap::new();
+    for s in &creature.synapses {
+        weight_by_link
+            .entry((s.from_uuid.as_str(), s.to_uuid.as_str()))
+            .or_insert(s.weight);
+    }
     let mut results = Vec::with_capacity(candidates.len());
 
     for c in candidates {
         let operations = match c.recommended_action.as_str() {
             "addNeuron" => {
-                // Add a dampening neuron between input and the steep neuron
+                let steep = c
+                    .intermediate_neuron_uuid
+                    .as_deref()
+                    .unwrap_or(&c.target_neuron_uuid);
+                let Some(&input_weight) =
+                    weight_by_link.get(&(c.input_neuron_uuid.as_str(), steep))
+                else {
+                    continue;
+                };
+                // Dampen in series between the input and the steep neuron (Issue #2640)
                 let new_uuid = first_free_neuron_uuid(&existing, |salt| {
                     if salt == 0 {
                         format!("dampening-{}-{}", c.input_neuron_uuid, c.target_neuron_uuid)
@@ -631,13 +649,29 @@ pub fn threshold_effects_to_coordinated_candidates(
                         )
                     }
                 });
-                vec![CoordinatedStructuralOpJson::AddNeuron {
-                    neuron_uuid: new_uuid.clone(),
-                    neuron_type: "hidden".to_string(),
-                    squash: "IDENTITY".to_string(), // IDENTITY for linear dampening
-                    bias: 0.0,
-                    insert_before_neuron_uuid: c.intermediate_neuron_uuid.clone(),
-                }]
+                vec![
+                    CoordinatedStructuralOpJson::AddNeuron {
+                        neuron_uuid: new_uuid.clone(),
+                        neuron_type: "hidden".to_string(),
+                        squash: "IDENTITY".to_string(), // IDENTITY for linear dampening
+                        bias: 0.0,
+                        insert_before_neuron_uuid: Some(steep.to_string()),
+                    },
+                    CoordinatedStructuralOpJson::AddSynapse {
+                        from_neuron_uuid: c.input_neuron_uuid.clone(),
+                        to_neuron_uuid: new_uuid.clone(),
+                        weight: input_weight,
+                    },
+                    CoordinatedStructuralOpJson::AddSynapse {
+                        from_neuron_uuid: new_uuid,
+                        to_neuron_uuid: steep.to_string(),
+                        weight: WEIGHT_REDUCTION_FACTOR,
+                    },
+                    CoordinatedStructuralOpJson::RemoveSynapse {
+                        from_neuron_uuid: c.input_neuron_uuid.clone(),
+                        to_neuron_uuid: steep.to_string(),
+                    },
+                ]
             }
             "setBias" => {
                 // Shift bias to move operating point away from threshold

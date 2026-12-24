@@ -96,8 +96,13 @@ fn bimodal_non_finite_value_does_not_emit_non_finite_gain_or_bias() {
         assert!(c.lower_mode_mean.is_finite());
         assert!(c.upper_mode_mean.is_finite());
     }
-    let c = creature(vec![]);
+    // Issue #2640: the converter skips a neuron with no incoming or no outgoing synapse.
+    let c = creature(vec![
+        synapse("input-1", "h", 0.5),
+        synapse("h", "output-1", 1.0),
+    ]);
     let coordinated = bimodal_neurons_to_coordinated_candidates(&found, &c);
+    assert_eq!(coordinated.len(), found.len());
     assert_gains_finite(&coordinated);
     let json = serde_json::to_string(&coordinated).unwrap();
     assert!(!json.contains("inf") && !json.contains("NaN"), "{json}");
@@ -290,8 +295,14 @@ fn bimodal_overflowing_finite_values_do_not_emit_non_finite_bias() {
         assert!(c.lower_mode_mean.is_finite());
         assert!(c.upper_mode_mean.is_finite());
     }
-    let c = creature(vec![]);
-    assert_gains_finite(&bimodal_neurons_to_coordinated_candidates(&found, &c));
+    // Issue #2640: the converter skips a neuron with no incoming or no outgoing synapse.
+    let c = creature(vec![
+        synapse("input-1", "h", 0.5),
+        synapse("h", "output-1", 1.0),
+    ]);
+    let coordinated = bimodal_neurons_to_coordinated_candidates(&found, &c);
+    assert_eq!(coordinated.len(), found.len());
+    assert_gains_finite(&coordinated);
 }
 
 #[test]

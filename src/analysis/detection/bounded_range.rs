@@ -19,22 +19,25 @@
 //!    range of values.
 //! 3. **Sufficient samples**: At least 20 samples are available.
 //! 4. **Not output neurons**: Only input and hidden neurons are considered.
+//! 5. **Useful spread**: The useful values span more than the sentinel tolerance, so
+//!    they are not one repeated value (Issue #2640).
 //!
 //! ## Recommended Actions
 //!
 //! When a bounded range issue is detected, the module recommends adding a gating
 //! neuron (using `addNeuron` + `addSynapse` coordinated operations) that can learn
-//! to suppress the sentinel region while passing through useful values.
+//! to suppress the sentinel region while passing through useful values. The gate
+//! reads the neuron and feeds each neuron that neuron feeds (Issue #2640).
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::helpers::{
-    ConfidenceFactor, existing_neuron_uuids, first_free_neuron_uuid, sort_candidates_by_score_gain,
-    weighted_confidence,
+    ConfidenceFactor, evaluation_order, existing_neuron_uuids, first_free_neuron_uuid,
+    gate_operations, sort_candidates_by_score_gain, weighted_confidence,
 };
 use crate::types::DiscoverRecord;
-use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
+use crate::{CoordinatedStructuralCandidateJson, CreatureJson};
 
 // Constants moved to constants.rs (Issue #424)
 use crate::analysis::constants::{
@@ -160,6 +163,11 @@ fn analyse_neuron_for_boundary_cluster(
             .copied()
             .fold(f32::NEG_INFINITY, f32::max);
 
+        // Issue #2640: a single repeated useful value would centre the gate on it, zeroing every sample.
+        if useful_max - useful_min <= BOUNDARY_TOLERANCE {
+            continue;
+        }
+
         // Check there is a gap between the sentinel and the useful range
         let gap = if sentinel <= useful_min {
             useful_min - (sentinel + BOUNDARY_TOLERANCE)
@@ -236,8 +244,12 @@ fn compute_detection_confidence(boundary_fraction: f32, gap: f32, sample_count: 
 /// Convert bounded range candidates into coordinated structural candidates.
 ///
 /// Each candidate produces a coordinated operation that adds a gating neuron
-/// between the source and its downstream targets. The gating neuron can learn
-/// to suppress sentinel values while passing through useful-range values.
+/// wired source → gate → each neuron the source feeds (Issue #2640). The gating
+/// neuron can learn to suppress sentinel values while passing through useful-range
+/// values. A candidate whose neuron feeds nothing is skipped.
+///
+/// The gate reads the source inverted when the sentinel sits above the useful range,
+/// so it is zero on the sentinel whichever side of the useful range the sentinel is.
 ///
 /// The NEAT-AI controller will validate each candidate through ablation testing
 /// before applying it.
@@ -250,14 +262,33 @@ pub fn bounded_range_to_coordinated_candidates(
     creature: &CreatureJson,
 ) -> Vec<CoordinatedStructuralCandidateJson> {
     let existing = existing_neuron_uuids(creature);
+    // Issue #2640: source -> [(target, weight)] in synapse order, and each neuron's place, built once.
+    let mut downstream_by_source: HashMap<&str, Vec<(&str, f32)>> = HashMap::new();
+    for s in &creature.synapses {
+        downstream_by_source
+            .entry(s.from_uuid.as_str())
+            .or_default()
+            .push((s.to_uuid.as_str(), s.weight));
+    }
+    let order = evaluation_order(creature);
     let mut results = Vec::with_capacity(candidates.len());
 
     for c in candidates {
+        // A neuron that feeds nothing has no target for the gate's output.
+        let Some(targets) = downstream_by_source.get(c.neuron_uuid.as_str()) else {
+            continue;
+        };
+
         // Recommend a bias that centres the gating neuron on the useful range.
-        // The bias shifts the activation so that sentinel values fall below the
-        // gating threshold while useful values pass through.
+        // Sentinels on either side must fall below the gating threshold, so the
+        // source is read inverted when the sentinel is above the range.
         let useful_centre = (c.useful_range_min + c.useful_range_max) / 2.0;
-        let gate_bias = -useful_centre;
+        let direction = if c.boundary_value > useful_centre {
+            -1.0
+        } else {
+            1.0
+        };
+        let gate_bias = -direction * useful_centre;
 
         // Create a deterministic UUID for the new gating neuron
         let gate_uuid = first_free_neuron_uuid(&existing, |salt| {
@@ -268,23 +299,25 @@ pub fn bounded_range_to_coordinated_candidates(
             }
         });
 
+        // Inverted outgoing weights cancel the inverted read, so each target sees the source's sign.
+        let gate_targets: Vec<(&str, f32)> = targets
+            .iter()
+            .map(|&(target, weight)| (target, weight * direction))
+            .collect();
+        let operations = gate_operations(
+            &c.neuron_uuid,
+            &gate_uuid,
+            "RELU",
+            gate_bias,
+            direction,
+            &gate_targets,
+            &order,
+        );
+
         results.push(CoordinatedStructuralCandidateJson {
             remove_neuron_compensation: None,
-        constant_neuron_bias_fold: None,
-            operations: vec![
-                CoordinatedStructuralOpJson::AddNeuron {
-                    neuron_uuid: gate_uuid.clone(),
-                    neuron_type: "hidden".to_string(),
-                    squash: "RELU".to_string(),
-                    bias: gate_bias,
-                    insert_before_neuron_uuid: None,
-                },
-                CoordinatedStructuralOpJson::AddSynapse {
-                    from_neuron_uuid: c.neuron_uuid.clone(),
-                    to_neuron_uuid: gate_uuid,
-                    weight: 1.0,
-                },
-            ],
+            constant_neuron_bias_fold: None,
+            operations,
             expected_creature_score_gain: c.estimated_improvement,
             comment: Some(format!(
                 "Bounded range on {}: {:.0}% of samples at sentinel {:.2}, useful range [{:.2}, {:.2}] → add gating neuron to suppress sentinel region",

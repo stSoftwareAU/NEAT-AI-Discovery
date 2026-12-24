@@ -9,6 +9,7 @@ mod issue_1250_implied_target_cost_hint;
 mod issue_2042_sentinel_cluster_shared;
 mod issue_2044_error_dispersion_shared;
 mod issue_2379_quadratic_synapse_rescans;
+mod issue_2640_new_neuron_wiring;
 mod issue_341_dead_neuron_detection;
 mod issue_342_saturated_neuron_detection;
 mod issue_343_bottleneck_neuron_detection;

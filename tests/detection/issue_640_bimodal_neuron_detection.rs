@@ -24,23 +24,48 @@ use neat_ai_discovery::analysis::detection::bimodal_neuron::{
     bimodal_neurons_to_coordinated_candidates, detect_bimodal_neurons,
 };
 use neat_ai_discovery::types::DiscoverRecord;
-use neat_ai_discovery::{CreatureJson, NeuronJson};
+use neat_ai_discovery::{CreatureJson, NeuronJson, SynapseJson};
 
 /// Helper: minimal creature containing the given `(uuid, squash, bias)` hidden neurons.
+///
+/// Issue #2640: each hidden neuron is fed by an unlisted `input-0` and feeds `output-0`,
+/// because a split neuron is wired to the original's inputs and targets.
 fn creature_with(neurons: &[(String, String, f32)]) -> CreatureJson {
+    let mut all_neurons: Vec<NeuronJson> = neurons
+        .iter()
+        .map(|(uuid, squash, bias)| NeuronJson {
+            uuid: uuid.clone(),
+            neuron_type: "hidden".to_string(),
+            squash: squash.clone(),
+            bias: *bias,
+        })
+        .collect();
+    all_neurons.push(NeuronJson {
+        uuid: "output-0".to_string(),
+        neuron_type: "output".to_string(),
+        squash: "IDENTITY".to_string(),
+        bias: 0.0,
+    });
+    let mut synapses = Vec::new();
+    for (uuid, _, _) in neurons {
+        synapses.push(SynapseJson {
+            from_uuid: "input-0".to_string(),
+            to_uuid: uuid.clone(),
+            weight: 0.5,
+            synapse_type: None,
+        });
+        synapses.push(SynapseJson {
+            from_uuid: uuid.clone(),
+            to_uuid: "output-0".to_string(),
+            weight: 1.0,
+            synapse_type: None,
+        });
+    }
     CreatureJson {
-        neurons: neurons
-            .iter()
-            .map(|(uuid, squash, bias)| NeuronJson {
-                uuid: uuid.clone(),
-                neuron_type: "hidden".to_string(),
-                squash: squash.clone(),
-                bias: *bias,
-            })
-            .collect(),
-        synapses: Vec::new(),
-        input: 0,
-        output: 0,
+        neurons: all_neurons,
+        synapses,
+        input: 1,
+        output: 1,
     }
 }
 

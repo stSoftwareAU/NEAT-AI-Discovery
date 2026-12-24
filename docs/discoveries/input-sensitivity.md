@@ -125,7 +125,7 @@ flowchart LR
 flowchart TD
     T["🔴 Threshold Effect Detected"]:::problem --> Opt1 & Opt2 & Opt3
 
-    Opt1["Option 1: Add dampening neuron<br/>I1 → IDENTITY gate → H1<br/>dampens signal"]:::process
+    Opt1["Option 1: Add dampening neuron<br/>I1 → IDENTITY dampening → H1 (in series)<br/>dampens signal"]:::process
     Opt2["Option 2: Shift bias<br/>H1 bias shifted ±0.5<br/>moves away from cliff"]:::process
     Opt3["Option 3: Reduce weight<br/>I1 →(w × 0.3)→ H1<br/>reduces amplification"]:::process
 
@@ -145,7 +145,7 @@ flowchart TD
 | Pattern | Candidate | Operation | Detail |
 |---------|-----------|-----------|--------|
 | **Dominant input** | Reduce weight | `setWeight` | Scale the *existing* weight down — see the expression below |
-| **Threshold effect** | Add dampening | `addNeuron` | IDENTITY neuron to attenuate signal |
+| **Threshold effect** | Add dampening | `addNeuron`, `addSynapse`, `removeSynapse` | IDENTITY neuron in series between input and steep neuron: input → dampening at the existing weight, dampening → steep neuron at 0.3 (`WEIGHT_REDUCTION_FACTOR`), and the direct input → steep synapse removed |
 | **Threshold effect** | Shift bias | `setBias` | Move operating point away from cliff |
 | **Threshold effect** | Reduce weight | `setWeight` | Chosen when the neuron operates away from the cliff; no weight value is computed |
 
@@ -160,7 +160,8 @@ recommended_weight = weight × min(dominance_threshold × 0.8 / sensitivity_scor
 `WEIGHT_REDUCTION_FACTOR` (`input_sensitivity.rs`, 0.3) is a floor on how far a
 single recommendation may cut the weight, so the reduction is never gentler than
 70%. The three threshold-effect rows are alternative *operations* selected by
-threshold proximity — that path emits an action, not a weight.
+threshold proximity. The add-dampening row also sets the weights of the synapses
+it adds.
 
 ---
 
@@ -182,9 +183,10 @@ threshold proximity — that path emits an action, not a weight.
 > Input I2 → Hidden H3 (TANH), weight = 1.5
 > Max finite difference in activation = 0.98
 > Effective gradient = 0.98 × 1.5 = 14.7 (> 10.0)
-> Fix options — the operation is chosen by threshold proximity, and this path
-> emits the action only:
-> 1. Add IDENTITY dampening neuron between I2 and H3 (proximity > 0.5)
+> Fix options — the operation is chosen by threshold proximity:
+> 1. Add IDENTITY dampening neuron in series between I2 and H3 (proximity > 0.5),
+>    with I2 → dampening at weight 1.5 and dampening → H3 at 0.3; the direct
+>    I2 → H3 synapse is removed
 > 2. Shift H3 bias to move away from the steep region (\|mean value\| < 1.0)
 > 3. `setWeight` on I2→H3 (otherwise) — no weight value is computed here
 

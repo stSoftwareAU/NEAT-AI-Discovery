@@ -508,6 +508,10 @@ pub(crate) fn apply_ensemble_scoring(
 mod module_boost_issue_2633_tests;
 
 #[cfg(test)]
+#[path = "issue_2640_new_neuron_wiring_tests.rs"]
+mod issue_2640_new_neuron_wiring_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::DiscoverRecord;

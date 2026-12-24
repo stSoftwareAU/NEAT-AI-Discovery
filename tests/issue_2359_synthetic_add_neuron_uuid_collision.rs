@@ -317,7 +317,10 @@ fn bounded_range_gate_neuron_never_reuses_an_existing_neuron_uuid() {
             _ => None,
         })
         .collect();
-    assert_eq!(synapse_targets, vec![&uuids[0]]);
+    // Issue #2640: the gate feeds what its source feeds (h-conflict -> out-0, out-1).
+    let out_0 = "out-0".to_string();
+    let out_1 = "out-1".to_string();
+    assert_eq!(synapse_targets, vec![&uuids[0], &out_0, &out_1]);
 }
 
 #[test]
