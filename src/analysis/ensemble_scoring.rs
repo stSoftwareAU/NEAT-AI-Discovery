@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use crate::CoordinatedStructuralCandidateJson;
 use crate::CoordinatedStructuralOpJson;
 
-use super::module_weights::ModuleOutcomeTracker;
+use super::module_weights::{CandidateProposers, ModuleOutcomeTracker, comment_module_name};
 
 /// Agreement boost multiplier applied when multiple modules agree.
 ///
@@ -61,6 +61,7 @@ pub struct EnsembleScoringResult {
 pub fn apply_ensemble_scoring(
     candidates: Vec<CoordinatedStructuralCandidateJson>,
     tracker: &ModuleOutcomeTracker,
+    proposers: &CandidateProposers,
 ) -> EnsembleScoringResult {
     if candidates.is_empty() {
         return EnsembleScoringResult {
@@ -92,7 +93,7 @@ pub fn apply_ensemble_scoring(
 
             if op_types.len() == 1 {
                 // Agreement: all candidates suggest the same type of operation.
-                let combined = combine_agreeing_candidates(group, tracker);
+                let combined = combine_agreeing_candidates(group, tracker, proposers);
                 ensemble_count += 1;
                 result_candidates.push(combined);
             } else {
@@ -200,6 +201,7 @@ fn classify_operation_types(group: &[CoordinatedStructuralCandidateJson]) -> Vec
 fn combine_agreeing_candidates(
     group: Vec<CoordinatedStructuralCandidateJson>,
     tracker: &ModuleOutcomeTracker,
+    proposers: &CandidateProposers,
 ) -> CoordinatedStructuralCandidateJson {
     let n = group.len() as f32;
 
@@ -210,11 +212,12 @@ fn combine_agreeing_candidates(
     let mut module_names: Vec<String> = Vec::new();
 
     for (i, candidate) in group.iter().enumerate() {
-        let module_name = extract_module_name(candidate);
         let weight = if tracker.is_empty() {
             1.0
         } else {
-            tracker.module_boost(&module_name).max(0.5)
+            tracker
+                .module_boost(proposers.module_of(candidate))
+                .max(0.5)
         };
 
         let adjusted = weight * candidate.expected_creature_score_gain as f64;
@@ -227,7 +230,7 @@ fn combine_agreeing_candidates(
             best_raw_gain = candidate.expected_creature_score_gain;
         }
 
-        module_names.push(module_name);
+        module_names.push(comment_module_name(candidate).to_string());
     }
 
     // Apply agreement boost to the best raw score.
@@ -289,25 +292,6 @@ fn penalise_conflicting_candidates(
             c
         })
         .collect()
-}
-
-/// Extract the module name from a candidate's comment.
-///
-/// Discovery modules typically set the comment to their module name or a
-/// description prefixed by the module name. If no comment is present,
-/// returns "unknown".
-fn extract_module_name(candidate: &CoordinatedStructuralCandidateJson) -> String {
-    candidate.comment.as_ref().map_or_else(
-        || "unknown".to_string(),
-        |c| {
-            // Take the first part before any colon or pipe separator.
-            c.split(&[':', '|'][..])
-                .next()
-                .unwrap_or("unknown")
-                .trim()
-                .to_string()
-        },
-    )
 }
 
 #[cfg(test)]
@@ -399,29 +383,5 @@ mod tests {
         ];
         let types = classify_operation_types(&group);
         assert_eq!(types.len(), 2);
-    }
-
-    #[test]
-    fn extract_module_name_from_comment() {
-        let c = CoordinatedStructuralCandidateJson {
-            remove_neuron_compensation: None,
-            constant_neuron_bias_fold: None,
-            operations: vec![],
-            expected_creature_score_gain: 0.01,
-            comment: Some("saturation detection: found 3 saturated neurons".to_string()),
-        };
-        assert_eq!(extract_module_name(&c), "saturation detection");
-    }
-
-    #[test]
-    fn extract_module_name_no_comment() {
-        let c = CoordinatedStructuralCandidateJson {
-            remove_neuron_compensation: None,
-            constant_neuron_bias_fold: None,
-            operations: vec![],
-            expected_creature_score_gain: 0.01,
-            comment: None,
-        };
-        assert_eq!(extract_module_name(&c), "unknown");
     }
 }

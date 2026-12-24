@@ -25,7 +25,7 @@ use neat_ai_discovery::analysis::discovery_dispatch::{
     DiscoveryDetectionResult, DiscoveryModuleSpec, run_discovery_modules_parallel,
 };
 use neat_ai_discovery::analysis::module_weights::{
-    ModuleOutcomeTracker, apply_module_boost_to_candidates,
+    CandidateProposers, ModuleOutcomeTracker, apply_module_boost_to_candidates,
 };
 use neat_ai_discovery::analysis::shared::{AnalyzeSynapsesResult, SynapseAnalysisMetadata};
 use neat_ai_discovery::{
@@ -132,7 +132,7 @@ fn module_boost_discount_below_floor_is_filtered() {
     // 0.5× module-boost clamp drops it to 4e-7 — in the 1e-7 noise range
     // documented by Issue #1127. The final floor pass must remove it.
     let mut candidates = vec![single_op_candidate(8e-7, "weak-module")];
-    apply_module_boost_to_candidates(&mut candidates, &tracker);
+    apply_module_boost_to_candidates(&mut candidates, &tracker, &CandidateProposers::default());
     assert!(
         candidates[0].expected_creature_score_gain < COORDINATED_POST_DISCOUNT_NOISE_FLOOR_1OP,
         "precondition: post-boost gain should be below noise floor, got {}",

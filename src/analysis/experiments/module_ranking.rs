@@ -39,7 +39,7 @@ use super::{
     run_inputs, run_seed,
 };
 use crate::analysis::constants::MIN_BOOST_SAMPLES;
-use crate::analysis::module_weights::{ModuleOutcomeTracker, ModuleStats, comment_module_name};
+use crate::analysis::module_weights::{CandidateProposers, ModuleOutcomeTracker, ModuleStats};
 use crate::analysis::shared::AnalyzeAllResult;
 use crate::analysis::utils::derive_seed;
 use crate::config::{ModuleRankingMode, ModuleRankingOverrides};
@@ -282,9 +282,7 @@ pub struct ModuleRankingRun {
     annotates: bool,
     ranking_began: bool,
     record: ModuleRankingRecordJson,
-    /// The module that proposed a candidate, by candidate ID. Many comments do
-    /// not start with the name the history is kept under.
-    proposed_by: HashMap<String, String>,
+    proposers: CandidateProposers,
     entered: HashSet<String>,
     /// Candidate IDs in the order the control's rerank gives them.
     control_order: Vec<String>,
@@ -377,7 +375,7 @@ impl ModuleRankingRun {
             annotates: has_history && !opted_out,
             ranking_began: false,
             record,
-            proposed_by: HashMap::new(),
+            proposers: CandidateProposers::default(),
             entered: HashSet::new(),
             control_order: Vec::new(),
         }
@@ -420,11 +418,12 @@ impl ModuleRankingRun {
     ) {
         self.record.stages.ranked += candidates.len();
         self.module_mut(module).ranked += candidates.len();
-        for candidate in candidates {
-            self.proposed_by
-                .entry(candidate_id(candidate))
-                .or_insert_with(|| module.to_string());
-        }
+        self.proposers.note(module, candidates);
+    }
+
+    /// The modules that proposed this run's candidates.
+    pub(crate) fn proposers(&self) -> &CandidateProposers {
+        &self.proposers
     }
 
     /// Choose which `keep` candidates of `pool` survive a cut, in pool order.
@@ -457,7 +456,7 @@ impl ModuleRankingRun {
                 } else {
                     1.0 / usize_to_f64(position + 1)
                 };
-                measure * self.weight(self.module_of(candidate).as_deref(), 1.0)
+                measure * self.weight(self.proposers.module_of(candidate), 1.0)
             })
             .collect();
         let mut order: Vec<usize> = (0..size).collect();
@@ -501,8 +500,9 @@ impl ModuleRankingRun {
         candidate: &CoordinatedStructuralCandidateJson,
         tracker: &ModuleOutcomeTracker,
     ) -> f64 {
-        let boost = tracker.module_boost(comment_module_name(candidate));
-        self.weight(self.module_of(candidate).as_deref(), boost) / boost
+        let module = self.proposers.module_of(candidate);
+        let boost = tracker.module_boost(module);
+        self.weight(module, boost) / boost
     }
 
     /// Record the order the control's rerank gives the same candidates.
@@ -558,7 +558,9 @@ impl ModuleRankingRun {
             .enumerate()
             .map(|(rank, (candidate, id))| ShortlistEntryJson {
                 candidate_id: id.clone(),
-                module: self.module_of(candidate),
+                module: Some(self.proposers.module_of(candidate))
+                    .filter(|module| self.record.modules.contains_key(*module))
+                    .map(str::to_string),
                 control_rank: control_ranks.get(id.as_str()).copied().unwrap_or(rank),
                 entered: self.entered.contains(id),
                 expected_gain: candidate.expected_creature_score_gain,
@@ -583,27 +585,12 @@ impl ModuleRankingRun {
         )
     }
 
-    /// The module whose history applies to a candidate.
-    ///
-    /// The comment's name wins when it has history, because the control's boost
-    /// looks it up the same way. Otherwise it is the module that proposed it.
-    fn module_of(&self, candidate: &CoordinatedStructuralCandidateJson) -> Option<String> {
-        let commented = comment_module_name(candidate);
-        if self
+    /// Blend a module's sampled weight into the weight the control uses.
+    fn weight(&self, module: &str, current: f64) -> f64 {
+        let sample = self
             .record
             .modules
-            .get(commented)
-            .is_some_and(|m| m.attempts > 0)
-        {
-            return Some(commented.to_string());
-        }
-        self.proposed_by.get(&candidate_id(candidate)).cloned()
-    }
-
-    /// Blend a module's sampled weight into the weight the control uses.
-    fn weight(&self, module: Option<&str>, current: f64) -> f64 {
-        let sample = module
-            .and_then(|name| self.record.modules.get(name))
+            .get(module)
             .and_then(|module| module.sample);
         match sample {
             Some(sample) => {
