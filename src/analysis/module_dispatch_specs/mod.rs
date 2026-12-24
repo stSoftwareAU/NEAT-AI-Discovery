@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use super::cost_function_hint::CostFunctionHint;
 use super::detection::topology_cache::CreatureTopologyCache;
+use super::experiments::evidence_fusion::EvidenceFusionRun;
 use super::experiments::module_ranking::ModuleRankingRun;
 use super::task_descriptor::TaskDescriptor;
 use super::{
@@ -56,6 +57,8 @@ use super::{
 /// dominant-input detection, which report partial results when stopped.
 /// Issue #2350: it is also captured by the fan-in polarity conflict converter,
 /// which stops mid-candidate once it passes.
+/// Issue #2631: `evidence_fusion` holds this run's fan-in settings and record.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_discovery_module_specs(
     creature: &Arc<crate::CreatureJson>,
     hidden_neurons: &Arc<Vec<(String, String, f32)>>,
@@ -64,6 +67,7 @@ pub(crate) fn build_discovery_module_specs(
     cost_hint: CostFunctionHint,
     task_descriptor: TaskDescriptor,
     deadline: Option<std::time::SystemTime>,
+    evidence_fusion: &Arc<EvidenceFusionRun>,
 ) -> Vec<discovery_dispatch::DiscoveryModuleSpec> {
     let mut modules: Vec<discovery_dispatch::DiscoveryModuleSpec> = Vec::with_capacity(32);
 
@@ -91,6 +95,7 @@ pub(crate) fn build_discovery_module_specs(
         shared_cache,
         topo,
         deadline,
+        evidence_fusion,
     );
     scoring_specs::append_scoring_specs(
         &mut modules,
@@ -152,6 +157,7 @@ pub(crate) fn prepare_and_detect_discovery_modules(
     cost_hint: CostFunctionHint,
     task_descriptor: TaskDescriptor,
     mode_decision: &super::discovery_mode::ModeDecision,
+    evidence_fusion: &Arc<EvidenceFusionRun>,
 ) -> discovery_dispatch::DiscoveryModuleDetectionResults {
     // Issue #754: Pre-compute topology cache once for all detection modules.
     let topo = Arc::new(CreatureTopologyCache::new(creature));
@@ -163,6 +169,7 @@ pub(crate) fn prepare_and_detect_discovery_modules(
         cost_hint,
         task_descriptor,
         deadline,
+        evidence_fusion,
     );
 
     // Issue #1547: Creature-scale module tiering — on large creatures outside
@@ -557,6 +564,7 @@ mod tests {
             CostFunctionHint::Unknown,
             TaskDescriptor::neutral(),
             None,
+            &Arc::new(EvidenceFusionRun::control()),
         );
 
         // We expect 49 modules across all four spec groups (batch-successful
@@ -648,6 +656,7 @@ mod tests {
             CostFunctionHint::Unknown,
             TaskDescriptor::neutral(),
             None,
+            &Arc::new(EvidenceFusionRun::control()),
         );
         let mut phase_names: Vec<&str> = specs.iter().map(|s| s.phase_name).collect();
         let total = phase_names.len();
@@ -744,6 +753,7 @@ mod tests {
             CostFunctionHint::Unknown,
             descriptor,
             None,
+            &Arc::new(EvidenceFusionRun::control()),
         )
     }
 
@@ -825,6 +835,7 @@ mod tests {
             CostFunctionHint::Unknown,
             TaskDescriptor::neutral(),
             None,
+            &Arc::new(EvidenceFusionRun::control()),
         );
 
         // With empty hidden neurons and no records, all modules should return None.
@@ -952,6 +963,7 @@ mod tests {
             CostFunctionHint::Unknown,
             TaskDescriptor::neutral(),
             deadline,
+            &Arc::new(EvidenceFusionRun::control()),
         );
 
         let spec = specs
@@ -992,6 +1004,7 @@ mod tests {
             CostFunctionHint::Unknown,
             TaskDescriptor::neutral(),
             deadline,
+            &Arc::new(EvidenceFusionRun::control()),
         );
 
         let spec = specs
@@ -1104,6 +1117,7 @@ mod tests {
             CostFunctionHint::Unknown,
             TaskDescriptor::neutral(),
             deadline,
+            &Arc::new(EvidenceFusionRun::control()),
         );
 
         let spec = specs
@@ -1146,6 +1160,7 @@ mod tests {
             CostFunctionHint::Unknown,
             TaskDescriptor::neutral(),
             deadline,
+            &Arc::new(EvidenceFusionRun::control()),
         );
 
         let spec = specs
@@ -1317,6 +1332,7 @@ mod tests {
             CostFunctionHint::Unknown,
             TaskDescriptor::neutral(),
             deadline,
+            &Arc::new(EvidenceFusionRun::control()),
         );
         let spec = specs
             .into_iter()

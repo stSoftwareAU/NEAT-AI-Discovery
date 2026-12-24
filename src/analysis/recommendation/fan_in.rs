@@ -52,7 +52,11 @@ const MAX_INPUT_MUTUAL_CORRELATION: f32 = 0.8;
 
 /// Minimum combined improvement ratio vs the best single-input improvement
 /// to justify a fan-in candidate over a simple single-input path.
-const MIN_COMBINED_BENEFIT_RATIO: f32 = 1.05;
+pub(crate) const MIN_COMBINED_BENEFIT_RATIO: f32 = 1.05;
+
+/// Conservative factor from error reduction to expected gain: a fan-in adds
+/// several operations.
+pub(crate) const GAIN_SCALE: f32 = 0.01;
 
 /// Maximum fan-in candidates returned per analysis run.
 pub const MAX_FAN_IN_CANDIDATES: usize = 30;
@@ -62,6 +66,18 @@ pub const MAX_INPUTS_PER_TARGET: usize = 15;
 
 /// Non-linear activations preferred for fan-in neurons (interaction capture).
 const FAN_IN_ACTIVATIONS: &[&str] = &["TANH", "GELU"];
+
+/// The input neurons the fan-in detector can join.
+///
+/// Creatures that give only their `input` count list none (Issue #2635).
+pub(crate) fn eligible_input_uuids(creature: &CreatureJson) -> Vec<&str> {
+    creature
+        .neurons
+        .iter()
+        .filter(|n| n.neuron_type == "input")
+        .map(|n| n.uuid.as_str())
+        .collect()
+}
 
 /// A detected fan-in opportunity where multiple inputs converge to one target.
 #[derive(Debug, Clone)]
@@ -130,12 +146,7 @@ pub fn detect_fan_in_candidates(
         .collect();
 
     // Identify input neurons.
-    let input_uuids: Vec<&str> = creature
-        .neurons
-        .iter()
-        .filter(|n| n.neuron_type == "input")
-        .map(|n| n.uuid.as_str())
-        .collect();
+    let input_uuids = eligible_input_uuids(creature);
 
     // Identify target neurons (output and hidden) with sufficient error records.
     let target_uuids: Vec<&str> = creature
@@ -279,6 +290,14 @@ pub fn cap_fan_in_candidates(candidates: Vec<FanInCandidate>) -> Vec<FanInCandid
     })
 }
 
+/// The impact discount for a target of this neuron type.
+pub(crate) fn target_impact(neuron_type: Option<&str>) -> f32 {
+    match neuron_type {
+        Some("output") => 1.0,
+        _ => 0.5, // Hidden neurons have discounted impact.
+    }
+}
+
 /// Evaluate a pair of inputs for a fan-in candidate targeting a specific neuron.
 #[allow(clippy::too_many_arguments)]
 fn evaluate_fan_in_pair(
@@ -335,14 +354,9 @@ fn evaluate_fan_in_pair(
         return None;
     }
 
-    // Compute the target impact discount based on neuron type.
-    let target_impact = match neuron_types.get(target_uuid) {
-        Some(&"output") => 1.0_f32,
-        _ => 0.5_f32, // Hidden neurons have discounted impact.
-    };
-
     // Apply conservative scaling: fan-in adds multiple operations.
-    let scaled_improvement = combined_improvement * target_impact * 0.01;
+    let scaled_improvement =
+        combined_improvement * target_impact(neuron_types.get(target_uuid).copied()) * GAIN_SCALE;
 
     // Issue #2182: an f32-overflowed SSE yields `+inf`, which wins every
     // `<` / `<=` gate above; reject it before it heads the ranking.

@@ -8,10 +8,10 @@
 #![allow(clippy::cast_precision_loss)] // Synthetic activations from loop counters.
 
 use neat_ai_discovery::analysis::GpuAnalyzer;
-use neat_ai_discovery::analysis::experiments::SettingSource;
 use neat_ai_discovery::analysis::experiments::module_ranking::{
-    ModuleRankingRecordJson, RunStatus, VerifiedOutcome, parse_provenance,
+    ModuleRankingRecordJson, RunStatus, parse_provenance,
 };
+use neat_ai_discovery::analysis::experiments::{SettingSource, VerifiedOutcome};
 use neat_ai_discovery::analyze_parallel_internal;
 use neat_ai_discovery::parquet_format::write_records_to_parquet;
 use neat_ai_discovery::types::DiscoverRecord;

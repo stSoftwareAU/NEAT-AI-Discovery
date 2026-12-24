@@ -11,6 +11,7 @@ use super::super::detection::{
     compound_degradation, correlated_error, hard_sample_cluster, output_conflict, skip_connection,
     topology, topology_cache::CreatureTopologyCache, topology_diversification,
 };
+use super::super::experiments::evidence_fusion::EvidenceFusionRun;
 use super::super::recommendation::{fan_in, multi_hop};
 use super::super::{cache, discovery_dispatch};
 
@@ -28,6 +29,7 @@ pub(crate) fn append_structural_specs(
     shared_cache: &Arc<cache::RecordCache>,
     topo: &Arc<CreatureTopologyCache>,
     deadline: Option<SystemTime>,
+    evidence_fusion: &Arc<EvidenceFusionRun>,
 ) {
     // Issue #344: Correlated error detection (custom: output count pre-check)
     discovery_spec!(modules, "correlated error detection", "correlated_error_detection",
@@ -186,11 +188,21 @@ pub(crate) fn append_structural_specs(
     );
 
     // Issue #908: Fan-in candidate generation (multiple inputs converging to one hidden neuron)
+    // Issue #2631: the run's evidence-fusion settings decide what each detected pair becomes.
     discovery_spec!(modules, "fan-in candidate generation", "fan_in_candidate_generation",
-        cache = shared_cache, creature = creature =>
-        records: cache.load_records_for_all_neurons(&creature),
-        detect: |records| fan_in::detect_fan_in_candidates(&creature, &records, &deadline),
-        convert: |detected| fan_in::fan_in_to_coordinated_candidates(&detected, &creature),
+        cache = shared_cache, creature = creature, fusion = evidence_fusion =>
+        custom: move || {
+            let records = cache.load_records_for_all_neurons(&creature);
+            let detected = fan_in::detect_fan_in_candidates(&creature, &records, &deadline);
+            let candidates = fusion.convert(&detected, &creature, &records, &deadline);
+            if detected.is_empty() {
+                return None;
+            }
+            Some(discovery_dispatch::DiscoveryDetectionResult {
+                detected_count: detected.len(),
+                candidates,
+            })
+        },
     );
 
     // Issue #642: Hard sample cluster detection (cross-network high-error observations)

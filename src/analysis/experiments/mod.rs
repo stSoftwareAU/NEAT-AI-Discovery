@@ -11,14 +11,19 @@
 //!
 //! - [`module_ranking`]: Thompson sampling in the module-history ranking
 //!   (Issue #2630).
+//! - [`evidence_fusion`]: evidence fusion as an alternative to the TANH fan-in
+//!   (Issue #2631).
 
+pub mod evidence_fusion;
 pub mod module_ranking;
 mod thompson;
 
 use crate::ffi_types::{AnalyzeAllInput, CoordinatedStructuralCandidateJson};
 use crate::{CoordinatedStructuralOpJson, CreatureJson};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
+use std::time::Duration;
 
 /// Run records returned as `experiments` on the analysis response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +31,8 @@ use std::io::{Read, Seek, SeekFrom};
 pub struct DiscoveryExperimentsJson {
     /// Module-history ranking (Issue #2630).
     pub module_ranking: module_ranking::ModuleRankingRecordJson,
+    /// Evidence fusion against the TANH fan-in (Issue #2631).
+    pub evidence_fusion: evidence_fusion::EvidenceFusionRecordJson,
 }
 
 /// Where a setting's value came from.
@@ -69,6 +76,63 @@ pub struct RunInputsJson {
     /// file could not be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corpus_id: Option<String>,
+}
+
+/// The limits the run worked within. Every arm gets the same ones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetJson {
+    pub max_synapse_candidates: Option<usize>,
+    pub analysis_deadline_ms: Option<u64>,
+}
+
+/// What every experiment in one run shares: its seed, inputs and budget.
+#[derive(Debug, Clone)]
+pub struct RunContext {
+    seed: u64,
+    seed_json: RunSeedJson,
+    inputs: RunInputsJson,
+    budget: BudgetJson,
+}
+
+impl RunContext {
+    /// Fix the seed and identify the inputs, once per run.
+    #[must_use]
+    pub fn new(input: &AnalyzeAllInput) -> Self {
+        let (seed, seed_json) = run_seed(input.random_seed);
+        Self {
+            seed,
+            seed_json,
+            inputs: run_inputs(input),
+            budget: BudgetJson {
+                max_synapse_candidates: input.max_synapse_candidates,
+                analysis_deadline_ms: input.analysis_deadline_ms,
+            },
+        }
+    }
+}
+
+/// A downstream verdict on one returned candidate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerifiedOutcome {
+    pub run_id: String,
+    pub candidate_id: String,
+    /// Whether full verification accepted the candidate.
+    pub improved: bool,
+    /// The measured gain, counted only when `improved`.
+    pub gain: f64,
+}
+
+/// The verdicts that belong to a run, by candidate ID. The first one wins.
+fn verdicts_for<'a>(
+    run_id: &str,
+    outcomes: &'a [VerifiedOutcome],
+) -> HashMap<&'a str, &'a VerifiedOutcome> {
+    let mut verdicts: HashMap<&str, &VerifiedOutcome> = HashMap::new();
+    for outcome in outcomes.iter().filter(|o| o.run_id == run_id) {
+        verdicts.entry(&outcome.candidate_id).or_insert(outcome);
+    }
+    verdicts
 }
 
 /// The seed for this run: the caller's `randomSeed`, or a fresh one.
@@ -184,6 +248,31 @@ pub fn candidate_id(candidate: &CoordinatedStructuralCandidateJson) -> String {
 fn append_provenance(candidate: &mut CoordinatedStructuralCandidateJson, note: &str) {
     let comment = candidate.comment.as_deref().unwrap_or("unknown");
     candidate.comment = Some(format!("{comment} | {note}"));
+}
+
+/// Read `(run ID, candidate ID)` out of the note that starts with `prefix`.
+///
+/// A candidate can carry one note per experiment, so every segment is searched.
+fn parse_note<'a>(comment: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+    let note = comment
+        .split(" | ")
+        .find_map(|segment| segment.strip_prefix(prefix))?;
+    let mut fields = note.split(' ');
+    let run = fields.next()?.strip_prefix("run=")?;
+    let candidate = fields.next()?.strip_prefix("candidate=")?;
+    Some((run, candidate))
+}
+
+fn whole_ms(elapsed: Duration) -> u64 {
+    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn source_of(explicit: bool) -> SettingSource {
+    if explicit {
+        SettingSource::Explicit
+    } else {
+        SettingSource::Drawn
+    }
 }
 
 /// 64-bit FNV-1a. Rust's own hasher is randomised between processes.

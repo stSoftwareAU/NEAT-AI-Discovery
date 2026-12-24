@@ -31,8 +31,8 @@ use neat_ai_discovery::analysis::discovery_dispatch::{
     DiscoveryDetectionResult, DiscoveryModuleDetectionEntry, DiscoveryModuleDetectionResults,
     merge_discovery_module_results_ranked,
 };
-use neat_ai_discovery::analysis::experiments::candidate_id;
 use neat_ai_discovery::analysis::experiments::module_ranking::ModuleRankingRun;
+use neat_ai_discovery::analysis::experiments::{RunContext, candidate_id};
 use neat_ai_discovery::analysis::module_weights::{ModuleOutcomeTracker, ModuleStats};
 use neat_ai_discovery::analysis::shared;
 use neat_ai_discovery::config::{ModuleRankingMode, ModuleRankingOverrides};
@@ -253,7 +253,8 @@ fn replay(arm: Arm, pair: u64, modules_differ: bool, in_turn: bool) -> Total {
         let mut merge_tracker = tracker.clone();
 
         let started = Instant::now();
-        let mut ranking = ModuleRankingRun::resolve(&input, arm.settings());
+        let mut ranking =
+            ModuleRankingRun::resolve(&RunContext::new(&input), &input, arm.settings());
         ranking.begin_ranking(&history);
         merge_discovery_module_results_ranked(
             &mut result,

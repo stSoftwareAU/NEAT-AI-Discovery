@@ -54,6 +54,7 @@ output format, and production success/failure rates.
     - [Multi-Hop Candidate Analysis](#multi-hop-candidate-analysis)
     - [Combo Successful](#combo-successful)
     - [Fan-in Candidates](#fan-in-candidates)
+      - [Evidence Fusion](#evidence-fusion)
     - [Cross-Detection Synthesis](#cross-detection-synthesis)
   - Range & Input Analysis
     - [Bounded Range Detection](#bounded-range-detection)
@@ -203,7 +204,7 @@ paper.
 | [Hard Sample Cluster](#hard-sample-cluster-detection) | `detection/hard_sample_cluster.rs` | #642 | `addNeuron`, `addSynapse` | 🟢 Active | Freund & Schapire 1997; Shrivastava et al. 2016; Lin et al. 2017 |
 | [Multi-Hop](#multi-hop-candidate-analysis) | `recommendation/multi_hop.rs` | #230 | `addNeuron`, `addSynapse` | 🟢 Active | Bach et al. 2015 (path credit assignment) |
 | [Combo Successful](#combo-successful) | `recommendation/epistatic/` | #415 | Multiple | 🟡 Fixed | Harik & Goldberg 1997; Thierens 2010 |
-| [Fan-in Candidates](#fan-in-candidates) | `recommendation/fan_in.rs` | #908 | `coordinatedStructural` (`addNeuron` + `addSynapse`) | 🟢 Active | Evci et al. 2022; Wu et al. 2020 |
+| [Fan-in Candidates](#fan-in-candidates) | `recommendation/fan_in.rs` | #908, #2631 | `coordinatedStructural` (`addNeuron` + `addSynapse`) | 🟢 Active — finds nothing on creatures that leave inputs out of `neurons` (#2635) | Evci et al. 2022; Wu et al. 2020 |
 | [Cross-Detection Synthesis](#cross-detection-synthesis) | `detection/cross_detection_synthesis.rs` | #963 | `coordinatedStructural` (multiple) | 🟢 Active | Thierens 2010 |
 
 ### 📐 Range & Input Analysis
@@ -2143,6 +2144,117 @@ input-B --+
 
 **Activation preference**: Non-linear activations (TANH, GELU) are preferred because
 IDENTITY would reduce the fan-in to a linear combination, missing interaction effects.
+
+#### Evidence Fusion
+
+**Source**: `src/analysis/experiments/evidence_fusion.rs` (Issue #2631)
+
+**Purpose**: Tests whether adding up two bounded inputs as evidence makes a
+better fan-in than a TANH of their weighted sum. Pair selection, target errors
+and correlation screening are the fan-in detector's own, and each detected pair
+still becomes at most one candidate.
+
+**The two arms**:
+
+| Mode | Candidate for a detected pair |
+|------|-------------------------------|
+| `fan-in` (control) | The TANH candidate above, unchanged. |
+| `evidence-fusion` | An approximate evidence-fusion neuron where it beats every TANH form on rows it was not fitted to, by the detector's own 1.05 ratio plus the cost of its extra neurons and synapses. Otherwise the control's candidate. |
+
+**The formula**: `y = tanh(b + w_a * atanh(x_a) + w_b * atanh(x_b))`, with each
+`x` clamped to `1e-6` inside `(-1, 1)`. Read a signed input as `x = 2p - 1` for a
+probability `p`, and `atanh(x)` is half the log-odds of `p`. Log-odds of
+independent sources add up, so:
+
+- It is Bayes' rule only when every source is calibrated, the sources are
+  independent given the answer, the weights are 1, and `b` is
+  `(1 - sources) * atanh(prior)`, with the prior on the same signed scale.
+- Recorded activations are not calibrated probabilities, and the weights here are
+  fitted to the target's error. The candidate is a heuristic with that shape,
+  not a posterior.
+- Two copies of one source count the same evidence twice and make the unit-weight
+  formula overconfident. Pairs whose evidence correlates above the redundancy
+  threshold therefore keep the control's candidate. That screen measures overall
+  correlation, which good sources of the same answer also have, so it errs
+  towards the control.
+- When `x = tanh(u)`, `atanh` only recovers `u`, and the formula is a TANH fan-in
+  on `u`. It adds nothing that a fan-in on the linear inputs would not.
+
+**What is returned**: no engine has an `atanh` activation, so the exact formula
+stays inside the experiment. The candidate approximates it with activations that
+NEAT-AI already has: `atanh(x) ~ c1 * x + c3 * x^3`, as one `Cube` neuron per
+input and one `TANH` neuron. The comparison runs those operations, not the
+formula. A candidate is rejected when its activation is more than 0.05 from the
+exact one on any row, or a weight is larger than discovery allows. A pair that
+only the exact formula improves is recorded as `exactOnly`.
+
+**Settings**: `NEAT_AI_DISCOVERY_FAN_IN_MODE`,
+`NEAT_AI_DISCOVERY_FAN_IN_EVIDENCE_SCALE` and
+`NEAT_AI_DISCOVERY_FAN_IN_REDUNDANCY`, all in
+[CONFIGURATION.md](CONFIGURATION.md). A setting left unset is drawn once per
+analysis from `randomSeed`, or from a seed that is drawn and recorded, on a
+random stream of its own.
+
+**Listed inputs are required**: the detector reads input neurons from
+`creature.neurons`. Creatures that give only the `input` count have none there,
+so it finds no pairs (Issue #2635). Such a run keeps the control and records the
+constraint `tooFewInputs`. This includes the creatures NEAT-AI sends today, so
+until that issue is fixed the experiment has no effect in production.
+
+**Run record**: `experiments.evidenceFusion` in the response holds the run ID,
+seed, settings and their source, inputs, budget and status. For every detected
+pair it holds the outcome, the row counts, the measured redundancy, the
+approximation error and the held-out share of error removed by the current
+candidate, a TANH fitted the same way, the exact formula and the returned form.
+`enabled`, `contributed` (a fused candidate was returned) and verified wins are
+kept apart as in [Module-History Ranking](#module-history-ranking), and
+`join_outcomes` matches verdicts the same way. Returned fan-in candidates carry
+the run ID, candidate ID, settings and whether they are fused after ` | ` at the
+end of their comment, unless the control was chosen explicitly.
+
+**Synthetic result**: `cargo bench --bench issue_2631_evidence_fusion` compares
+the arms over 300 paired runs per scenario, each with one candidate and one
+verification on 2,000 fresh rows. Gain is the share of the fresh squared error
+removed, and gain per hour charges one second per verification:
+
+| Scenario | Control gain | Fused at 0.5 / 0.75 / 0.9 | Gain at 0.5 / 0.75 / 0.9 | Gain per hour, control and 0.9 |
+|------|------|------|------|------|
+| Rare certainty | 15.7% | 0 / 284 / 300 of 300 | 15.7% / 87.1% / 94.1% | 566 and 3,387 |
+| Even evidence | 17.3% | 0 / 0 / 0 | 17.3% / 17.3% / 17.3% | 623 and 623 |
+| Plain weighted sum (negative control) | 17.4% | 0 / 0 / 0 | 17.4% / 17.4% / 17.4% | 625 and 625 |
+| Repeated source | 12.3% | 41 / 300 / 290 | 19.6% / 69.5% / 72.8% | 444 and 2,618 |
+| Noise (negative control) | none found | 0 / 0 / 0 | none found | 0 and 0 |
+
+The arms' gains are not the size of the evidence effect. The held-out shares at
+scale 0.9 separate the two causes:
+
+| Scenario | Current candidate | Fitted TANH | Exact formula | Returned form |
+|------|------|------|------|------|
+| Rare certainty | 15.8% | 85.1% | 94.3% | 94.0% |
+| Even evidence | 17.3% | 95.0% | 97.7% | 97.3% |
+| Plain weighted sum | 17.4% | 98.5% | 96.9% | 96.9% |
+| Repeated source | 12.3% | 61.8% | 75.2% | 74.2% |
+
+What it shows, on synthetic data only:
+
+- **Most of the gain is better fitting, not evidence.** The current candidate's
+  fixed output weight applies about a tenth of the correction it was fitted for.
+  A TANH fitted to the same pair recovers most of the difference (Issue #2636).
+- Evidence fusion itself adds 9 to 12 points where inputs are mostly unsure and
+  now and then nearly certain. With evenly spread evidence it adds 2, too little
+  to replace a TANH, and it loses on a plain weighted sum. Neither negative
+  control produced a fused candidate.
+- The approximation costs at most one point against the exact formula. In
+  "rare certainty" at scale 0.75, three of 300 runs gained from the exact formula
+  alone. That is no case for a new activation.
+- For a repeated source the fitted weights averaged two noisy copies and did not
+  overcount them, so fusing helped. The strictest threshold, 0.3, rejects all 300
+  of those pairs, and here that caution costs the whole gain.
+- Every run with a detected pair won in every arm, so wins do not separate the
+  arms. Every noise run was a zero-win run. Converting a pair takes about 0.35 ms
+  against 2 µs for the control.
+
+Production value is unknown until verified outcomes are joined to real runs.
 
 ---
 

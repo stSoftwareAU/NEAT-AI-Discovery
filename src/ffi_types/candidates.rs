@@ -115,6 +115,7 @@ pub struct SynapseWeightUpdateCandidateJson {
 
 /// A single atomic operation inside a coordinated (grouped) candidate.
 #[derive(Debug, Serialize, Clone)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CoordinatedStructuralOpJson {
     RemoveSynapse {

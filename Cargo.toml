@@ -99,6 +99,10 @@ name = "issue_2630_module_ranking"
 harness = false
 
 [[bench]]
+name = "issue_2631_evidence_fusion"
+harness = false
+
+[[bench]]
 name = "topology_scan"
 harness = false
 
