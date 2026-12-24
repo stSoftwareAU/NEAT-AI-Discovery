@@ -18,8 +18,9 @@ use crate::{AnalyzeAllInput, AnalyzeNeuronsInput, AnalyzeSynapsesInput};
 
 use super::cost_function_hint::CostFunctionHint;
 use super::diagnostics::{RejectionBreakdown, rejection_reasons};
-use super::experiments::DiscoveryExperimentsJson;
+use super::experiments::evidence_fusion::EvidenceFusionRun;
 use super::experiments::module_ranking::ModuleRankingRun;
+use super::experiments::{DiscoveryExperimentsJson, RunContext};
 use super::shared::{AnalyzeAllResult, AnalyzeNeuronsResult, AnalyzeSynapsesResult};
 use super::task_descriptor::TaskDescriptor;
 use super::{
@@ -377,24 +378,38 @@ fn resolve_wall_clock_deadline(
 /// CPU-bound work across both analyses while the shared GPU thread processes
 /// work from both submitters.
 ///
-/// # Experiments (Issue #2630)
+/// # Experiments (Issues #2630, #2631)
 ///
 /// The settings of each discovery experiment are fixed here, before any work
 /// starts, and the record of what they did is attached to every result. An
 /// invalid override fails the run instead of being ignored.
 #[tracing::instrument(skip_all, fields(focus_neurons = input.focus_neurons.len()))]
 pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
-    let mut module_ranking =
-        ModuleRankingRun::resolve(input, crate::config::module_ranking_overrides()?);
-    match run_analysis(input, &mut module_ranking) {
+    let ranking_overrides = crate::config::module_ranking_overrides()?;
+    let fusion_overrides = crate::config::evidence_fusion_overrides()?;
+    let context = RunContext::new(input);
+    let mut module_ranking = ModuleRankingRun::resolve(&context, input, ranking_overrides);
+    let evidence_fusion = Arc::new(EvidenceFusionRun::resolve(
+        &context,
+        input,
+        fusion_overrides,
+    ));
+    match run_analysis(input, &mut module_ranking, &evidence_fusion) {
         Ok(mut result) => {
+            // Fan-in notes go first, so the ranking's note stays last.
+            let evidence_fusion = evidence_fusion.finish(&mut result);
             let module_ranking = module_ranking.finish(&mut result);
             tracing::debug!(record = ?module_ranking, "Issue #2630: module-ranking run");
-            result.experiments = Some(DiscoveryExperimentsJson { module_ranking });
+            tracing::debug!(record = ?evidence_fusion, "Issue #2631: evidence-fusion run");
+            result.experiments = Some(DiscoveryExperimentsJson {
+                module_ranking,
+                evidence_fusion,
+            });
             Ok(result)
         }
         Err(error) => {
             tracing::warn!(record = ?module_ranking.fail(), "Issue #2630: module-ranking run failed");
+            tracing::warn!(record = ?evidence_fusion.fail(), "Issue #2631: evidence-fusion run failed");
             Err(error)
         }
     }
@@ -404,6 +419,7 @@ pub fn analyze_all(input: &AnalyzeAllInput) -> Result<AnalyzeAllResult> {
 fn run_analysis(
     input: &AnalyzeAllInput,
     module_ranking: &mut ModuleRankingRun,
+    evidence_fusion: &Arc<EvidenceFusionRun>,
 ) -> Result<AnalyzeAllResult> {
     // Issue #1047: Clear any stale cancellation flag from a previous run
     // so that a prior SIGTERM does not immediately abort this invocation.
@@ -1187,6 +1203,7 @@ fn run_analysis(
                             cost_hint,
                             task_descriptor,
                             &mode_decision,
+                            evidence_fusion,
                         )
                     }))
                     .unwrap_or_else(|panic_payload| {

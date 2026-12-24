@@ -35,8 +35,9 @@
 
 use super::thompson::sample_beta;
 use super::{
-    Fnv, RunInputsJson, RunSeedJson, SettingJson, SettingSource, append_provenance, candidate_id,
-    run_inputs, run_seed,
+    BudgetJson, Fnv, RunContext, RunInputsJson, RunSeedJson, SettingJson, SettingSource,
+    VerifiedOutcome, append_provenance, candidate_id, parse_note, source_of, verdicts_for,
+    whole_ms,
 };
 use crate::analysis::constants::MIN_BOOST_SAMPLES;
 use crate::analysis::module_weights::{CandidateProposers, ModuleOutcomeTracker, ModuleStats};
@@ -93,14 +94,6 @@ pub struct ModuleRankingRecordJson {
     pub cuts: Vec<CutJson>,
     /// The returned coordinated candidates, in order.
     pub shortlist: Vec<ShortlistEntryJson>,
-}
-
-/// The limits the run worked within. Both arms get the same ones.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BudgetJson {
-    pub max_synapse_candidates: Option<usize>,
-    pub analysis_deadline_ms: Option<u64>,
 }
 
 /// How the run ended.
@@ -186,17 +179,6 @@ pub struct ShortlistEntryJson {
     pub expected_gain: f32,
 }
 
-/// A downstream verdict on one returned candidate.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VerifiedOutcome {
-    pub run_id: String,
-    pub candidate_id: String,
-    /// Whether full verification accepted the candidate.
-    pub improved: bool,
-    /// The measured gain, counted only when `improved`.
-    pub gain: f64,
-}
-
 /// What verification said about a run's shortlist.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VerifiedSummary {
@@ -219,11 +201,7 @@ impl ModuleRankingRecordJson {
     /// repeats of the same candidate are ignored.
     #[must_use]
     pub fn join_outcomes(&self, outcomes: &[VerifiedOutcome]) -> VerifiedSummary {
-        let mut verdicts: HashMap<&str, &VerifiedOutcome> = HashMap::new();
-        for outcome in outcomes.iter().filter(|o| o.run_id == self.run_id) {
-            verdicts.entry(&outcome.candidate_id).or_insert(outcome);
-        }
-
+        let mut verdicts = verdicts_for(&self.run_id, outcomes);
         let mut summary = VerifiedSummary::default();
         let (mut evaluated, mut wins) = (0, 0);
         for entry in &self.shortlist {
@@ -259,11 +237,7 @@ impl ModuleRankingRecordJson {
 /// Read `(run ID, candidate ID)` back out of a returned candidate's comment.
 #[must_use]
 pub fn parse_provenance(comment: &str) -> Option<(&str, &str)> {
-    let note = comment.rsplit(" | ").next()?;
-    let mut fields = note.strip_prefix(PROVENANCE_PREFIX)?.split(' ');
-    let run = fields.next()?.strip_prefix("run=")?;
-    let candidate = fields.next()?.strip_prefix("candidate=")?;
-    Some((run, candidate))
+    parse_note(comment, PROVENANCE_PREFIX)
 }
 
 const PROVENANCE_PREFIX: &str = "module-ranking/1 ";
@@ -294,8 +268,12 @@ impl ModuleRankingRun {
     /// Both draws are always taken, so setting one option does not change what
     /// the same seed draws for the other.
     #[must_use]
-    pub fn resolve(input: &AnalyzeAllInput, overrides: ModuleRankingOverrides) -> Self {
-        let (seed, seed_json) = run_seed(input.random_seed);
+    pub fn resolve(
+        context: &RunContext,
+        input: &AnalyzeAllInput,
+        overrides: ModuleRankingOverrides,
+    ) -> Self {
+        let seed = context.seed;
         let mut rng = StdRng::seed_from_u64(derive_seed(seed, "settings", SEED_SALT));
         let drawn_mode = if rng.random_bool(0.5) {
             ModuleRankingMode::Thompson
@@ -345,21 +323,18 @@ impl ModuleRankingRun {
             },
         };
 
-        let inputs = run_inputs(input);
+        let inputs = context.inputs.clone();
         let record = ModuleRankingRecordJson {
             experiment: "module-ranking".to_string(),
             version: VERSION,
             run_id: run_id(seed, &mode, &mixing, &inputs),
-            seed: seed_json,
+            seed: context.seed_json.clone(),
             enabled: mixing.effective > 0.0,
             mode,
             mixing,
             constraint: constrained.then(|| "noUsableHistory".to_string()),
             inputs,
-            budget: BudgetJson {
-                max_synapse_candidates: input.max_synapse_candidates,
-                analysis_deadline_ms: input.analysis_deadline_ms,
-            },
+            budget: context.budget.clone(),
             elapsed_ms: 0,
             status: RunStatus::RankingNotReached,
             timed_out: false,
@@ -537,8 +512,7 @@ impl ModuleRankingRun {
     }
 
     fn close(mut self) -> ModuleRankingRecordJson {
-        self.record.elapsed_ms =
-            u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.record.elapsed_ms = whole_ms(self.started.elapsed());
         self.record
     }
 
@@ -638,14 +612,6 @@ impl ModuleRankingRun {
                 shortlisted: 0,
             },
         );
-    }
-}
-
-fn source_of(explicit: bool) -> SettingSource {
-    if explicit {
-        SettingSource::Explicit
-    } else {
-        SettingSource::Drawn
     }
 }
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::*;
 use crate::CoordinatedStructuralCandidateJson;
 use crate::analysis::discovery_mode::{DiscoveryMode, ModeDecision};
+use crate::analysis::experiments::RunContext;
 use crate::config::{ModuleRankingMode, ModuleRankingOverrides};
 use crate::types::DiscoverRecord;
 
@@ -76,6 +77,7 @@ fn bimodal_candidate(mut tracker: ModuleOutcomeTracker) -> CoordinatedStructural
         CostFunctionHint::Unknown,
         TaskDescriptor::neutral(),
         &decision,
+        &Arc::new(EvidenceFusionRun::control()),
     );
 
     let input = serde_json::from_value(serde_json::json!({
@@ -90,7 +92,7 @@ fn bimodal_candidate(mut tracker: ModuleOutcomeTracker) -> CoordinatedStructural
         mode: Some(ModuleRankingMode::Mean),
         mixing: None,
     };
-    let mut ranking = ModuleRankingRun::resolve(&input, control);
+    let mut ranking = ModuleRankingRun::resolve(&RunContext::new(&input), &input, control);
     ranking.begin_ranking(&tracker);
     let mut syn = shared::AnalyzeSynapsesResult {
         helpful_synapses: Vec::new(),

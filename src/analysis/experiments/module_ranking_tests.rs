@@ -30,6 +30,10 @@ fn input(seed: Option<u64>, history: Option<ModuleOutcomeTracker>) -> AnalyzeAll
     .expect("a valid input")
 }
 
+fn resolve(input: &AnalyzeAllInput, overrides: ModuleRankingOverrides) -> ModuleRankingRun {
+    ModuleRankingRun::resolve(&RunContext::new(input), input, overrides)
+}
+
 fn overrides(mode: Option<ModuleRankingMode>, mixing: Option<f64>) -> ModuleRankingOverrides {
     ModuleRankingOverrides { mode, mixing }
 }
@@ -41,7 +45,7 @@ fn thompson(mixing: f64) -> ModuleRankingOverrides {
 /// A run that has taken its draws from `history`.
 fn started(seed: u64, history: History, settings: ModuleRankingOverrides) -> ModuleRankingRun {
     let tracker = tracker(history);
-    let mut run = ModuleRankingRun::resolve(&input(Some(seed), Some(tracker.clone())), settings);
+    let mut run = resolve(&input(Some(seed), Some(tracker.clone())), settings);
     run.begin_ranking(&tracker);
     run
 }
@@ -138,11 +142,10 @@ fn the_same_seed_replays_and_a_missing_seed_is_recorded() {
     let second = started(SEED, HISTORY, thompson(1.0));
     assert_eq!(first.record(), second.record());
 
-    let unseeded =
-        ModuleRankingRun::resolve(&input(None, Some(tracker(HISTORY))), overrides(None, None));
+    let unseeded = resolve(&input(None, Some(tracker(HISTORY))), overrides(None, None));
     let seed = &unseeded.record().seed;
     assert_eq!(seed.source, SettingSource::Drawn);
-    let replay = ModuleRankingRun::resolve(
+    let replay = resolve(
         &input(seed.value.parse().ok(), Some(tracker(HISTORY))),
         overrides(None, None),
     );
@@ -202,8 +205,7 @@ fn corrupt_counters_still_give_a_usable_sample() {
         json!({"attempts": 1, "successes": 0, "candidatesProduced": 0, "softFailures": 1e300});
     let corrupt: ModuleOutcomeTracker = serde_json::from_value(value).expect("deserialises");
 
-    let mut run =
-        ModuleRankingRun::resolve(&input(Some(SEED), Some(corrupt.clone())), thompson(1.0));
+    let mut run = resolve(&input(Some(SEED), Some(corrupt.clone())), thompson(1.0));
     run.begin_ranking(&corrupt);
     assert_eq!(run.record().modules["negative"].beta, 3.0);
     for module in ["overcounted", "negative", "huge"] {
@@ -217,7 +219,7 @@ fn corrupt_counters_still_give_a_usable_sample() {
 #[test]
 fn without_history_the_run_is_a_recorded_control() {
     for history in [None, Some(ModuleOutcomeTracker::new())] {
-        let run = ModuleRankingRun::resolve(&input(Some(SEED), history), thompson(1.0));
+        let run = resolve(&input(Some(SEED), history), thompson(1.0));
         let record = run.record();
         assert!(!record.enabled);
         assert_eq!(record.mode.requested, "thompson");
@@ -230,7 +232,7 @@ fn without_history_the_run_is_a_recorded_control() {
     // Candidates that were only ever filtered out are not verified evidence.
     let mut filtered_only = ModuleOutcomeTracker::new();
     filtered_only.record_soft_failures("m", 30, 0.5);
-    let run = ModuleRankingRun::resolve(&input(Some(SEED), Some(filtered_only)), thompson(1.0));
+    let run = resolve(&input(Some(SEED), Some(filtered_only)), thompson(1.0));
     assert!(!run.enabled());
 }
 

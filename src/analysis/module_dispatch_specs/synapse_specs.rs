@@ -270,6 +270,7 @@ mod tests {
             crate::analysis::cost_function_hint::CostFunctionHint::Unknown,
             crate::analysis::task_descriptor::TaskDescriptor::neutral(),
             deadline,
+            &Arc::new(crate::analysis::experiments::evidence_fusion::EvidenceFusionRun::control()),
         )
         .into_iter()
         .find(|s| s.module_name == "symmetric cancellation detection")

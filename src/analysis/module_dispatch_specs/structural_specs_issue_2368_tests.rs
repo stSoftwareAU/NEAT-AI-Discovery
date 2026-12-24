@@ -17,6 +17,7 @@ use super::append_structural_specs;
 use crate::analysis::cache::RecordCache;
 use crate::analysis::detection::topology_cache::CreatureTopologyCache;
 use crate::analysis::discovery_dispatch::DiscoveryModuleSpec;
+use crate::analysis::experiments::evidence_fusion::EvidenceFusionRun;
 use crate::types::DiscoverRecord;
 use crate::{CreatureJson, NeuronJson, SynapseJson};
 
@@ -117,6 +118,7 @@ fn run_skip_connection_spec(
         &shared_cache,
         &topo,
         deadline,
+        &Arc::new(EvidenceFusionRun::control()),
     );
 
     let spec = modules
