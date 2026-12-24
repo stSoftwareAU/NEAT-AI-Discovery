@@ -206,6 +206,7 @@ fn create_analysis_output(candidate_count: usize) -> AnalyzeParallelOutput {
         memory_pressure_cancelled: None,
         environmentally_disabled: None,
         zero_candidate_summary: None,
+        experiments: None,
         error: None,
         error_kind: None,
         retryable: None,

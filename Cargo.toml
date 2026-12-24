@@ -95,6 +95,10 @@ name = "issue_2616_redundant_path_memory"
 harness = false
 
 [[bench]]
+name = "issue_2630_module_ranking"
+harness = false
+
+[[bench]]
 name = "topology_scan"
 harness = false
 

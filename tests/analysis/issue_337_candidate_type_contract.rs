@@ -327,6 +327,7 @@ fn analyze_parallel_output_contains_all_candidate_fields() {
         memory_pressure_cancelled: None,
         environmentally_disabled: None,
         zero_candidate_summary: None,
+        experiments: None,
         error: None,
         error_kind: None,
         retryable: None,

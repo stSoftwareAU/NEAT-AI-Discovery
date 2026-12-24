@@ -42,6 +42,7 @@ use super::diagnostics::rejection_reasons::{
     REJECTION_MODULE_GATED_LOW_SUCCESS, REJECTION_MODULE_PANICKED,
     REJECTION_MODULE_SKIPPED_QUALITY_SATISFIED, REJECTION_MODULE_TIERED_OUT,
 };
+use super::experiments::module_ranking::ModuleRankingRun;
 use super::module_weights::{DiscoveryModuleStatsJson, ModuleOutcomeTracker};
 use super::shared;
 use super::utils;
@@ -838,11 +839,39 @@ pub fn merge_discovery_module_results(
     diversify: bool,
     tracker: &mut ModuleOutcomeTracker,
 ) {
+    merge_discovery_module_results_ranked(
+        syn,
+        detection_results,
+        max_synapse_candidates,
+        diversify,
+        tracker,
+        None,
+    );
+}
+
+/// [`merge_discovery_module_results`] with the module-ranking experiment
+/// choosing which candidates the limit keeps (Issue #2630).
+///
+/// Every other step is the same, and a `None` or control `ranking` gives the
+/// same result as the plain merge.
+pub fn merge_discovery_module_results_ranked(
+    syn: &mut shared::AnalyzeSynapsesResult,
+    detection_results: DiscoveryModuleDetectionResults,
+    max_synapse_candidates: Option<usize>,
+    diversify: bool,
+    tracker: &mut ModuleOutcomeTracker,
+    mut ranking: Option<&mut ModuleRankingRun>,
+) {
     let mut quality_skip_active = false;
     let mut modules_skipped_by_quality: usize = 0;
 
     for entry in detection_results.entries {
         let candidates_produced = entry.result.as_ref().map_or(0, |r| r.candidates.len());
+        if let Some(run) = ranking.as_deref_mut()
+            && candidates_produced > 0
+        {
+            run.note_generated(&entry.module_name, candidates_produced);
+        }
 
         // Record per-module stats in metadata from historical tracker (Issue #792).
         let historical = tracker.stats(&entry.module_name);
@@ -997,11 +1026,16 @@ pub fn merge_discovery_module_results(
                     );
                 }
 
-                super::merge_coordinated_structural_replacements(
+                let ranking = ranking.as_deref_mut().map(|run| {
+                    run.note_ranked(&entry.module_name, &result.candidates);
+                    (entry.module_name.as_str(), run)
+                });
+                super::candidate_aggregation::merge_coordinated_replacements_ranked(
                     syn,
                     result.candidates,
                     max_synapse_candidates,
                     diversify,
+                    ranking,
                 );
             }
         }

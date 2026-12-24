@@ -110,6 +110,11 @@ pub struct AnalyzeParallelOutput {
     /// sidecars or enabling verbose Rust logging.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zero_candidate_summary: Option<ZeroCandidateSummary>,
+    /// Settings and results of this run's discovery experiments (Issue #2630).
+    ///
+    /// Present on every pass that returned a result, including control runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub experiments: Option<analysis::experiments::DiscoveryExperimentsJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Structured error classification for retry decisions (Issue #651).
@@ -153,6 +158,7 @@ impl AnalyzeParallelOutput {
             memory_pressure_cancelled: None,
             environmentally_disabled: None,
             zero_candidate_summary: None,
+            experiments: None,
             error: Some(message),
             error_kind,
             retryable,

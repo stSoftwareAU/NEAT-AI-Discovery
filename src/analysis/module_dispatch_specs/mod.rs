@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use super::cost_function_hint::CostFunctionHint;
 use super::detection::topology_cache::CreatureTopologyCache;
+use super::experiments::module_ranking::ModuleRankingRun;
 use super::task_descriptor::TaskDescriptor;
 use super::{
     cache, candidate_clustering, candidate_diversity, discovery_dispatch, ensemble_scoring,
@@ -394,7 +395,14 @@ pub(crate) fn cluster_synapse_candidates(
 ///
 /// Penalises candidates that are structurally similar to higher-ranked candidates,
 /// promoting diverse mutation exploration over redundant clusters.
-pub(crate) fn apply_diversity_reranking(syn: &mut shared::AnalyzeSynapsesResult) {
+///
+/// When the module-ranking experiment samples, its weight replaces the module
+/// boost for the order only (Issue #2630). `tracker` is the one the boost used.
+pub(crate) fn apply_diversity_reranking(
+    syn: &mut shared::AnalyzeSynapsesResult,
+    tracker: &ModuleOutcomeTracker,
+    ranking: &mut ModuleRankingRun,
+) {
     use crate::observability::PhaseTimer;
 
     if syn.coordinated_structural_candidates.len() <= 1 {
@@ -411,10 +419,18 @@ pub(crate) fn apply_diversity_reranking(syn: &mut shared::AnalyzeSynapsesResult)
         .collect();
 
     let config = candidate_diversity::DiversityConfig::default();
-    syn.coordinated_structural_candidates = candidate_diversity::rerank_with_diversity(
-        std::mem::take(&mut syn.coordinated_structural_candidates),
-        &config,
-    );
+    let boosted = std::mem::take(&mut syn.coordinated_structural_candidates);
+    syn.coordinated_structural_candidates = if ranking.enabled() {
+        let control = candidate_diversity::rerank_with_diversity(boosted.clone(), &config);
+        ranking.note_control_order(&control);
+        candidate_diversity::rerank_with_diversity_by(boosted, &config, |candidate| {
+            #[allow(clippy::cast_possible_truncation)] // A factor within [0.25, 4].
+            let factor = ranking.rerank_factor(candidate, tracker) as f32;
+            candidate.expected_creature_score_gain * factor
+        })
+    } else {
+        candidate_diversity::rerank_with_diversity(boosted, &config)
+    };
 
     if utils::verbose_enabled() {
         let after_order: Vec<f32> = syn

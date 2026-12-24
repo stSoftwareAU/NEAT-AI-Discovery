@@ -85,18 +85,25 @@ pub fn compute_structural_similarity(
 ///
 /// All candidates are preserved (none are removed), but their order may change.
 pub fn rerank_with_diversity(
+    candidates: Vec<CoordinatedStructuralCandidateJson>,
+    config: &DiversityConfig,
+) -> Vec<CoordinatedStructuralCandidateJson> {
+    rerank_with_diversity_by(candidates, config, |c| c.expected_creature_score_gain)
+}
+
+/// [`rerank_with_diversity`] by a given ranking priority instead of the reported
+/// gain (Issue #2630). The gains themselves are not changed.
+pub(crate) fn rerank_with_diversity_by(
     mut candidates: Vec<CoordinatedStructuralCandidateJson>,
     config: &DiversityConfig,
+    priority: impl Fn(&CoordinatedStructuralCandidateJson) -> f32,
 ) -> Vec<CoordinatedStructuralCandidateJson> {
     if candidates.len() <= 1 || config.penalty_strength <= 0.0 {
         return candidates;
     }
 
     // Sort by original score (best first)
-    candidates.sort_by(|a, b| {
-        b.expected_creature_score_gain
-            .total_cmp(&a.expected_creature_score_gain)
-    });
+    candidates.sort_by(|a, b| priority(b).total_cmp(&priority(a)));
 
     // Compute effective scores with diversity penalty.
     // For each candidate, find max similarity to any higher-ranked candidate.
@@ -104,7 +111,7 @@ pub fn rerank_with_diversity(
     let mut effective_scores: Vec<f32> = Vec::with_capacity(n);
 
     // First candidate always keeps its original score
-    effective_scores.push(candidates[0].expected_creature_score_gain);
+    effective_scores.push(priority(&candidates[0]));
 
     for i in 1..n {
         let mut max_similarity: f32 = 0.0;
@@ -113,7 +120,7 @@ pub fn rerank_with_diversity(
             max_similarity = max_similarity.max(sim);
         }
 
-        let original_score = candidates[i].expected_creature_score_gain;
+        let original_score = priority(&candidates[i]);
         let penalty = config.penalty_strength * max_similarity;
         let effective = original_score * (1.0 - penalty);
         effective_scores.push(effective);
