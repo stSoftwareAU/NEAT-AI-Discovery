@@ -266,7 +266,11 @@ fn test_bounded_range_coordinated_candidate_conversion() {
         estimated_improvement: 0.01,
     }];
 
-    let creature = make_creature(vec![hidden("input-obs", "TANH")], vec![]);
+    // Issue #2640: the gate feeds what the source feeds, so the source needs a downstream synapse.
+    let creature = make_creature(
+        vec![hidden("input-obs", "TANH"), output("output-1", "IDENTITY")],
+        vec![synapse("input-obs", "output-1", 0.5)],
+    );
     let coordinated = bounded_range_to_coordinated_candidates(&candidates, &creature);
 
     assert!(

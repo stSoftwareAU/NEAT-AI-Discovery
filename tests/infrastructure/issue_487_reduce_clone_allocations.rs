@@ -328,7 +328,13 @@ fn bounded_range_detection_preserves_correctness() {
                 bias: 0.0,
             },
         ],
-        synapses: Vec::new(),
+        // Issue #2640: the gate feeds what the source feeds, so the source needs a downstream synapse.
+        synapses: vec![SynapseJson {
+            from_uuid: "hidden-0".to_string(),
+            to_uuid: "output-0".to_string(),
+            weight: 0.5,
+            synapse_type: None,
+        }],
         input: 1,
         output: 1,
     };
@@ -379,9 +385,10 @@ fn bounded_range_detection_preserves_correctness() {
 
     for cc in &coordinated {
         assert!(cc.expected_creature_score_gain > 0.0);
+        // Issue #2640: AddNeuron, source -> gate, and one gate -> target per target.
         assert!(
-            cc.operations.len() == 2,
-            "Should have AddNeuron + AddSynapse"
+            cc.operations.len() == 3,
+            "Should have AddNeuron + AddSynapse in + AddSynapse out"
         );
     }
 }

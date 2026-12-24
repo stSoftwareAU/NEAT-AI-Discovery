@@ -471,7 +471,10 @@ distinct modes, and recommends splitting the neuron.
 2. Identify local maxima (modes) in the histogram.
 3. If two or more modes are sufficiently separated relative to their widths,
    flag the neuron as bimodal.
-4. Propose an `addNeuron` candidate to split the neuron's two regimes.
+4. Propose an `addNeuron` + `addSynapse` candidate to split the neuron's two
+   regimes. The split neuron reads the original's incoming synapses at their own
+   weights (at most the 15 strongest) and feeds each neuron the original feeds at
+   half the original weight.
 
 #### Restricted Range Detection (Issue #399)
 
@@ -755,9 +758,13 @@ which distort the neuron's effective operating range.
 **Algorithm**:
 1. Compute a histogram of activation values for each input/hidden neuron.
 2. Identify boundary clusters (values clustered at min or max).
-3. If a boundary cluster contains more than a threshold fraction of samples,
+3. If a boundary cluster contains more than a threshold fraction of samples
+   and the useful values spread over more than 0.02 (`SENTINEL_TOLERANCE`),
    flag as bounded range with sentinels.
-4. Propose an `addNeuron` gating structure to suppress sentinel values.
+4. Propose an `addNeuron` + `addSynapse` RELU gate to suppress sentinel values.
+   The gate reads the source and feeds each neuron the source feeds, at the
+   source's own weight. When the sentinel sits above the useful range, the gate
+   reads the source inverted.
 
 #### Sentinel Gating Detection (Issue #400)
 

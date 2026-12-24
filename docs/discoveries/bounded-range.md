@@ -52,7 +52,9 @@ flowchart TD
     E -->|Yes| F["📏 Measure gap between<br/>sentinel and nearest<br/>useful value"]
     F --> G{"gap exceeds minimum?"}
     G -->|No| Z
-    G -->|Yes| H["🚧 Sentinel confirmed!<br/>Bounded range candidate"]
+    G -->|Yes| SP{"useful values spread<br/>more than 0.02?"}
+    SP -->|No| Z
+    SP -->|Yes| H["🚧 Sentinel confirmed!<br/>Bounded range candidate"]
     style A fill:#e3f2fd,stroke:#1565c0,color:#000
     style B fill:#e3f2fd,stroke:#1565c0,color:#000
     style C fill:#e3f2fd,stroke:#1565c0,color:#000
@@ -60,9 +62,13 @@ flowchart TD
     style E fill:#fff3e0,stroke:#f57c00,color:#000
     style F fill:#e3f2fd,stroke:#1565c0,color:#000
     style G fill:#fff3e0,stroke:#f57c00,color:#000
+    style SP fill:#fff3e0,stroke:#f57c00,color:#000
     style H fill:#fce4ec,stroke:#c62828,color:#000
     style Z fill:#e8f5e9,stroke:#2e7d32,color:#000
 ```
+
+The spread check stops a two-valued signal (say 0 or 1) from being flagged.
+A gate centred on the one repeated value would output zero for every sample.
 
 ### 📊 Confidence Scoring
 
@@ -87,8 +93,9 @@ graph LR
         BIn["🔵 Input<br/>[−1, 0.5]<br/><i>sentinel mixed</i>"] --> BH1["🧠 H1"]
     end
     subgraph After["✅ After"]
-        AIn["🔵 Input<br/>[−1, 0.5]"] --> AGate["🚪 Gate<br/>ReLU<br/>bias = −centre"]
-        AGate -->|"suppresses sentinel!"| AH1["🧠 H1"]
+        AIn["🔵 Input<br/>[−1, 0.5]"] --> AH1["🧠 H1"]
+        AIn --> AGate["🚪 Gate<br/>ReLU<br/>bias = −centre"]
+        AGate -->|"0 for sentinel"| AH1
     end
     style BIn fill:#e74c3c,stroke:#333,color:#fff
     style BH1 fill:#9b59b6,stroke:#333,color:#fff
@@ -99,10 +106,20 @@ graph LR
 
 | Candidate | Operations | Detail |
 |-----------|-----------|--------|
-| **Add gating neuron** | `addNeuron` + `addSynapse` | ReLU gate with bias set to suppress the sentinel value |
+| **Add gating neuron** | `addNeuron` + `addSynapse` (source → gate) + `addSynapse` (gate → each neuron the source feeds) | ReLU gate, placed before the earliest neuron it feeds (`insertBeforeNeuronUuid`) so a forward-only creature accepts its synapses |
 
-The gate neuron's bias is set to `−useful_centre`, causing sentinel values
-to produce zero output while useful values pass through.
+The source's existing synapses stay, as they do for sentinel gating. Each
+gate → neuron synapse takes the source's own weight to that neuron. A source
+that feeds nothing gives no candidate.
+
+The gate's threshold is the centre of the useful range. With the source → gate
+weight at 1, the gate's bias is `−useful_centre`, so sentinel values below the
+useful range produce zero output while useful values pass through.
+
+When the sentinel sits above the useful range, the gate reads the source
+inverted: the source → gate weight is −1, the bias is +centre, and the gate's
+outgoing weights are negated. The gate is then zero on the sentinel on either
+side.
 
 ---
 
@@ -122,8 +139,9 @@ to produce zero output while useful values pass through.
 > | 0.5 (useful) | ReLU(0.5 − 0.5) = ReLU(0.0) | 0.0 (borderline) |
 > | 0.8 (useful) | ReLU(0.8 − 0.5) = ReLU(0.3) | **0.3** (passes through) ✅ |
 >
-> **Result:** Downstream neurons receive 0 for missing data
-> and proportional values for real data. 🎯
+> **Result:** Downstream neurons still receive the direct input signal.
+> The gate adds a signal that is 0 for missing data and proportional
+> values for real data. 🎯
 
 ---
 

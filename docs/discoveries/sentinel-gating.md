@@ -114,7 +114,9 @@ graph LR
 | **Add gating neuron** | `addNeuron` + `addSynapse` (input → gate) + `addSynapse` (gate → each target) | STEP gate that separates sentinel from useful data |
 
 The gate neuron's synapses to downstream targets preserve the original
-synapse weights.
+synapse weights. The gate is inserted before the earliest neuron it feeds
+(`insertBeforeNeuronUuid`), so a forward-only creature accepts its synapses
+into hidden neurons.
 
 ---
 
