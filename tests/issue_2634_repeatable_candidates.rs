@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Debug;
 
 /// One run on `threads` threads, as a first run in a fresh process would go,
-/// without the one field that is a time.
+/// without the fields that are times.
 fn run(fixture: &Fixture, request: &Value, threads: usize) -> Value {
     reset_global_tracker();
     let pool = rayon::ThreadPoolBuilder::new()
@@ -31,11 +31,17 @@ fn run(fixture: &Fixture, request: &Value, threads: usize) -> Value {
         .build()
         .expect("thread pool");
     let mut response = pool.install(|| fixture.analyse(request.clone()));
-    response["experiments"]["moduleRanking"]
-        .as_object_mut()
-        .expect("the run's ranking record")
-        .remove("elapsedMs")
-        .expect("an elapsed time");
+    for (experiment, time) in [
+        ("moduleRanking", "elapsedMs"),
+        ("evidenceFusion", "elapsedMs"),
+        ("evidenceFusion", "conversionUs"),
+    ] {
+        response["experiments"][experiment]
+            .as_object_mut()
+            .expect("the experiment's record")
+            .remove(time)
+            .expect("an elapsed time");
+    }
     response
 }
 
