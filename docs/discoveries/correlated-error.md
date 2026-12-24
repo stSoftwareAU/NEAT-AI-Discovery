@@ -162,7 +162,7 @@ flowchart LR
 | Candidate | Operation | Detail |
 |-----------|-----------|--------|
 | **Add shared neuron** | `addNeuron` (TANH) | Placed before the first output in the cluster |
-| **Connect inputs** | `addSynapse` (weight 0.5) | From each predictive input to the new neuron |
+| **Connect inputs** | `addSynapse` (weight 0.5) | From each predictive input (15 strongest at most) to the new neuron |
 | **Connect outputs** | `addSynapse` (weight 0.1) | From the new neuron to each correlated output |
 
 ---

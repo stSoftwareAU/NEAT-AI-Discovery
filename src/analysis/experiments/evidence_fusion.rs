@@ -53,8 +53,8 @@ use crate::analysis::constants::{MAX_INCOMING_WEIGHT, MIN_DISCOVERY_SAMPLE_COUNT
 use crate::analysis::detection::helpers::{existing_neuron_uuids, first_free_neuron_uuid};
 use crate::analysis::detection::stats::pearson_correlation;
 use crate::analysis::recommendation::fan_in::{
-    FanInCandidate, GAIN_SCALE, MIN_COMBINED_BENEFIT_RATIO, eligible_input_uuids,
-    fan_in_to_coordinated_candidates, target_impact,
+    FanInCandidate, GAIN_SCALE, MIN_COMBINED_BENEFIT_RATIO, fan_in_to_coordinated_candidates,
+    target_impact,
 };
 use crate::analysis::remove_neuron_net_gain::analysis_cost_of_growth;
 use crate::analysis::shared::AnalyzeAllResult;
@@ -390,14 +390,14 @@ impl EvidenceFusionRun {
         let drawn_scale = SCALE_OPTIONS[rng.random_range(0..SCALE_OPTIONS.len())];
         let drawn_redundancy = REDUNDANCY_OPTIONS[rng.random_range(0..REDUNDANCY_OPTIONS.len())];
 
-        let eligible_inputs = eligible_input_uuids(&input.creature).len();
+        let eligible_inputs = input.creature.input_uuids().len();
         let requested_mode = overrides.mode.unwrap_or(drawn_mode);
         let constrained = requested_mode == FanInMode::EvidenceFusion && eligible_inputs < 2;
         if constrained && overrides.mode.is_some() {
             tracing::warn!(
                 eligible_inputs,
-                "Issue #2631: evidence fusion was requested, but the fan-in detector needs at \
-                 least two input neurons listed in creature.neurons, so this run keeps the current fan-in"
+                "Issue #2631: evidence fusion was requested, but a fan-in joins two inputs and \
+                 the creature has fewer, so this run keeps the current fan-in"
             );
         }
         let enabled = requested_mode == FanInMode::EvidenceFusion && !constrained;

@@ -141,14 +141,6 @@ fn intern_uuid<'a>(
     })
 }
 
-/// Synthesised input neuron UUIDs, `input-0 .. input-{creature.input - 1}` (Issue #2523).
-///
-/// Production creatures give only the `input` count and do not list their input neurons in
-/// `neurons`. The names match `synapse/preparation.rs`.
-fn synthesised_input_uuids(creature: &CreatureJson) -> Vec<String> {
-    (0..creature.input).map(|i| format!("input-{i}")).collect()
-}
-
 /// Compute topological depth of each neuron from inputs using a Kahn topological pass.
 ///
 /// Input neurons have depth 0: the inputs synthesised from `creature.input` (Issue #2523)
@@ -165,12 +157,11 @@ fn compute_depths_from_inputs(creature: &CreatureJson, budget: &mut DepthBudget)
     let on_step = &mut *budget.on_step;
 
     // Owned synthesised input UUIDs; they must outlive `index`, which borrows them.
-    let synthesised_inputs = synthesised_input_uuids(creature);
+    let synthesised_inputs = creature.unlisted_input_uuids();
 
     // Densely index every node: neuron UUIDs first, then any synapse endpoint.
     let mut index: HashMap<&str, usize> = HashMap::new();
     let mut names: Vec<&str> = Vec::new();
-    // A set, so a synthesised input also listed in `neurons` seeds only once.
     let mut input_indices: HashSet<usize> = HashSet::new();
     for n in &creature.neurons {
         let i = intern_uuid(n.uuid.as_str(), &mut index, &mut names);
@@ -415,16 +406,11 @@ pub fn detect_skip_connection_candidates_observed(
     // Issue #2368: a depth-0 source always gives a larger gap than a depth-1 source for a
     // deep target (depth >= MIN_DEEP_DEPTH), so each target takes the first unconnected
     // depth-0 source, else the first unconnected depth-1 source.
-    // Issue #2523: synthesised inputs come first, then `neurons` in creature order. A
-    // synthesised uuid also listed in `neurons` is left to the listed loop, so it appears once.
-    let synthesised_inputs = synthesised_input_uuids(creature);
-    let listed_uuids: HashSet<&str> = creature.neurons.iter().map(|n| n.uuid.as_str()).collect();
+    // Issue #2523: inputs the creature does not list come first, then `neurons` in creature order.
+    let synthesised_inputs = creature.unlisted_input_uuids();
     let mut depth0: Vec<&str> = Vec::new();
     let mut depth1: Vec<&str> = Vec::new();
     for uuid in &synthesised_inputs {
-        if listed_uuids.contains(uuid.as_str()) {
-            continue;
-        }
         match depths.get(uuid.as_str()).copied().unwrap_or(0) {
             0 => depth0.push(uuid.as_str()),
             1 => depth1.push(uuid.as_str()),

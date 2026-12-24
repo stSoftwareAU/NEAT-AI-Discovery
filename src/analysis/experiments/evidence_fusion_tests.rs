@@ -318,11 +318,12 @@ fn a_missing_seed_is_drawn_and_recorded() {
     assert_eq!(replay.run_id, drawn.run_id);
 }
 
-/// Production creatures give only the input count, so the detector sees none.
+/// A fan-in joins two inputs, so one is not enough to fuse.
 #[test]
-fn a_creature_that_lists_no_inputs_is_reported_and_runs_the_control() {
+fn a_creature_with_one_input_is_reported_and_runs_the_control() {
     let mut creature = creature(&[]);
     creature.neurons.retain(|n| n.neuron_type != "input");
+    creature.input = 1;
     let input = input(Some(SEED), &creature);
     let run = EvidenceFusionRun::resolve(&RunContext::new(&input), &input, fusion(0.5, 0.8));
     let record = run.record();
@@ -330,7 +331,7 @@ fn a_creature_that_lists_no_inputs_is_reported_and_runs_the_control() {
     assert_eq!(record.mode.requested, "evidence-fusion");
     assert_eq!(record.mode.effective, "fan-in");
     assert_eq!(record.mode.source, SettingSource::Constrained);
-    assert_eq!(record.eligible_inputs, 0);
+    assert_eq!(record.eligible_inputs, 1);
 }
 
 // ── Conversion ─────────────────────────────────────────────────────────

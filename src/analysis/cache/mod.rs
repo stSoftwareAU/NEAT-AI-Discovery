@@ -490,7 +490,25 @@ impl RecordCache {
             .collect()
     }
 
-    /// Load records for every neuron in the creature (Issue #493).
+    /// Load records for the inputs `creature.neurons` does not list (Issue #2635).
+    ///
+    /// Inputs with no recorded samples are left out.
+    fn load_records_for_unlisted_inputs(
+        &self,
+        creature: &CreatureJson,
+    ) -> Vec<(String, SharedRecords)> {
+        creature
+            .unlisted_input_uuids()
+            .into_iter()
+            .filter_map(|uuid| {
+                let records = self.get(&uuid).ok().filter(|r| !r.is_empty())?;
+                Some((uuid, SharedRecords::new(records)))
+            })
+            .collect()
+    }
+
+    /// Load records for every neuron in the creature (Issue #493), including the
+    /// recorded inputs it does not list (Issue #2635).
     ///
     /// Extracts all neuron UUIDs from the creature and loads their records.
     /// Issue #1036: Inlined to avoid double-cloning (was: clone into `Vec<String>`,
@@ -500,20 +518,20 @@ impl RecordCache {
         &self,
         creature: &CreatureJson,
     ) -> Vec<(String, SharedRecords)> {
-        creature
-            .neurons
-            .iter()
-            .filter_map(|n| {
-                self.get(&n.uuid)
-                    .ok()
-                    .map(|r| (n.uuid.clone(), SharedRecords::new(r)))
-            })
-            .collect()
+        let mut records = self.load_records_for_unlisted_inputs(creature);
+        records.extend(creature.neurons.iter().filter_map(|n| {
+            self.get(&n.uuid)
+                .ok()
+                .map(|r| (n.uuid.clone(), SharedRecords::new(r)))
+        }));
+        records
     }
 
     /// Load records for neurons matching any of the given type names (Issue #493).
     ///
     /// Filters the creature's neurons by `neuron_type` then loads their records.
+    /// Asking for `"input"` also loads the recorded inputs the creature does not
+    /// list (Issue #2635).
     /// Common usage: `&["output"]`, `&["input"]`, `&["input", "output"]`,
     /// `&["input", "hidden"]`.
     /// Issue #1036: Inlined to avoid double-cloning (was: clone into `Vec<String>`,
@@ -524,16 +542,23 @@ impl RecordCache {
         creature: &CreatureJson,
         types: &[&str],
     ) -> Vec<(String, SharedRecords)> {
-        creature
-            .neurons
-            .iter()
-            .filter(|n| types.contains(&n.neuron_type.as_str()))
-            .filter_map(|n| {
-                self.get(&n.uuid)
-                    .ok()
-                    .map(|r| (n.uuid.clone(), SharedRecords::new(r)))
-            })
-            .collect()
+        let mut records = if types.contains(&"input") {
+            self.load_records_for_unlisted_inputs(creature)
+        } else {
+            Vec::new()
+        };
+        records.extend(
+            creature
+                .neurons
+                .iter()
+                .filter(|n| types.contains(&n.neuron_type.as_str()))
+                .filter_map(|n| {
+                    self.get(&n.uuid)
+                        .ok()
+                        .map(|r| (n.uuid.clone(), SharedRecords::new(r)))
+                }),
+        );
+        records
     }
 
     /// Load records for the unique set of synapse source neuron UUIDs (Issue #493).

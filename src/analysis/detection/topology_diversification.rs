@@ -102,19 +102,22 @@ fn input_reachable_hidden_depths(
         .enumerate()
         .map(|(index, neuron)| (neuron.uuid.as_str(), index))
         .collect();
+    // Inputs the creature does not list have no index (Issue #2635).
+    let unlisted_inputs: HashSet<String> = creature.unlisted_input_uuids().into_iter().collect();
     let mut reverse_adj = vec![Vec::new(); creature.neurons.len()];
+    let mut input_reachable = vec![false; creature.neurons.len()];
 
     for synapse in &creature.synapses {
-        let (Some(&from_index), Some(&to_index)) = (
-            index_by_uuid.get(synapse.from_uuid.as_str()),
-            index_by_uuid.get(synapse.to_uuid.as_str()),
-        ) else {
+        let Some(&to_index) = index_by_uuid.get(synapse.to_uuid.as_str()) else {
             continue;
         };
-        reverse_adj[to_index].push(from_index);
+        if let Some(&from_index) = index_by_uuid.get(synapse.from_uuid.as_str()) {
+            reverse_adj[to_index].push(from_index);
+        } else if unlisted_inputs.contains(&synapse.from_uuid) {
+            input_reachable[to_index] = true;
+        }
     }
 
-    let mut input_reachable = vec![false; creature.neurons.len()];
     let mut depths = vec![0; creature.neurons.len()];
 
     for (index, neuron) in creature.neurons.iter().enumerate() {
@@ -155,12 +158,7 @@ struct SynapseIndex<'a> {
 impl<'a> SynapseIndex<'a> {
     /// Build the index. `on_step` is called once per synapse.
     fn build(creature: &'a CreatureJson, on_step: &mut impl FnMut()) -> Self {
-        let input_set: HashSet<&str> = creature
-            .neurons
-            .iter()
-            .filter(|n| n.neuron_type == "input")
-            .map(|n| n.uuid.as_str())
-            .collect();
+        let input_set: HashSet<String> = creature.input_uuids().into_iter().collect();
 
         let mut direct_inputs: HashMap<&str, Vec<&str>> = HashMap::new();
         let mut reverse_adj: HashMap<&str, Vec<&str>> = HashMap::new();

@@ -208,4 +208,7 @@ pub use synapse::analyze_synapses_with_cache;
 pub use synapse::deterministic_coordinated_neuron_uuid;
 
 #[cfg(test)]
+mod input_scan_deadline_tests;
+
+#[cfg(test)]
 mod mod_tests;

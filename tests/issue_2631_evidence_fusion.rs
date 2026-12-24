@@ -70,19 +70,13 @@ fn set(key: &str, value: Option<&str>) {
     }
 }
 
-/// Three inputs, of which the first two carry the evidence. The detector reads
-/// inputs from `neurons`, so they are listed there.
+/// Three inputs, of which the first two carry the evidence. As in production,
+/// they are only counted and not listed in `neurons`.
 fn creature() -> Value {
-    let neuron = |uuid: &str, kind: &str| json!({"uuid": uuid, "type": kind, "squash": "IDENTITY", "bias": 0.0});
     json!({
         "input": 3,
         "output": 1,
-        "neurons": [
-            neuron("input-0", "input"),
-            neuron("input-1", "input"),
-            neuron("input-2", "input"),
-            neuron("output-0", "output"),
-        ],
+        "neurons": [{"uuid": "output-0", "type": "output", "squash": "IDENTITY", "bias": 0.0}],
         "synapses": [{"fromUUID": "input-2", "toUUID": "output-0", "weight": 0.2}],
     })
 }
@@ -324,17 +318,17 @@ fn both_experiments_can_run_and_are_logged_apart() {
     assert_eq!(id, same_id, "one candidate has one ID");
 }
 
-/// Production creatures list no inputs, which leaves the detector nothing.
+/// A fan-in joins two inputs, so a creature with one leaves nothing to fuse.
 #[test]
 #[serial]
-fn a_creature_that_lists_no_inputs_is_recorded_as_such() {
-    let Some(fixture) = Fixture::new("a_creature_that_lists_no_inputs_is_recorded_as_such") else {
+fn a_creature_with_one_input_is_recorded_as_such() {
+    let Some(fixture) = Fixture::new("a_creature_with_one_input_is_recorded_as_such") else {
         return;
     };
     let _settings = Settings::fusion();
     let mut creature = creature();
-    let neurons = creature["neurons"].as_array_mut().expect("neurons");
-    neurons.retain(|neuron| neuron["type"] != "input");
+    creature["input"] = json!(1);
+    creature["synapses"] = json!([]);
     let record = record(&fixture.analyse(json!({"creature": creature})));
     assert_eq!(record.constraint.as_deref(), Some("tooFewInputs"));
     assert_eq!(record.mode.requested, "evidence-fusion");

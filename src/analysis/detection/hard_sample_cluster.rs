@@ -27,8 +27,11 @@ use std::collections::{HashMap, HashSet};
 use crate::types::DiscoverRecord;
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson, CreatureJson};
 
-use super::helpers::{build_record_map, existing_neuron_uuids, first_free_neuron_uuid};
+use super::helpers::{
+    MAX_NEW_NEURON_INPUTS, build_record_map, existing_neuron_uuids, first_free_neuron_uuid,
+};
 use crate::analysis::constants::MIN_DISCOVERY_SAMPLE_COUNT;
+use crate::analysis::utils::top_k::select_top_k_by;
 
 // =============================================================================
 // Constants
@@ -127,12 +130,7 @@ pub fn detect_hard_sample_clusters(
         .collect();
 
     // Identify input neuron UUIDs
-    let input_uuids: HashSet<&str> = creature
-        .neurons
-        .iter()
-        .filter(|n| n.neuron_type == "input")
-        .map(|n| n.uuid.as_str())
-        .collect();
+    let input_uuids = creature.input_uuids();
 
     // Build records lookup
     let records_map = build_record_map(neuron_records);
@@ -264,15 +262,15 @@ fn aggregate_obs_errors(
 
 /// Find input neurons whose mean activation differs most between hard and easy groups.
 fn find_dominant_inputs(
-    input_uuids: &HashSet<&str>,
+    input_uuids: &[String],
     records_map: &HashMap<&str, &[DiscoverRecord]>,
     hard_obs: &HashSet<u32>,
     easy_obs: &HashSet<u32>,
 ) -> Vec<String> {
     let mut scored_inputs: Vec<(String, f32)> = Vec::new();
 
-    for &input_uuid in input_uuids {
-        let Some(records) = records_map.get(input_uuid) else {
+    for input_uuid in input_uuids {
+        let Some(records) = records_map.get(input_uuid.as_str()) else {
             continue;
         };
 
@@ -300,12 +298,14 @@ fn find_dominant_inputs(
         let diff = (hard_mean - easy_mean).abs();
 
         if diff >= DOMINANT_INPUT_ACTIVATION_DIFF {
-            scored_inputs.push((input_uuid.to_string(), diff));
+            scored_inputs.push((input_uuid.clone(), diff));
         }
     }
 
-    // Sort by activation difference (largest first)
-    scored_inputs.sort_by(|a, b| b.1.total_cmp(&a.1));
+    // Keep the largest activation differences, largest first (Issue #2635)
+    let scored_inputs = select_top_k_by(scored_inputs, MAX_NEW_NEURON_INPUTS, |a, b| {
+        b.1.total_cmp(&a.1)
+    });
 
     scored_inputs.into_iter().map(|(uuid, _)| uuid).collect()
 }
@@ -349,6 +349,7 @@ pub fn hard_sample_clusters_to_coordinated_candidates(
         .iter()
         .find(|n| n.neuron_type == "output")
         .map(|n| n.uuid.clone());
+    let first_input_uuid = creature.input_uuids().into_iter().next();
 
     let output_uuids: Vec<&str> = creature
         .neurons
@@ -394,10 +395,10 @@ pub fn hard_sample_clusters_to_coordinated_candidates(
 
         // Fallback: if no dominant inputs, connect from first input
         if input_sources.is_empty()
-            && let Some(first_input) = creature.neurons.iter().find(|n| n.neuron_type == "input")
+            && let Some(first_input) = first_input_uuid.as_ref()
         {
             operations.push(CoordinatedStructuralOpJson::AddSynapse {
-                from_neuron_uuid: first_input.uuid.clone(),
+                from_neuron_uuid: first_input.clone(),
                 to_neuron_uuid: new_uuid.clone(),
                 weight: 0.5,
             });

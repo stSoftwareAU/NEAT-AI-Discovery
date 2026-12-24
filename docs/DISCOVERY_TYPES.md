@@ -204,7 +204,7 @@ paper.
 | [Hard Sample Cluster](#hard-sample-cluster-detection) | `detection/hard_sample_cluster.rs` | #642 | `addNeuron`, `addSynapse` | 🟢 Active | Freund & Schapire 1997; Shrivastava et al. 2016; Lin et al. 2017 |
 | [Multi-Hop](#multi-hop-candidate-analysis) | `recommendation/multi_hop.rs` | #230 | `addNeuron`, `addSynapse` | 🟢 Active | Bach et al. 2015 (path credit assignment) |
 | [Combo Successful](#combo-successful) | `recommendation/epistatic/` | #415 | Multiple | 🟡 Fixed | Harik & Goldberg 1997; Thierens 2010 |
-| [Fan-in Candidates](#fan-in-candidates) | `recommendation/fan_in.rs` | #908, #2631 | `coordinatedStructural` (`addNeuron` + `addSynapse`) | 🟢 Active — finds nothing on creatures that leave inputs out of `neurons` (#2635) | Evci et al. 2022; Wu et al. 2020 |
+| [Fan-in Candidates](#fan-in-candidates) | `recommendation/fan_in.rs` | #908, #2631 | `coordinatedStructural` (`addNeuron` + `addSynapse`) | 🟢 Active | Evci et al. 2022; Wu et al. 2020 |
 | [Cross-Detection Synthesis](#cross-detection-synthesis) | `detection/cross_detection_synthesis.rs` | #963 | `coordinatedStructural` (multiple) | 🟢 Active | Thierens 2010 |
 
 ### 📐 Range & Input Analysis
@@ -247,6 +247,11 @@ survive the shortlist limit.
 ---
 
 ## 📖 Detailed Descriptions
+
+**Input neurons** (Issue #2635): every type below that works on input neurons
+takes them from the creature's `input` count (`input-0` to
+`input-{input - 1}`). Production creatures do not list them in `neurons`; an
+input neuron that is listed is used once.
 
 ### Saturated Neuron Detection
 
@@ -1153,7 +1158,8 @@ treating each output independently.
 3. **Identify shared error samples**: Find samples where all neurons in a
    cluster err in the same direction.
 4. **Find predictive inputs**: Identify which input neuron activations predict
-   the shared error pattern.
+   the shared error pattern. The 15 strongest are connected to the new neuron
+   (`MAX_NEW_NEURON_INPUTS`).
 
 **Bounds** (Issue #2346): the n_outputs² correlation matrix is only built when
 eligible outputs (output neurons with at least 20 records, at least one
@@ -1577,7 +1583,8 @@ changes to improve performance on those patterns.
 2. **Clustered**: Multiple hard observations share similar input feature
    patterns.
 3. **Discriminative inputs**: Input neuron activations that distinguish hard
-   from easy observations can be identified.
+   from easy observations can be identified. The 15 strongest are connected to
+   the new neuron (`MAX_NEW_NEURON_INPUTS`).
 
 **Recommended actions**:
 
@@ -2195,11 +2202,8 @@ only the exact formula improves is recorded as `exactOnly`.
 analysis from `randomSeed`, or from a seed that is drawn and recorded, on a
 random stream of its own.
 
-**Listed inputs are required**: the detector reads input neurons from
-`creature.neurons`. Creatures that give only the `input` count have none there,
-so it finds no pairs (Issue #2635). Such a run keeps the control and records the
-constraint `tooFewInputs`. This includes the creatures NEAT-AI sends today, so
-until that issue is fixed the experiment has no effect in production.
+**Two inputs are required**: a creature with fewer keeps the control, and the run
+records the constraint `tooFewInputs`.
 
 **Run record**: `experiments.evidenceFusion` in the response holds the run ID,
 seed, settings and their source, inputs, budget and status. For every detected

@@ -186,6 +186,38 @@ pub struct CreatureJson {
     pub output: usize,
 }
 
+impl CreatureJson {
+    /// UUIDs `input-0 .. input-{input - 1}` that `neurons` does not list (Issue #2635).
+    ///
+    /// Production creatures list no input neurons, so this is normally every input.
+    #[must_use]
+    pub fn unlisted_input_uuids(&self) -> Vec<String> {
+        let listed: std::collections::HashSet<&str> =
+            self.neurons.iter().map(|n| n.uuid.as_str()).collect();
+        (0..self.input)
+            .map(|i| format!("input-{i}"))
+            .filter(|uuid| !listed.contains(uuid.as_str()))
+            .collect()
+    }
+
+    /// Every input neuron UUID, each once: the unlisted ones in index order, then any
+    /// neuron listed with type `input` in creature order (Issue #2635).
+    ///
+    /// Use this instead of filtering `neurons` by type, which finds no inputs on a
+    /// production creature.
+    #[must_use]
+    pub fn input_uuids(&self) -> Vec<String> {
+        let mut uuids = self.unlisted_input_uuids();
+        uuids.extend(
+            self.neurons
+                .iter()
+                .filter(|n| n.neuron_type == "input")
+                .map(|n| n.uuid.clone()),
+        );
+        uuids
+    }
+}
+
 /// JSON representation of a single neuron on the FFI boundary — identity,
 /// type, activation function (squash), and bias.
 #[derive(Debug, Serialize, Deserialize, Clone)]
