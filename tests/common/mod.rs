@@ -3,7 +3,8 @@
 //! This module provides common helpers to eliminate boilerplate across test files:
 //! - **GPU skip macro** — `skip_without_gpu!()` for tests requiring GPU access
 //! - **Fixture builders** — `neuron()`, `hidden()`, `output()`, `synapse()`, `make_creature()`
-//! - **Record helpers** — `record()` for creating `DiscoverRecord` instances
+//! - **Record helpers** — `record()` for creating `DiscoverRecord` instances,
+//!   `as_recorded()` for splitting samples the way the recorder writes them
 //! - **runlib sandbox primitives** — [`runlib_support`], shared by the
 //!   `scripts/runlib.sh` tests (Issue #2072)
 //! - **ledger-doc helpers** — [`ledger`], generic Markdown ledger helpers
@@ -270,6 +271,38 @@ pub fn record(
         activation,
         errors: vec![0.01],
     }
+}
+
+/// Split samples that carry the output's error into what the recorder writes:
+/// the input with no errors, and the output with those errors at the same
+/// `obs_index` (Issue #2637).
+#[allow(dead_code)]
+pub fn as_recorded(
+    input_uuid: &str,
+    output_uuid: &str,
+    samples: Vec<DiscoverRecord>,
+) -> Vec<(String, Vec<DiscoverRecord>)> {
+    let outputs = samples
+        .iter()
+        .map(|s| DiscoverRecord {
+            obs_index: s.obs_index,
+            neuron_uuid: output_uuid.to_string(),
+            value: None,
+            activation: 0.0,
+            errors: s.errors.clone(),
+        })
+        .collect();
+    let inputs = samples
+        .into_iter()
+        .map(|s| DiscoverRecord {
+            errors: Vec::new(),
+            ..s
+        })
+        .collect();
+    vec![
+        (input_uuid.to_string(), inputs),
+        (output_uuid.to_string(), outputs),
+    ]
 }
 
 // ---------------------------------------------------------------------------

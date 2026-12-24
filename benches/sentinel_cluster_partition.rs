@@ -40,10 +40,11 @@ fn bench_assess_sentinel_cluster(c: &mut Criterion) {
 
     for &n in &[4_000usize, 16_000, 64_000] {
         let (acts, errs) = fixture(n);
+        let rows: Vec<&[f32]> = errs.chunks(1).collect();
         group.bench_with_input(BenchmarkId::new("partition", n), &n, |b, _| {
             b.iter(|| {
                 let result =
-                    assess_sentinel_cluster(black_box(&acts), black_box(&errs), black_box(-1.0));
+                    assess_sentinel_cluster(black_box(&acts), black_box(&rows), black_box(-1.0));
                 assert!(result.is_some(), "fixture must be accepted");
                 black_box(result)
             });

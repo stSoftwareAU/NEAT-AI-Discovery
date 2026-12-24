@@ -1231,15 +1231,19 @@ mod tests {
             .collect()
     }
 
-    /// Issue #2479: 40 records for an observation with half its samples at the
-    /// sentinel `-1.0` (constant error, zero variance) and half in [0.5, 0.9]
-    /// with varying error, which the sentinel-cluster rule accepts.
+    /// Issue #2479: 40 records with half the samples at the sentinel `-1.0` and
+    /// half in [0.5, 0.9]. As the recorder writes them, only the output `o0`
+    /// carries errors: constant at the sentinel, varying elsewhere, which the
+    /// sentinel-cluster rule accepts.
     #[allow(clippy::cast_precision_loss)]
     fn sentinel_records(uuid: &str) -> Vec<DiscoverRecord> {
+        let errors = |error: f32| {
+            if uuid == "o0" { vec![error] } else { vec![] }
+        };
         (0..40u32)
             .map(|i| {
                 if i < 20 {
-                    DiscoverRecord::new(i, uuid.to_string(), Some(-1.0), -1.0, vec![0.1])
+                    DiscoverRecord::new(i, uuid.to_string(), Some(-1.0), -1.0, errors(0.1))
                 } else {
                     let activation = 0.5 + 0.4 * ((i - 20) as f32) / 19.0;
                     let error = if i % 2 == 0 { 0.0 } else { 0.5 };
@@ -1248,7 +1252,7 @@ mod tests {
                         uuid.to_string(),
                         Some(activation),
                         activation,
-                        vec![error],
+                        errors(error),
                     )
                 }
             })
@@ -1413,6 +1417,17 @@ mod tests {
     fn sentinel_gating_spec_threads_deadline_to_conversion() {
         assert_site_threads_deadline(
             "sentinel_value_gating",
+            &deadline_site_creature("TANH", "IDENTITY", 1),
+            sentinel_records,
+        );
+    }
+
+    /// Issue #2637: `observation_utilisation_detection` must load the outputs'
+    /// records too, and convert with its deadline.
+    #[test]
+    fn observation_utilisation_spec_threads_deadline_to_conversion() {
+        assert_site_threads_deadline(
+            "observation_utilisation_detection",
             &deadline_site_creature("TANH", "IDENTITY", 1),
             sentinel_records,
         );

@@ -63,7 +63,8 @@ pub struct UnderutilisedObservation {
 ///
 /// # Arguments
 /// * `creature` - The creature's network topology (identifies input neurons).
-/// * `neuron_records` - List of `(neuron_uuid, records)` tuples.
+/// * `neuron_records` - List of `(neuron_uuid, records)` tuples; needs the inputs'
+///   and the outputs' records.
 ///
 /// # Returns
 /// A list of `UnderutilisedObservation` for inputs with sentinel-dominated ranges,

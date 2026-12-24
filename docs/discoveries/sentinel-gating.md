@@ -8,8 +8,11 @@
 
 **Sentinel values** are special marker values in input data (typically −1, 0,
 or +1) that indicate "missing", "not applicable", or a boundary condition.
-When an input neuron's sentinel cluster has lower error variance than the
-useful data range, it confirms the sentinel carries no meaningful signal — the
+An input has no recorded error of its own, so its samples are judged by the
+output neurons' errors, matched on `obs_index` (Issue #2637). Every error
+variance below is the variance of the outputs' errors at those observations,
+summed over the outputs. When it is lower at an input's sentinel cluster than
+across the useful data range, the sentinel carries no meaningful signal — the
 network should learn to **gate it out** rather than treating it as real data.
 
 ```mermaid
@@ -42,17 +45,17 @@ graph TD
 
 ```mermaid
 flowchart TD
-    A["🔍 For each input neuron"] --> B["📊 Collect activation samples<br/><i>minimum 20</i>"]
+    A["🔍 For each input neuron"] --> B["📊 Match samples to output errors<br/><i>on obs_index, minimum 20</i>"]
     B --> C["🔎 For each sentinel<br/>candidate (−1, 0, +1)"]
     C --> D{"fraction ≥ 15%?"}
     D -->|No| Z["✅ No sentinel"]
     D -->|Yes| E["📏 Measure gap between<br/>sentinel and useful range"]
     E --> F{"gap sufficient?"}
     F -->|No| Z
-    F -->|Yes| G["📊 Error-correlation check"]
-    G --> H["📐 Compute error variance<br/>for sentinel samples"]
-    H --> I["📐 Compute error variance<br/>for useful-range samples"]
-    I --> J{"sentinel error var<br/>< useful error var?"}
+    F -->|Yes| G["📊 Output error check"]
+    G --> H["📐 Compute output error variance<br/>for sentinel samples"]
+    H --> I["📐 Compute output error variance<br/>for useful-range samples"]
+    I --> J{"sentinel variance<br/>< useful variance?"}
     J -->|No| Z2["❌ Sentinel carries signal"]
     J -->|Yes| K["🚪 Sentinel gating<br/>candidate confirmed!"]
     style A fill:#e3f2fd,stroke:#1565c0,color:#000
@@ -74,7 +77,7 @@ flowchart TD
 
 [Bounded range detection](bounded-range.md) works on both input and hidden
 neurons but does not verify error correlation. Sentinel gating is restricted
-to input neurons and adds the error-variance check, providing higher
+to input neurons and adds the output error variance check, providing higher
 confidence that the sentinel truly carries no signal.
 
 ---
@@ -124,7 +127,7 @@ synapse weights.
 > - 280 samples (28%) at value = 0.0 (sentinel for "off")
 > - 720 samples in range [0.2, 0.9] (useful data)
 >
-> | Cluster | Error Variance | Interpretation |
+> | Cluster | Output Error Variance | Interpretation |
 > |---------|---------------|----------------|
 > | Sentinel (0.0) | 0.003 | Low — no signal ❌ |
 > | Useful [0.2, 0.9] | 0.042 | Higher — real signal ✅ |

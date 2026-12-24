@@ -10,9 +10,10 @@
 //! An observation needs sentinel gating if:
 //! 1. **Sentinel cluster**: A significant fraction of samples cluster at a sentinel
 //!    value (e.g., -1, 0, +1), separated from the useful range by a gap.
-//! 2. **Error decorrelation**: The sentinel cluster has lower error variance than the
-//!    useful range, indicating the sentinel does not meaningfully influence the output.
-//! 3. **Sufficient samples**: At least 20 samples are available for reliable detection.
+//! 2. **Error decorrelation**: The outputs' errors vary less at the sentinel cluster's
+//!    observations than at the useful range's, indicating the sentinel does not
+//!    meaningfully influence the output (inputs carry no errors, Issue #2637).
+//! 3. **Sufficient samples**: At least 20 samples with a recorded output error.
 //! 4. **Input neurons only**: Only observations (input neurons) are considered.
 //!
 //! ## Proposed Gated Structure
@@ -47,7 +48,9 @@ use crate::analysis::constants::{
 };
 // Shared sentinel-cluster rule (Issue #2042)
 use crate::analysis::detection::helpers::{existing_neuron_uuids, first_free_neuron_uuid};
-use crate::analysis::detection::sentinel_cluster::assess_sentinel_cluster;
+use crate::analysis::detection::sentinel_cluster::{
+    align_with_output_errors, assess_sentinel_cluster, output_errors_by_observation,
+};
 use crate::analysis::utils::deadline_passed;
 
 /// Result of detecting a sentinel gating candidate on an observation.
@@ -71,13 +74,15 @@ pub struct SentinelGatingCandidate {
 
 /// Detect observations where sentinel values degrade performance.
 ///
-/// Uses error-correlation analysis: a sentinel cluster is only flagged when its
-/// error variance is lower than the useful range's error variance, indicating
-/// the sentinel does not carry meaningful information.
+/// Uses error-correlation analysis: a sentinel cluster is only flagged when the
+/// output error variance at its observations is lower than at the useful range's,
+/// indicating the sentinel does not carry meaningful information.
 ///
 /// # Arguments
 /// * `creature` - The creature's network topology.
 /// * `neuron_records` - List of `(neuron_uuid, records)` tuples with recorded data.
+///   Must include the output neurons' records (the source of the errors) as well
+///   as the inputs'.
 ///
 /// # Returns
 /// A list of `SentinelGatingCandidate` sorted by estimated improvement (highest first).
@@ -88,6 +93,7 @@ pub fn detect_sentinel_gating_candidates(
     // Only consider input neurons (observations)
     let input_uuids: HashSet<String> = creature.input_uuids().into_iter().collect();
 
+    let output_errors = output_errors_by_observation(creature, neuron_records);
     let mut candidates = Vec::with_capacity(neuron_records.len());
 
     for (uuid, records) in neuron_records {
@@ -96,11 +102,12 @@ pub fn detect_sentinel_gating_candidates(
             continue;
         }
 
-        if records.len() < MIN_SAMPLES {
+        let (activations, errors) = align_with_output_errors(records, &output_errors);
+        if activations.len() < MIN_SAMPLES {
             continue;
         }
 
-        if let Some(candidate) = analyse_observation_for_sentinel(uuid, records) {
+        if let Some(candidate) = analyse_observation_for_sentinel(uuid, &activations, &errors) {
             candidates.push(candidate);
         }
     }
@@ -114,19 +121,9 @@ pub fn detect_sentinel_gating_candidates(
 /// Analyse a single observation for sentinel gating using error correlation.
 fn analyse_observation_for_sentinel(
     uuid: &str,
-    records: &[DiscoverRecord],
+    activations: &[f32],
+    errors: &[&[f32]],
 ) -> Option<SentinelGatingCandidate> {
-    let activations: Vec<f32> = records.iter().map(|r| r.activation).collect();
-    let errors: Vec<f32> = records
-        .iter()
-        .map(|r| {
-            if r.errors.is_empty() {
-                0.0
-            } else {
-                r.errors[0]
-            }
-        })
-        .collect();
     let n = activations.len() as f32;
 
     let mut best: Option<SentinelGatingCandidate> = None;
@@ -135,7 +132,7 @@ fn analyse_observation_for_sentinel(
         // The accept/reject rule lives in one place (Issue #2042): density,
         // separation from the useful range, and lower error variance inside the
         // cluster. `None` means this value is not a sentinel.
-        let Some(cluster) = assess_sentinel_cluster(&activations, &errors, sentinel) else {
+        let Some(cluster) = assess_sentinel_cluster(activations, errors, sentinel) else {
             continue;
         };
 
@@ -158,7 +155,7 @@ fn analyse_observation_for_sentinel(
                 sentinel_fraction: cluster.sentinel_fraction,
                 useful_range_min: cluster.useful_min,
                 useful_range_max: cluster.useful_max,
-                sample_count: records.len(),
+                sample_count: activations.len(),
                 estimated_improvement: improvement,
             });
         }

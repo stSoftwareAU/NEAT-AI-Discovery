@@ -66,7 +66,7 @@ pub(crate) fn append_scoring_specs(
     // Issue #400: Sentinel value gating
     discovery_spec!(modules, "sentinel value gating", "sentinel_value_gating",
         cache = shared_cache, creature = creature =>
-        records: cache.load_records_for_neuron_types(&creature, &["input"]),
+        records: cache.load_records_for_neuron_types(&creature, &["input", "output"]),
         guard_records,
         detect: |records| sentinel_gating::detect_sentinel_gating_candidates(&creature, &records),
         convert: |detected| sentinel_gating::sentinel_gating_to_coordinated_candidates_with_deadline(&detected, &creature, &deadline),
@@ -75,7 +75,7 @@ pub(crate) fn append_scoring_specs(
     // Issue #543: Observation utilisation detection
     discovery_spec!(modules, "observation utilisation detection", "observation_utilisation_detection",
         cache = shared_cache, creature = creature =>
-        records: cache.load_records_for_neuron_types(&creature, &["input"]),
+        records: cache.load_records_for_neuron_types(&creature, &["input", "output"]),
         guard_records,
         detect: |records| observation_utilisation::detect_underutilised_observations(&creature, &records),
         convert: |detected| {
