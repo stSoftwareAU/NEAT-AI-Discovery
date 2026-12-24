@@ -123,6 +123,19 @@ detection behaviour are unchanged.
 
 ### Fixed
 
+#### Sentinel detectors judge an input by the outputs' errors (Issue #2637)
+
+Sentinel gating and observation range judged an input by the input's own
+recorded errors, but the recorder writes none for inputs. Each input sample is
+now matched on `obs_index` to the output neurons' recorded errors, and a
+cluster is accepted only when the output error variance, summed over the
+outputs, is lower at its observations than at the rest. At least 20 matched
+samples are needed, and an input with only two values is left alone, because it
+has no useful range beside the sentinel. Observation utilisation builds on observation range, so
+candidates from it and from sentinel gating can now appear on recorded data for
+the first time. The proposed STEP gate was inverted for a sentinel above the
+useful range, and is now 0 at the sentinel on either side.
+
 #### New neurons are connected to the network (Issue #2640)
 
 Several `addNeuron` candidates added a neuron the network never used: the

@@ -7,6 +7,7 @@
 //! These tests exercise real detection and conversion functions with test data.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
+use crate::common::as_recorded;
 use neat_ai_discovery::analysis::detection::observation_utilisation::{
     detect_underutilised_observations, observation_utilisation_to_coordinated_candidates,
 };
@@ -77,10 +78,11 @@ fn input_with_sentinel_cluster_detected() {
     }
     for i in 20..50 {
         let activation = 0.2 + (i as f32 - 20.0) / 50.0;
-        records.push(make_record("input-0", i, activation, 0.1));
+        let error = if i % 2 == 0 { 0.1 } else { 0.3 };
+        records.push(make_record("input-0", i, activation, error));
     }
 
-    let neuron_records = vec![("input-0".to_string(), records)];
+    let neuron_records = as_recorded("input-0", "output-0", records);
     let detected = detect_underutilised_observations(&creature, &neuron_records);
 
     assert!(
@@ -113,7 +115,7 @@ fn input_without_sentinels_not_detected() {
         .map(|i| make_record("input-0", i, i as f32 / 50.0, 0.1))
         .collect();
 
-    let neuron_records = vec![("input-0".to_string(), records)];
+    let neuron_records = as_recorded("input-0", "output-0", records);
     let detected = detect_underutilised_observations(&creature, &neuron_records);
 
     assert!(
@@ -134,7 +136,7 @@ fn too_few_samples_returns_empty() {
         .map(|i| make_record("input-0", i, -1.0, 0.01))
         .collect();
 
-    let neuron_records = vec![("input-0".to_string(), records)];
+    let neuron_records = as_recorded("input-0", "output-0", records);
     let detected = detect_underutilised_observations(&creature, &neuron_records);
 
     assert!(detected.is_empty(), "Too few samples should return empty");
@@ -160,12 +162,13 @@ fn hidden_neurons_ignored() {
             if i < 25 {
                 make_record("hidden-0", i, -1.0, 0.01)
             } else {
-                make_record("hidden-0", i, 0.5, 0.1)
+                let error = if i % 2 == 0 { 0.1 } else { 0.3 };
+                make_record("hidden-0", i, 0.5, error)
             }
         })
         .collect();
 
-    let neuron_records = vec![("hidden-0".to_string(), records)];
+    let neuron_records = as_recorded("hidden-0", "output-0", records);
     let detected = detect_underutilised_observations(&creature, &neuron_records);
 
     assert!(
@@ -218,25 +221,29 @@ fn multiple_underutilised_inputs_detected() {
             if i < 20 {
                 make_record("input-0", i, -1.0, 0.01)
             } else {
-                make_record("input-0", i, 0.2 + (i as f32 - 20.0) / 50.0, 0.1)
+                let error = if i % 2 == 0 { 0.1 } else { 0.3 };
+                make_record("input-0", i, 0.2 + (i as f32 - 20.0) / 50.0, error)
             }
         })
         .collect();
 
-    let records_1: Vec<DiscoverRecord> = (0..50)
+    let mut records_1: Vec<DiscoverRecord> = (0..50)
         .map(|i| {
             if i < 25 {
                 make_record("input-1", i, -1.0, 0.01)
             } else {
-                make_record("input-1", i, 0.3 + (i as f32 - 25.0) / 50.0, 0.1)
+                let error = if i % 2 == 0 { 0.1 } else { 0.3 };
+                make_record("input-1", i, 0.3 + (i as f32 - 25.0) / 50.0, error)
             }
         })
         .collect();
 
-    let neuron_records = vec![
-        ("input-0".to_string(), records_0),
-        ("input-1".to_string(), records_1),
-    ];
+    // Both inputs share output-0's errors.
+    let mut neuron_records = as_recorded("input-0", "output-0", records_0);
+    for r in &mut records_1 {
+        r.errors.clear();
+    }
+    neuron_records.push(("input-1".to_string(), records_1));
 
     let detected = detect_underutilised_observations(&creature, &neuron_records);
 

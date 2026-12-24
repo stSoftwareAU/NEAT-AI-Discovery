@@ -19,7 +19,7 @@
 //! 9. Depends on observation range detection for sentinel identification
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use crate::common::{make_creature, neuron, output, synapse};
+use crate::common::{as_recorded, make_creature, neuron, output, synapse};
 use neat_ai_discovery::CoordinatedStructuralOpJson;
 use neat_ai_discovery::analysis::detection::sentinel_gating::{
     detect_sentinel_gating_candidates, sentinel_gating_to_coordinated_candidates,
@@ -91,8 +91,10 @@ fn test_detects_sentinel_gating_candidate_at_minus_one() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let candidates =
-        detect_sentinel_gating_candidates(&creature, &[("input-obs".to_string(), records)]);
+    let candidates = detect_sentinel_gating_candidates(
+        &creature,
+        &as_recorded("input-obs", "output-1", records),
+    );
 
     assert_eq!(
         candidates.len(),
@@ -130,8 +132,10 @@ fn test_coordinated_candidate_has_required_operations() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let detected =
-        detect_sentinel_gating_candidates(&creature, &[("input-obs".to_string(), records)]);
+    let detected = detect_sentinel_gating_candidates(
+        &creature,
+        &as_recorded("input-obs", "output-1", records),
+    );
     let coordinated = sentinel_gating_to_coordinated_candidates(&detected, &creature);
 
     assert!(
@@ -186,8 +190,10 @@ fn test_gate_neuron_uses_gpu_compatible_squash() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let detected =
-        detect_sentinel_gating_candidates(&creature, &[("input-obs".to_string(), records)]);
+    let detected = detect_sentinel_gating_candidates(
+        &creature,
+        &as_recorded("input-obs", "output-1", records),
+    );
     let coordinated = sentinel_gating_to_coordinated_candidates(&detected, &creature);
 
     for candidate in &coordinated {
@@ -233,8 +239,10 @@ fn test_gate_connects_to_downstream_targets() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let detected =
-        detect_sentinel_gating_candidates(&creature, &[("input-obs".to_string(), records)]);
+    let detected = detect_sentinel_gating_candidates(
+        &creature,
+        &as_recorded("input-obs", "output-1", records),
+    );
     let coordinated = sentinel_gating_to_coordinated_candidates(&detected, &creature);
 
     assert!(!coordinated.is_empty());
@@ -299,8 +307,10 @@ fn test_no_detection_without_sentinel_cluster() {
         })
         .collect();
 
-    let candidates =
-        detect_sentinel_gating_candidates(&creature, &[("input-obs".to_string(), records)]);
+    let candidates = detect_sentinel_gating_candidates(
+        &creature,
+        &as_recorded("input-obs", "output-1", records),
+    );
 
     assert!(
         candidates.is_empty(),
@@ -325,8 +335,10 @@ fn test_no_detection_with_insufficient_samples() {
         .map(|i| record_with_error("input-obs", i, -1.0, 0.01))
         .collect();
 
-    let candidates =
-        detect_sentinel_gating_candidates(&creature, &[("input-obs".to_string(), records)]);
+    let candidates = detect_sentinel_gating_candidates(
+        &creature,
+        &as_recorded("input-obs", "output-1", records),
+    );
 
     assert!(
         candidates.is_empty(),
@@ -371,13 +383,14 @@ fn test_multiple_observations_produce_independent_candidates() {
         records_b.push(record_with_error("obs-b", i, val, 0.4 - val));
     }
 
-    let candidates = detect_sentinel_gating_candidates(
-        &creature,
-        &[
-            ("obs-a".to_string(), records_a),
-            ("obs-b".to_string(), records_b),
-        ],
-    );
+    // Both inputs share output-1, whose errors are obs-a's.
+    let mut recorded = as_recorded("obs-a", "output-1", records_a);
+    for r in &mut records_b {
+        r.errors.clear();
+    }
+    recorded.push(("obs-b".to_string(), records_b));
+
+    let candidates = detect_sentinel_gating_candidates(&creature, &recorded);
 
     assert_eq!(
         candidates.len(),
@@ -414,8 +427,10 @@ fn test_detects_sentinel_at_zero() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let candidates =
-        detect_sentinel_gating_candidates(&creature, &[("input-obs".to_string(), records)]);
+    let candidates = detect_sentinel_gating_candidates(
+        &creature,
+        &as_recorded("input-obs", "output-1", records),
+    );
 
     assert_eq!(candidates.len(), 1, "Should detect sentinel at 0");
     assert!(
@@ -484,8 +499,10 @@ fn test_uses_error_correlation_for_detection() {
         records.push(record_with_error("input-obs", i, useful_val, error));
     }
 
-    let candidates =
-        detect_sentinel_gating_candidates(&creature, &[("input-obs".to_string(), records)]);
+    let candidates = detect_sentinel_gating_candidates(
+        &creature,
+        &as_recorded("input-obs", "output-1", records),
+    );
 
     // When sentinel has HIGHER error variance than non-sentinel range,
     // the sentinel is actually informative and should not be gated

@@ -69,6 +69,9 @@ flowchart TD
     style Z2 fill:#e8f5e9,stroke:#2e7d32,color:#000
 ```
 
+A sentinel cluster is accepted only when the outputs' error variance is lower
+at its observations than at the rest (Issue #2637).
+
 ---
 
 ## 🛠️ How We Fix It

@@ -768,14 +768,17 @@ which distort the neuron's effective operating range.
 
 #### Sentinel Gating Detection (Issue #400)
 
-Detects input neurons where sentinel values actively degrade performance.
+Detects input neurons whose sentinel values carry no useful signal.
 Proposes gated neuron structures using STEP activation to mask sentinel regions.
 
 **Algorithm**:
 1. Identify sentinel value clusters in input neuron activations.
-2. Compare error rates for sentinel vs non-sentinel samples.
-3. If sentinel samples have significantly higher error, propose a STEP-gated
-   neuron that outputs 0 for sentinel values and passes through data values.
+2. Match each input sample on `obs_index` to the output neurons' recorded
+   errors, since inputs have none of their own (Issue #2637). Compare the
+   output error variance, summed over the outputs, for sentinel vs non-sentinel
+   samples.
+3. If the variance is lower at the sentinel samples, propose a STEP-gated
+   neuron that outputs 0 for sentinel values and 1 for data values.
 
 #### Observation Utilisation Detection (Issue #543)
 
@@ -784,7 +787,8 @@ observation range analysis to identify inputs not contributing meaningful
 information.
 
 **Algorithm**:
-1. Compute the effective range of each input (excluding sentinel clusters).
+1. Compute the effective range of each input (excluding sentinel clusters,
+   found with the same rule as sentinel gating).
 2. Compare effective range to total observed range.
 3. If the utilisation ratio is below a threshold, propose a `setBias`
    adjustment on each downstream target that compensates for the offset.
