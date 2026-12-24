@@ -257,7 +257,7 @@ pub fn first_free_neuron_uuid(
 ///
 /// On a duplicate uuid the first entry wins, as a `find` would.
 pub(crate) fn evaluation_order(creature: &CreatureJson) -> HashMap<&str, usize> {
-    let mut order = HashMap::with_capacity(creature.neurons.len());
+    let mut order = HashMap::new();
     for (position, n) in creature.neurons.iter().enumerate() {
         order.entry(n.uuid.as_str()).or_insert(position);
     }
@@ -286,19 +286,20 @@ pub(crate) fn gate_operations(
         .min()
         .map(|(_, target)| target.to_string());
 
-    let mut operations = Vec::with_capacity(2 + targets.len());
-    operations.push(CoordinatedStructuralOpJson::AddNeuron {
-        neuron_uuid: gate_uuid.to_string(),
-        neuron_type: "hidden".to_string(),
-        squash: squash.to_string(),
-        bias: gate_bias,
-        insert_before_neuron_uuid: placement,
-    });
-    operations.push(CoordinatedStructuralOpJson::AddSynapse {
-        from_neuron_uuid: source_uuid.to_string(),
-        to_neuron_uuid: gate_uuid.to_string(),
-        weight: direction,
-    });
+    let mut operations = vec![
+        CoordinatedStructuralOpJson::AddNeuron {
+            neuron_uuid: gate_uuid.to_string(),
+            neuron_type: "hidden".to_string(),
+            squash: squash.to_string(),
+            bias: gate_bias,
+            insert_before_neuron_uuid: placement,
+        },
+        CoordinatedStructuralOpJson::AddSynapse {
+            from_neuron_uuid: source_uuid.to_string(),
+            to_neuron_uuid: gate_uuid.to_string(),
+            weight: direction,
+        },
+    ];
     for (target, original_weight) in targets {
         operations.push(CoordinatedStructuralOpJson::AddSynapse {
             from_neuron_uuid: gate_uuid.to_string(),

@@ -50,6 +50,10 @@ highlight = "lowest-version"
 # Advisories — scan for known vulnerabilities via the RustSec advisory database
 # =============================================================================
 [advisories]
+# cargo-deny 0.22 narrowed the default to direct dependencies, which leaves the
+# transitive chrono ignore below unmatched and fails the check. CI's 0.20.2
+# already defaults to "all", so this keeps the same check on both versions.
+unmaintained = "all"
 # An ignore that no longer matches any crate is not harmless: it silently
 # re-suppresses the advisory if that crate ever re-enters the graph, on the
 # strength of a risk assessment written for a different dependency shape. Fail
