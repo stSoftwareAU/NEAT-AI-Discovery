@@ -123,6 +123,16 @@ detection behaviour are unchanged.
 
 ### Fixed
 
+#### Fan-in candidates deliver the gain they predict (Issue #2636)
+
+A fan-in candidate predicted the gain of its full linear fit but returned a TANH
+neuron with a fixed output weight of 0.1, so it applied about a tenth of the
+correction it was ranked by and removed 12% to 17% of the error on synthetic
+pairs. The detector now fits that TANH neuron, output weight included, and
+predicts the squared error the neuron removes. The same pairs now lose 63% to
+99% of their error. Evidence fusion (Issue #2631) uses the same fit, and its
+benchmark results in `docs/DISCOVERY_TYPES.md` are measured again.
+
 #### Repeated runs return the same candidates (Issue #2634)
 
 Two analyses of the same data with the same `randomSeed` returned the same

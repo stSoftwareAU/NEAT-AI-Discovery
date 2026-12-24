@@ -2143,8 +2143,11 @@ input-B --+
 3. **Check complementarity**: For each pair of correlated inputs, check whether they
    have complementary activation patterns (low mutual correlation) — this indicates
    an interaction effect.
-4. **Estimate improvement**: Use least-squares regression on the target error to
-   estimate combined improvement from the input pair.
+4. **Fit the neuron**: Least-squares regression on the target error sets the
+   direction of the input weights. Their size and the output weight then come
+   from fitting the TANH neuron itself, and the predicted gain is the squared
+   error that neuron removes, so it matches what the candidate delivers
+   (Issue #2636).
 5. **Emit candidate**: `coordinatedStructural` with `addNeuron` (non-linear
    hidden), two `addSynapse` (inputs → hidden), and one `addSynapse`
    (hidden → target).
@@ -2223,40 +2226,39 @@ removed, and gain per hour charges one second per verification:
 
 | Scenario | Control gain | Fused at 0.5 / 0.75 / 0.9 | Gain at 0.5 / 0.75 / 0.9 | Gain per hour, control and 0.9 |
 |------|------|------|------|------|
-| Rare certainty | 15.7% | 0 / 284 / 300 of 300 | 15.7% / 87.1% / 94.1% | 566 and 3,387 |
-| Even evidence | 17.3% | 0 / 0 / 0 | 17.3% / 17.3% / 17.3% | 623 and 623 |
-| Plain weighted sum (negative control) | 17.4% | 0 / 0 / 0 | 17.4% / 17.4% / 17.4% | 625 and 625 |
-| Repeated source | 12.3% | 41 / 300 / 290 | 19.6% / 69.5% / 72.8% | 444 and 2,618 |
+| Rare certainty | 85.5% | 0 / 271 / 300 of 300 | 85.5% / 90.6% / 94.1% | 3,076 and 3,386 |
+| Even evidence | 95.1% | 0 / 0 / 0 | 95.1% / 95.1% / 95.1% | 3,422 and 3,421 |
+| Plain weighted sum (negative control) | 98.5% | 0 / 0 / 0 | 98.5% / 98.5% / 98.5% | 3,547 and 3,545 |
+| Repeated source | 62.8% | 2 / 295 / 290 | 62.8% / 69.4% / 74.4% | 2,261 and 2,678 |
 | Noise (negative control) | none found | 0 / 0 / 0 | none found | 0 and 0 |
 
-The arms' gains are not the size of the evidence effect. The held-out shares at
-scale 0.9 separate the two causes:
+The held-out shares at scale 0.9 compare the forms on the same rows:
 
 | Scenario | Current candidate | Fitted TANH | Exact formula | Returned form |
 |------|------|------|------|------|
-| Rare certainty | 15.8% | 85.1% | 94.3% | 94.0% |
-| Even evidence | 17.3% | 95.0% | 97.7% | 97.3% |
-| Plain weighted sum | 17.4% | 98.5% | 96.9% | 96.9% |
-| Repeated source | 12.3% | 61.8% | 75.2% | 74.2% |
+| Rare certainty | 85.4% | 85.1% | 94.3% | 94.0% |
+| Even evidence | 95.1% | 95.0% | 97.7% | 97.3% |
+| Plain weighted sum | 98.6% | 98.5% | 96.9% | 96.9% |
+| Repeated source | 62.5% | 61.8% | 75.2% | 74.2% |
 
 What it shows, on synthetic data only:
 
-- **Most of the gain is better fitting, not evidence.** The current candidate's
-  fixed output weight applies about a tenth of the correction it was fitted for.
-  A TANH fitted to the same pair recovers most of the difference (Issue #2636).
+- The control and the fitted TANH now agree. Until Issue #2636 the control
+  applied about a tenth of the correction it was fitted for and removed 12% to
+  17% of the error, which made fusion look far better than it is.
 - Evidence fusion itself adds 9 to 12 points where inputs are mostly unsure and
   now and then nearly certain. With evenly spread evidence it adds 2, too little
   to replace a TANH, and it loses on a plain weighted sum. Neither negative
   control produced a fused candidate.
 - The approximation costs at most one point against the exact formula. In
-  "rare certainty" at scale 0.75, three of 300 runs gained from the exact formula
+  "rare certainty" at scale 0.75, one of 300 runs gained from the exact formula
   alone. That is no case for a new activation.
 - For a repeated source the fitted weights averaged two noisy copies and did not
   overcount them, so fusing helped. The strictest threshold, 0.3, rejects all 300
   of those pairs, and here that caution costs the whole gain.
 - Every run with a detected pair won in every arm, so wins do not separate the
   arms. Every noise run was a zero-win run. Converting a pair takes about 0.35 ms
-  against 2 µs for the control.
+  against 4 µs for the control.
 
 Production value is unknown until verified outcomes are joined to real runs.
 

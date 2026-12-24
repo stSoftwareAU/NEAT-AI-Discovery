@@ -54,7 +54,7 @@ use crate::analysis::detection::helpers::{existing_neuron_uuids, first_free_neur
 use crate::analysis::detection::stats::pearson_correlation;
 use crate::analysis::recommendation::fan_in::{
     FanInCandidate, GAIN_SCALE, MIN_COMBINED_BENEFIT_RATIO, fan_in_to_coordinated_candidates,
-    target_impact,
+    fit_tanh, target_impact,
 };
 use crate::analysis::remove_neuron_net_gain::analysis_cost_of_growth;
 use crate::analysis::shared::AnalyzeAllResult;
@@ -90,10 +90,6 @@ pub const EVIDENCE_EPSILON: f64 = 1e-6;
 
 /// Share of the rows kept out of every fit, and used only to compare them.
 const HELD_OUT_SHARE: f64 = 0.25;
-
-/// Spreads tried for the input of the TANH neuron, in standard units. Small ones
-/// stay near linear and large ones saturate.
-const SPREADS: [f64; 4] = [0.25, 0.5, 1.0, 2.0];
 
 /// The largest difference allowed, on any row, between the activation of the
 /// returned graph and that of the exact formula.
@@ -1047,28 +1043,12 @@ impl Fit {
         ];
         let intercept = mean_error - slopes[0] * centre[0] - slopes[1] * centre[1];
         let line = |z: &[f64; 2]| intercept + slopes[0] * z[0] + slopes[1] * z[1];
-        let size = mean(&|(z, _)| line(z) * line(z)).sqrt();
-        if !(size > 0.0 && size.is_finite()) {
-            return None;
-        }
-
-        let mut best: Option<(f64, Self)> = None;
-        for spread in SPREADS {
-            let gain = spread / size;
-            let mut fit = Self {
-                bias: gain * intercept,
-                weights: slopes.map(|slope| gain * slope),
-                output: 0.0,
-            };
-            let activity = mean(&|(z, _)| fit.activation(*z).powi(2));
-            let match_error = mean(&|(z, e)| fit.activation(*z) * e);
-            fit.output = match_error / activity;
-            let removed = match_error * fit.output;
-            if removed.is_finite() && removed > best.map_or(0.0, |(most, _)| most) {
-                best = Some((removed, fit));
-            }
-        }
-        best.map(|(_, fit)| fit)
+        let fit = fit_tanh(training.iter().map(|(z, e)| (line(z), *e)))?;
+        Some(Self {
+            bias: fit.gain * intercept,
+            weights: slopes.map(|slope| fit.gain * slope),
+            output: fit.output,
+        })
     }
 
     fn activation(&self, terms: [f64; 2]) -> f64 {

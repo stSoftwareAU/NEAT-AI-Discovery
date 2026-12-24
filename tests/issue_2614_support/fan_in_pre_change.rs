@@ -7,6 +7,9 @@
 //! `neat_ai_discovery::`, the production `FanInCandidate` is imported instead
 //! of redeclared (so outputs compare directly), and the imports used only by
 //! the omitted coordinated-candidate conversion are dropped.
+//!
+//! Since then both sides moved together once: Issue #2636 fits the TANH neuron
+//! that is returned, so this copy calls the same `fit_tanh`.
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for neural network computation (Issue #873)
 #![allow(clippy::cast_possible_truncation)] // f64→f32 regression results are intentionally truncated
@@ -17,7 +20,7 @@ use neat_ai_discovery::CreatureJson;
 use neat_ai_discovery::analysis::constants::MIN_DISCOVERY_SAMPLE_COUNT;
 use neat_ai_discovery::analysis::detection::stats::pearson_correlation;
 use neat_ai_discovery::analysis::quantised_error::is_quantised_zero_one;
-use neat_ai_discovery::analysis::recommendation::fan_in::FanInCandidate;
+use neat_ai_discovery::analysis::recommendation::fan_in::{FanInCandidate, fit_tanh};
 use neat_ai_discovery::analysis::utils::deadline_passed;
 use neat_ai_discovery::types::DiscoverRecord;
 use std::time::SystemTime;
@@ -274,8 +277,8 @@ fn evaluate_fan_in_pair(
     let individual_a = compute_least_squares_improvement(&a_vals, &err_vals);
     let individual_b = compute_least_squares_improvement(&b_vals, &err_vals);
 
-    // Compute combined improvement: two-variable regression.
-    let (weight_a, weight_b, combined_improvement) =
+    // The line that explains the most error: two-variable regression.
+    let (slope_a, slope_b, linear_improvement) =
         compute_two_input_regression(&a_vals, &b_vals, &err_vals)?;
 
     // The combined improvement should exceed the best individual by a ratio.
@@ -283,7 +286,26 @@ fn evaluate_fan_in_pair(
     if best_individual <= 0.0 {
         return None;
     }
-    if combined_improvement < best_individual * MIN_COMBINED_BENEFIT_RATIO {
+    let required = best_individual * MIN_COMBINED_BENEFIT_RATIO;
+    if linear_improvement < required {
+        return None;
+    }
+
+    // Issue #2636: the line only sets the direction. The candidate is a TANH
+    // neuron, so its weights and its improvement come from fitting that neuron.
+    let slopes = [f64::from(slope_a), f64::from(slope_b)];
+    let fit = fit_tanh(
+        a_vals
+            .iter()
+            .zip(&b_vals)
+            .zip(&err_vals)
+            .map(|((a, b), e)| {
+                let line = slopes[0] * f64::from(*a) + slopes[1] * f64::from(*b);
+                (line, f64::from(*e))
+            }),
+    )?;
+    let combined_improvement = fit.removed as f32;
+    if combined_improvement < required {
         return None;
     }
 
@@ -311,8 +333,8 @@ fn evaluate_fan_in_pair(
     Some(FanInCandidate {
         input_uuids: vec![input_a_uuid.to_string(), input_b_uuid.to_string()],
         target_uuid: target_uuid.to_string(),
-        input_weights: vec![weight_a, weight_b],
-        output_weight: 0.1,
+        input_weights: slopes.map(|slope| (fit.gain * slope) as f32).to_vec(),
+        output_weight: fit.output as f32,
         activation: activation.to_string(),
         estimated_improvement: scaled_improvement,
         mean_input_error_correlation: mean_corr,

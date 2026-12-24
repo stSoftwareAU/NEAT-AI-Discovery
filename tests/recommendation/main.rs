@@ -16,6 +16,7 @@ mod issue_202_epistatic_neuron_pairs;
 mod issue_2043_canonical_weight_reuse;
 mod issue_2185_output_competition_non_finite;
 mod issue_230_multi_hop_candidate_analysis;
+mod issue_2636_fan_in_predicted_gain;
 mod issue_402_range_aware_weight_optimisation;
 mod issue_421_gradient_based_discovery;
 mod issue_422_topology_aware_discovery;
