@@ -22,8 +22,8 @@
 //! 3. For each pair of correlated inputs, check whether they have
 //!    complementary activation patterns (low mutual correlation) — this
 //!    indicates an interaction effect.
-//! 4. Estimate combined improvement from the input pair via least-squares
-//!    regression on the target error.
+//! 4. Fit the hidden neuron to the target error, and take the improvement from
+//!    what that neuron removes (Issue #2636).
 //! 5. Emit a `CoordinatedStructuralCandidateJson` with `AddNeuron` + two
 //!    `AddSynapse` (inputs → hidden) + one `AddSynapse` (hidden → target).
 
@@ -58,6 +58,10 @@ pub(crate) const MIN_COMBINED_BENEFIT_RATIO: f32 = 1.05;
 /// several operations.
 pub(crate) const GAIN_SCALE: f32 = 0.01;
 
+/// Spreads tried for the input of a TANH neuron, in standard units. Small ones
+/// stay near linear and large ones saturate.
+const TANH_SPREADS: [f64; 4] = [0.25, 0.5, 1.0, 2.0];
+
 /// Maximum fan-in candidates returned per analysis run.
 pub const MAX_FAN_IN_CANDIDATES: usize = 30;
 
@@ -74,9 +78,9 @@ pub struct FanInCandidate {
     pub input_uuids: Vec<String>,
     /// UUID of the target neuron (output or hidden).
     pub target_uuid: String,
-    /// Optimal weights from each input to the fan-in hidden neuron.
+    /// Fitted weights from each input to the fan-in hidden neuron.
     pub input_weights: Vec<f32>,
-    /// Weight from the fan-in hidden neuron to the target.
+    /// Fitted weight from the fan-in hidden neuron to the target.
     pub output_weight: f32,
     /// Activation function for the fan-in hidden neuron.
     pub activation: String,
@@ -334,8 +338,8 @@ fn evaluate_fan_in_pair(
     let individual_a = compute_least_squares_improvement(&a_vals, &err_vals);
     let individual_b = compute_least_squares_improvement(&b_vals, &err_vals);
 
-    // Compute combined improvement: two-variable regression.
-    let (weight_a, weight_b, combined_improvement) =
+    // The line that explains the most error: two-variable regression.
+    let (slope_a, slope_b, linear_improvement) =
         compute_two_input_regression(&a_vals, &b_vals, &err_vals)?;
 
     // The combined improvement should exceed the best individual by a ratio.
@@ -343,7 +347,26 @@ fn evaluate_fan_in_pair(
     if best_individual <= 0.0 {
         return None;
     }
-    if combined_improvement < best_individual * MIN_COMBINED_BENEFIT_RATIO {
+    let required = best_individual * MIN_COMBINED_BENEFIT_RATIO;
+    if linear_improvement < required {
+        return None;
+    }
+
+    // Issue #2636: the line only sets the direction. The candidate is a TANH
+    // neuron, so its weights and its improvement come from fitting that neuron.
+    let slopes = [f64::from(slope_a), f64::from(slope_b)];
+    let fit = fit_tanh(
+        a_vals
+            .iter()
+            .zip(&b_vals)
+            .zip(&err_vals)
+            .map(|((a, b), e)| {
+                let line = slopes[0] * f64::from(*a) + slopes[1] * f64::from(*b);
+                (line, f64::from(*e))
+            }),
+    )?;
+    let combined_improvement = fit.removed as f32;
+    if combined_improvement < required {
         return None;
     }
 
@@ -352,7 +375,7 @@ fn evaluate_fan_in_pair(
         combined_improvement * target_impact(neuron_types.get(target_uuid).copied()) * GAIN_SCALE;
 
     // Issue #2182: an f32-overflowed SSE yields `+inf`, which wins every
-    // `<` / `<=` gate above; reject it before it heads the ranking.
+    // `<` gate above; reject it before it heads the ranking.
     if !scaled_improvement.is_finite() || scaled_improvement <= 0.0 {
         return None;
     }
@@ -366,8 +389,8 @@ fn evaluate_fan_in_pair(
     Some(FanInCandidate {
         input_uuids: vec![input_a_uuid.to_string(), input_b_uuid.to_string()],
         target_uuid: target_uuid.to_string(),
-        input_weights: vec![weight_a, weight_b],
-        output_weight: 0.1,
+        input_weights: slopes.map(|slope| (fit.gain * slope) as f32).to_vec(),
+        output_weight: fit.output as f32,
         activation: activation.to_string(),
         estimated_improvement: scaled_improvement,
         mean_input_error_correlation: mean_corr,
@@ -515,6 +538,57 @@ fn compute_two_input_regression(
     Some((wa as f32, wb as f32, improvement as f32))
 }
 
+/// `output * tanh(gain * line)`, the TANH neuron that follows a fitted line.
+#[derive(Debug, Clone, Copy)]
+pub struct TanhFit {
+    /// Multiplies the line before the TANH.
+    pub gain: f64,
+    /// Weight from the TANH neuron to the target.
+    pub output: f64,
+    /// Squared error the neuron removes from the rows it was fitted to.
+    pub removed: f64,
+}
+
+/// Fit a TANH neuron to `(line, error)` rows, where `line` is the linear
+/// prediction of the error (Issue #2636).
+///
+/// Each spread gets its least-squares output weight, and the one that removes
+/// the most squared error wins. `None` when none removes any.
+pub fn fit_tanh(rows: impl Iterator<Item = (f64, f64)> + Clone) -> Option<TanhFit> {
+    let (count, squares) = rows
+        .clone()
+        .fold((0.0, 0.0), |(count, squares), (line, _)| {
+            (count + 1.0, squares + line * line)
+        });
+    let size = f64::sqrt(squares / count);
+    if !(size > 0.0 && size.is_finite()) {
+        return None;
+    }
+    let mut best: Option<TanhFit> = None;
+    for spread in TANH_SPREADS {
+        let gain = spread / size;
+        let (activity, matched) =
+            rows.clone()
+                .fold((0.0, 0.0), |(activity, matched), (line, error)| {
+                    let activation = (gain * line).tanh();
+                    (
+                        activity + activation * activation,
+                        matched + activation * error,
+                    )
+                });
+        let output = matched / activity;
+        let removed = matched * output;
+        if removed.is_finite() && removed > best.map_or(0.0, |fit| fit.removed) {
+            best = Some(TanhFit {
+                gain,
+                output,
+                removed,
+            });
+        }
+    }
+    best
+}
+
 /// Select the activation function for a fan-in hidden neuron.
 /// Prefers non-linear activations; IDENTITY is never used for fan-in.
 fn select_fan_in_activation(
@@ -562,6 +636,7 @@ fn fan_in_to_single_coordinated(
     // Issue #2182: never emit a non-finite gain or weight.
     if candidate.input_uuids.len() < 2
         || !candidate.estimated_improvement.is_finite()
+        || !candidate.output_weight.is_finite()
         || !candidate.input_weights.iter().all(|w| w.is_finite())
     {
         return None;
