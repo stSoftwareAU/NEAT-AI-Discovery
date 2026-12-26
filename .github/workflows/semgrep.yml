@@ -67,9 +67,11 @@ jobs:
       #
       # Issue #2558: `semgrep ci` rejects an app token combined with an
       # explicit `--config`, so this step is a plain scan. No app token is
-      # in scope at step, job or workflow level.
+      # in scope at step, job or workflow level. `--no-suppress-errors` makes the
+      # job fail when Semgrep itself fails; by default `semgrep ci` exits 0
+      # there, so a crashed scan would pass.
       - run: |
           set -euo pipefail
-          semgrep ci --config p/default \
+          semgrep ci --config p/default --no-suppress-errors \
             --exclude-rule package_managers.renovate.renovate-missing-minimum-release-age.renovate-missing-minimum-release-age \
             --exclude-rule renovate-missing-minimum-release-age
