@@ -69,6 +69,23 @@ fn real_semgrep_yml_puts_no_app_token_in_scope() {
     );
 }
 
+/// `semgrep ci` exits 0 by default when Semgrep itself fails, so without
+/// `--no-suppress-errors` a crashed scan passes (NEAT-AI#4425).
+#[test]
+fn real_semgrep_yml_fails_when_semgrep_itself_fails() {
+    let body = load_semgrep_yml();
+    let scans: Vec<&str> = body
+        .lines()
+        .map(code_part)
+        .filter(|line| line.contains("semgrep ci"))
+        .collect();
+    assert_eq!(scans.len(), 1, "expected one `semgrep ci` call: {scans:?}");
+    assert!(
+        scans[0].contains("--no-suppress-errors"),
+        "`semgrep ci` must pass --no-suppress-errors: {scans:?}",
+    );
+}
+
 #[test]
 fn flags_step_level_env_entry() {
     let yaml = r#"name: Semgrep

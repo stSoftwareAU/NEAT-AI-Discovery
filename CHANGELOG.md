@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+#### A crashed Semgrep scan fails its check (NEAT-AI#4425)
+
+`semgrep ci` exits 0 by default when Semgrep itself fails, so the check could
+pass without a completed scan. `.github/workflows/semgrep.yml` now passes
+`--no-suppress-errors`.
+
 #### Dependabot moves the Markdown lint pin to each core release (NEAT-AI-core#1081)
 
 The new `.github/dependabot.yml` runs the `github-actions` updater weekly,
