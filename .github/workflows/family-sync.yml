@@ -1,10 +1,16 @@
 # Keep runlib.sh, cargo-build-cleanup.sh and family-pins.sh byte-identical
 # to their canonical NEAT-AI-core Develop copies. Behaviour changes belong
-# there; this job refreshes the copies and pushes them together.
+# there; this workflow refreshes the copies and pushes them together.
 #
 # Family release tags advance through bump-deps.sh, which also enforces the
 # existing external-dependency quarantine and audit policy on root/fuzz locks.
 # A moved dependency graph is tested before the sync commit is pushed.
+#
+# The fetched scripts are code nobody here has reviewed yet, and the refreshed
+# graph runs its build scripts, so both run in a job that is given no secret. It
+# hands its change over as a patch, and the `commit` job, the only one that sees
+# the push token, commits that patch without running it
+# (NEAT-AI-Backpropagation#258).
 #
 # A fetch that fails — an unreachable raw URL, an HTTP error, an empty or
 # non-script payload — fails the job. A stale copy must never pass by looking
@@ -26,7 +32,7 @@ on:
       - "*"
       - milestone/*
 
-# Read-only throughout: the sync job pushes with the ACTIONS_PUSH PAT, not the
+# Read-only throughout: the commit job pushes with the ACTIONS_PUSH PAT, not the
 # GITHUB_TOKEN, so it needs no write grant (Issue #2102).
 permissions:
   contents: read
@@ -45,23 +51,25 @@ jobs:
     # Same-repo guard, as on version-increment: a fork PR gets no push
     # credential, so the sync could only fail there.
     if: (github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    # Read-only: the push authenticates with the ACTIONS_PUSH PAT (Issue #2102).
     permissions:
       contents: read
+    outputs:
+      changed: ${{ steps.collect.outputs.changed }}
+      base: ${{ steps.checkout.outputs.commit }}
     env:
       CANONICAL_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/runlib.sh
 
     steps:
       - name: Checkout PR branch
+        id: checkout
         # Pinned to actions/checkout v6.0.2 (Node.js 24), as elsewhere in this
         # repository.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ github.head_ref }}
           fetch-depth: 0
-          # The ACTIONS_PUSH PAT is NOT persisted into .git/config; the push
-          # step below authenticates with an explicit remote URL instead
-          # (Issue #1868).
+          # No token is persisted into .git/config, where the scripts below
+          # could read it (Issue #1868).
           persist-credentials: false
 
       - name: Fetch the canonical scripts/runlib.sh from NEAT-AI-core Develop
@@ -148,8 +156,58 @@ jobs:
             echo "changed=$changed" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Commit and push refreshed scripts and dependencies
+      - name: Collect the change for the commit job
+        id: collect
         if: steps.sync.outputs.changed == 'true' || steps.pins.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --binary -- \
+            scripts/runlib.sh scripts/cargo-build-cleanup.sh scripts/family-pins.sh \
+            Cargo.toml Cargo.lock fuzz/Cargo.toml fuzz/Cargo.lock \
+            >"$RUNNER_TEMP/change.patch"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the change to the commit job
+        if: steps.collect.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: family-sync
+          path: ${{ runner.temp }}/change.patch
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # Holds the push token, so it runs none of the scripts above: it takes their
+  # patch, limited to the files the sync owns, and commits it.
+  commit:
+    name: Commit the synced scripts and dependencies
+    needs: family-sync
+    if: needs.family-sync.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      # The commit the patch was made from; the push rebases it onto the branch.
+      - name: Checkout the patched commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.family-sync.outputs.base }}
+          fetch-depth: 0
+          # The ACTIONS_PUSH PAT is NOT persisted into .git/config; the push
+          # step below authenticates with an explicit remote URL instead
+          # (Issue #1868).
+          persist-credentials: false
+
+      - name: Fetch the patch to commit
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: family-sync
+          path: ${{ runner.temp }}/family-sync
+
+      - name: Commit and push refreshed scripts and dependencies
         env:
           HEAD_REF: ${{ github.head_ref }}
           ACTIONS_PUSH_TOKEN: ${{ secrets.ACTIONS_PUSH }}
@@ -160,7 +218,15 @@ jobs:
           REMOTE_URL="https://x-access-token:${ACTIONS_PUSH_TOKEN}@github.com/${REPOSITORY}.git"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add scripts/runlib.sh scripts/cargo-build-cleanup.sh scripts/family-pins.sh Cargo.toml Cargo.lock fuzz/Cargo.toml fuzz/Cargo.lock
+          git apply --index \
+            --include=scripts/runlib.sh \
+            --include=scripts/cargo-build-cleanup.sh \
+            --include=scripts/family-pins.sh \
+            --include=Cargo.toml \
+            --include=Cargo.lock \
+            --include=fuzz/Cargo.toml \
+            --include=fuzz/Cargo.lock \
+            "$RUNNER_TEMP/family-sync/change.patch"
           git commit -m "chore: sync canonical scripts and checked family dependencies"
           # Rebase onto whatever the branch holds now: version-increment or
           # auto-format may have pushed while this job ran, and a stale parent

@@ -122,7 +122,7 @@ fn pat_pushing_jobs_grant_github_token_no_write() {
     let jobs = [
         ("ci.yml", "version-increment"),
         ("ci.yml", "auto-format"),
-        ("family-sync.yml", "family-sync"),
+        ("family-sync.yml", "commit"),
     ];
     for (file, job_name) in jobs {
         let body = load_workflow(file);

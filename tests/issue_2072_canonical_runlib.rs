@@ -487,10 +487,20 @@ fn family_sync_fails_the_job_when_the_canonical_copy_cannot_be_fetched() {
 /// branch another job moved is not rejected as a non-fast-forward.
 #[test]
 fn family_sync_commits_and_pushes_the_refreshed_copy() {
-    assert!(
-        FAMILY_SYNC.contains("git add scripts/runlib.sh scripts/cargo-build-cleanup.sh scripts/family-pins.sh Cargo.toml Cargo.lock fuzz/Cargo.toml fuzz/Cargo.lock"),
-        "family-sync must commit canonical helpers and both checked dependency graphs together"
-    );
+    for path in [
+        "scripts/runlib.sh",
+        "scripts/cargo-build-cleanup.sh",
+        "scripts/family-pins.sh",
+        "Cargo.toml",
+        "Cargo.lock",
+        "fuzz/Cargo.toml",
+        "fuzz/Cargo.lock",
+    ] {
+        assert!(
+            FAMILY_SYNC.contains(&format!("--include={path} ")),
+            "family-sync must commit canonical helpers and both checked dependency graphs together: {path}"
+        );
+    }
     for required in [
         "./bump-deps.sh",
         "cargo test --lib --tests --all-features -- --test-threads=2",
@@ -537,6 +547,32 @@ fn family_sync_keeps_the_push_token_off_disk_and_skips_forks() {
         FAMILY_SYNC.contains("github.event.pull_request.head.repo.full_name == github.repository"),
         "family-sync must be guarded to same-repo pull requests"
     );
+}
+
+/// The fetched scripts and the refreshed graph's build scripts are code nobody
+/// here has reviewed yet, so the job that runs them is given no secret, and the
+/// job that holds the push token runs none of them.
+#[test]
+fn the_job_that_runs_the_fetched_scripts_never_sees_the_push_token() {
+    let (runs, pushes) = FAMILY_SYNC
+        .split_once("\n  commit:\n")
+        .expect("family-sync has a separate commit job");
+    let (_, runs) = runs
+        .split_once("\n  family-sync:\n")
+        .expect("family-sync has a job that runs the scripts");
+    assert!(runs.contains("./bump-deps.sh"));
+    assert!(
+        !runs.contains("secrets."),
+        "the job that runs the fetched scripts must be given no secret"
+    );
+
+    assert!(pushes.contains("secrets.ACTIONS_PUSH"));
+    for run in ["./bump-deps.sh", "./scripts/", "uses: ./", "cargo "] {
+        assert!(
+            !pushes.contains(run),
+            "the job that holds the push token must not run `{run}`"
+        );
+    }
 }
 
 /// The gate has to run on the branches ci.yml gates, milestone PRs included.
