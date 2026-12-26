@@ -41,9 +41,10 @@ lives at `scripts/runlib.sh` on
 (core #680). Do not edit it here — change it in NEAT-AI-core and let the
 `family-sync` job in
 [`.github/workflows/family-sync.yml`](.github/workflows/family-sync.yml)
-re-copy it outward. That job fetches core's copy on every pull request, commits
-the refreshed file onto the PR branch when it differs, and fails outright when
-core's copy cannot be fetched.
+re-copy it outward. That job fetches core's copy on every pull request and fails
+outright when core's copy cannot be fetched. It runs code nobody here has
+reviewed yet, so it is given no secret: the `commit` job beside it holds the push
+token and commits the patch onto the PR branch.
 
 The script bootstraps Rust and Cargo if `rustc` is missing (no sudo required),
 builds the library in release mode, installs it to `~/.cargo/lib/` with version

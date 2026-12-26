@@ -604,8 +604,9 @@ All dependencies build automatically on remote, unattended machines.
   [NEAT-AI-core](https://github.com/stSoftwareAU/NEAT-AI-core) `Develop` (core
   #680). Behaviour changes are made there and re-copied outward; the
   `family-sync` job in [`.github/workflows/family-sync.yml`](.github/workflows/family-sync.yml)
-  fetches core's copy on every pull request and commits the refreshed file onto
-  the PR branch when it differs. A fetch that fails, or a payload that is not a
+  fetches core's copy on every pull request and hands the refreshed file to a
+  second job, which commits it onto the PR branch when it differs. Only that
+  second job sees the push token, and it runs none of the fetched scripts. A fetch that fails, or a payload that is not a
   script, fails the job rather than passing on a stale copy.
 - In the normal PR workflow you do not need to bump the version yourself — CI
   does it. If you commit **directly** (outside the PR workflow, where CI does not
@@ -618,7 +619,7 @@ flowchart TD
     PR[Pull request opened / updated] --> Fetch[family-sync: fetch runlib.sh<br/>from NEAT-AI-core Develop]
     Fetch -->|fetch fails| Fail[Job fails — never passes on a stale copy]
     Fetch -->|byte-identical| Pass[Nothing to do]
-    Fetch -->|differs| Commit[Commit + rebase + push onto the PR branch]
+    Fetch -->|differs| Commit[commit job: commit + rebase + push onto the PR branch]
     Commit --> PR
 ```
 
