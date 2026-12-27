@@ -70,6 +70,21 @@ fn cargo_quality_pull_request_filter_matches_milestone_branches() {
     );
 }
 
+/// Issue #2651: `CodeQL` skipped milestone sub-issue PRs the same way.
+#[test]
+fn codeql_pull_request_filter_matches_develop_and_milestone_branches() {
+    let body = read_workflow("codeql.yml");
+    let branches = pull_request_branches(&body)
+        .expect("codeql.yml must declare a `pull_request:` `branches:` filter");
+    for branch in ["Develop", "milestone/*"] {
+        assert!(
+            branches.contains(branch),
+            "codeql.yml `pull_request` branch filter must include `{branch}` \
+             (Issue #2651). Found: {branches}",
+        );
+    }
+}
+
 #[test]
 fn cargo_quality_pull_request_filter_keeps_wildcard() {
     // The milestone glob is additive — single-level branches (Develop and

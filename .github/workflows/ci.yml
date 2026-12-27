@@ -45,7 +45,7 @@ jobs:
     name: Auto-increment Versions
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-    # Cap runtime to surface wedged `cargo install` / `git fetch` steps
+    # Cap runtime to surface wedged toolchain-install / `git fetch` steps
     # as fast failures rather than letting them tie up a runner for the
     # GitHub default 6h (Issue #1287).
     timeout-minutes: 15
@@ -66,9 +66,8 @@ jobs:
         fetch-depth: 0
         # The write-capable ACTIONS_PUSH PAT is NOT handed to checkout: with
         # `persist-credentials: true` (the default) it lands in `.git/config`
-        # where the later `cargo install` build scripts could read it. The PAT
-        # is supplied per-step via an authenticated remote URL instead
-        # (Issue #1868).
+        # where any later step could read it. The PAT is supplied per-step via
+        # an authenticated remote URL instead (Issue #1868).
         persist-credentials: false
 
     - name: Configure Git
@@ -103,13 +102,6 @@ jobs:
       # from the workspace, so this must stay after the checkout above.
       uses: ./.github/actions/setup-rust
 
-    - name: Install cargo-outdated
-      # Pinned to a reviewed release and --locked so the plugin's own
-      # Cargo.lock is honoured. Without both flags a poisoned new
-      # release of cargo-outdated (or any transitive dep) would execute
-      # via build.rs with this job's ACTIONS_PUSH token. See Issue #1223.
-      run: cargo install -q --locked --version 0.16.0 cargo-outdated
-        
     - name: Check for source changes and increment version
       shell: bash
       run: |
@@ -180,7 +172,6 @@ jobs:
         # quarantine window (Issue #1878). Dependency movement belongs to
         # ./bump-deps.sh and Renovate, which enforce it.
         cargo update --workspace
-        cargo outdated -R || true
 
         # Fail loud rather than pushing an unquarantined dependency graph:
         # this job commits whatever is in the tree with the ACTIONS_PUSH PAT,
@@ -235,16 +226,17 @@ jobs:
           echo "No version changes to commit"
         fi
 
+  # Lint and build only. The test suite runs once per PR, in the required
+  # `Coverage` check (cargo-quality.yml); running it here as well repeated the
+  # same tests for no extra signal (Issue #2652).
   quality:
     name: Quality Checks
-    # GPU tests are skipped automatically when no GPU is available.
-    # Set NEAT_CI_RUNNER to a GPU-enabled runner label for full test coverage.
     runs-on: 'ubuntu-latest'
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     needs: [version-increment, auto-format]
-    # Heaviest job: Rust compile, clippy, full test suite. 45 minutes
-    # leaves headroom for cold caches while still firing well before
-    # the 6h GitHub default (Issue #1287).
+    # Rust compile and clippy over every target. 45 minutes leaves headroom
+    # for cold caches while still firing well before the 6h GitHub default
+    # (Issue #1287).
     timeout-minutes: 45
     env:
       RUSTFLAGS: "-D warnings"
@@ -265,7 +257,7 @@ jobs:
         ref: ${{ github.head_ref }}
         fetch-depth: 0
         token: ${{ secrets.GITHUB_TOKEN }}
-        # The quality job only fetches, builds, and tests — it never pushes
+        # The quality job only fetches and builds — it never pushes
         # back to the repository. Do not persist the GITHUB_TOKEN in
         # .git/config so a compromised later step cannot read it (Issue #1643).
         persist-credentials: false
@@ -322,23 +314,6 @@ jobs:
 
     - name: Build library
       run: cargo build -q --lib
-
-    - name: Clean intermediate artefacts before tests
-      shell: bash
-      run: |
-        set -euo pipefail
-        # Test compilation generates many large binaries. Remove incremental
-        # compilation data and fingerprints to free space before this step.
-        echo "Disk usage before cleanup:"
-        df -h /
-        find target -name "incremental" -type d -exec rm -rf {} + 2>/dev/null || true
-        find target -name ".fingerprint" -type d -exec rm -rf {} + 2>/dev/null || true
-        find target -name "build" -type d -exec rm -rf {} + 2>/dev/null || true
-        echo "Disk usage after cleanup:"
-        df -h /
-
-    - name: Run tests
-      run: cargo test -q --lib --tests --bins --all-features -- --test-threads=2
 
   security:
     uses: ./.github/workflows/security.yml

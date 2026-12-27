@@ -15,8 +15,8 @@
 //! installed — a silent pass on any host without the tool.
 //!
 //! The fix wires an enforced `cargo deny check` step into
-//! `.github/workflows/security.yml` (version-pinned and `--locked`, matching
-//! the cargo-audit install) and makes `bump-deps.sh` hard-fail when
+//! `.github/workflows/security.yml` (an exact version, installed with
+//! cargo-audit) and makes `bump-deps.sh` hard-fail when
 //! `cargo-deny` is missing.
 
 use std::fs;
@@ -44,30 +44,37 @@ fn write_stub(dir: &Path, name: &str, body: &str) {
 
 // ── CI enforcement ────────────────────────────────────────────────────
 
+/// The gate's tools are exact versions from the SHA-pinned install action, which
+/// checks each download, and an unlisted version fails the job (Issue #2653).
 #[test]
-fn security_workflow_installs_cargo_deny_pinned_and_locked() {
+fn security_workflow_installs_cargo_deny_pinned() {
     let body = read_security_workflow();
-    let install = body
-        .lines()
-        .map(str::trim)
-        .find(|line| line.starts_with("run: cargo install") && line.contains("cargo-deny"))
-        .unwrap_or_else(|| {
-            panic!(
-                "security.yml must install cargo-deny so the declared deny.toml \
-                 policy is enforced in CI (Issue #1870)"
-            )
-        });
+    let line = |prefix: &str| {
+        body.lines()
+            .map(str::trim)
+            .find(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("security.yml must carry `{prefix}` (Issue #1870)"))
+    };
+    let action = line("uses: taiki-e/install-action@");
+    let sha = action
+        .trim_start_matches("uses: taiki-e/install-action@")
+        .split_whitespace()
+        .next()
+        .unwrap_or_default();
     assert!(
-        install.contains("--locked"),
-        "the cargo-deny install must pass --locked so the plugin's own \
-         Cargo.lock is honoured — without it a poisoned transitive release \
-         executes via build.rs in this workflow (Issue #1870): {install}"
+        sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+        "the install action must be pinned to a commit SHA: {action}"
     );
+    let tools = line("tool:");
+    let version = tools
+        .split_once("cargo-deny@")
+        .map(|(_, version)| version)
+        .unwrap_or_else(|| panic!("cargo-deny must pin an exact version: {tools}"));
     assert!(
-        install.contains("--version "),
-        "the cargo-deny install must pin an explicit --version, matching the \
-         cargo-audit install (Issue #1870): {install}"
+        version.starts_with(|c: char| c.is_ascii_digit()) && version.matches('.').count() == 2,
+        "cargo-deny must pin an exact version: {tools}"
     );
+    assert_eq!(line("fallback:"), "fallback: none");
 }
 
 #[test]

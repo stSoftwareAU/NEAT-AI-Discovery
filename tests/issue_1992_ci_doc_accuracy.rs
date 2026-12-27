@@ -8,6 +8,7 @@
 
 const CONTRIBUTING: &str = include_str!("../CONTRIBUTING.md");
 const CI: &str = include_str!("../.github/workflows/ci.yml");
+const COVERAGE: &str = include_str!("../.github/workflows/cargo-quality.yml");
 const QUALITY_SH: &str = include_str!("../quality.sh");
 
 // ============================================================================
@@ -162,10 +163,13 @@ fn quality_job_bullet_claims_only_steps_ci_runs() {
         "CONTRIBUTING must describe the `cargo build --lib` step as a library build \
          (Issue #1992): {bullet}"
     );
-    assert!(
-        bullet.contains("tests"),
-        "CONTRIBUTING must keep describing the test step (Issue #1992): {bullet}"
-    );
+    if !quality.contains("cargo test") {
+        assert!(
+            !step_list.contains("tests"),
+            "the `quality` job runs no tests, so CONTRIBUTING must not list them \
+             (Issue #1992): {step_list}"
+        );
+    }
 }
 
 // ============================================================================
@@ -286,12 +290,13 @@ fn validation_bullet_covers_the_documentation_step() {
 
 #[test]
 fn documented_test_command_records_the_ci_delta() {
-    let ci_command = job_block("quality")
+    let ci_command = COVERAGE
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with("run: cargo test"))
-        .map(|line| line.trim_start_matches("run: ").to_string())
-        .expect("the `quality` job must run cargo test");
+        .find_map(|line| line.strip_prefix("run: CARGO_TERM_QUIET=true "))
+        .filter(|command| command.starts_with("cargo llvm-cov"))
+        .map(str::to_string)
+        .expect("cargo-quality.yml must run the test suite");
 
     let local_command = quality_sh_commands()
         .into_iter()

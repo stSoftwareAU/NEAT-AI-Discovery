@@ -3,9 +3,8 @@
 //!
 //! A successful run used to print every `Compiling` and `Running` line. The
 //! cargo steps of `quality.sh` now run with `-q`, the coverage workflow sets
-//! `CARGO_TERM_QUIET=true` for Cargo and its test reporter, the `cargo install`
-//! steps in `security.yml` run with `-q`, and the `npm install` steps run with
-//! `--loglevel=error`. These settings suppress successful progress without
+//! `CARGO_TERM_QUIET=true` for Cargo and its test reporter, and the `npm install`
+//! steps run with `--loglevel=error`. These settings suppress successful progress without
 //! hiding a test name, assertion message or compiler error.
 //!
 //! The assertions parse the `run:` command lines (never comments) and inspect
@@ -141,15 +140,6 @@ fn has_libtest_quiet(command: &str) -> bool {
         .any(|token| matches!(*token, "-q" | "--quiet"))
 }
 
-/// True when a `cargo install` is quiet, `--locked`, and pinned with `--version X`.
-fn is_quiet_locked_pinned_install(command: &str) -> bool {
-    let args = cargo_args(command);
-    let pinned = args
-        .windows(2)
-        .any(|pair| pair[0] == "--version" && !pair[1].starts_with('-'));
-    has_cargo_quiet(command) && args.contains(&"--locked") && pinned
-}
-
 /// True when an `npm install` reports only errors and skips lifecycle scripts.
 fn is_quiet_npm_install(command: &str) -> bool {
     let args = tokens(command);
@@ -206,27 +196,33 @@ fn quality_sh_test_command_keeps_test_threads_two() {
 // ci.yml: quiet progress without weakening test selection or install safety.
 // ============================================================================
 
+/// The suite runs once per PR, in the required `Coverage` check (Issue #2652).
 #[test]
-fn ci_tests_are_quiet_and_keep_targets_features_and_thread_limit() {
-    let body = read_repo_file(".github/workflows/ci.yml");
-    let test = required_workflow_command(&body, "ci.yml", "cargo test")
-        .expect("ci.yml must run cargo test");
+fn the_test_suite_runs_once_per_pr_in_the_coverage_workflow() {
+    let ci = read_repo_file(".github/workflows/ci.yml");
+    let repeated = required_workflow_command(&ci, "ci.yml", "cargo test");
+    assert!(
+        repeated.is_err(),
+        "ci.yml must not repeat the coverage workflow's test run: {repeated:?}"
+    );
+    let coverage = read_repo_file(".github/workflows/cargo-quality.yml");
+    let test = required_workflow_command(
+        &coverage,
+        "cargo-quality.yml",
+        "CARGO_TERM_QUIET=true cargo llvm-cov",
+    )
+    .expect("cargo-quality.yml must run the test suite");
     let args = cargo_args(&test);
     assert!(
-        has_cargo_quiet(&test),
-        "ci.yml tests must run quiet: {test}"
+        args.contains(&"--all-features"),
+        "the only CI test run must keep --all-features: {test}"
     );
-    assert!(
-        !args.contains(&"--verbose"),
-        "remove verbose reporting: {test}"
-    );
-    for flag in ["--lib", "--tests", "--bins", "--all-features"] {
+    for narrowed in ["--lib", "--bins", "--test", "--no-run"] {
         assert!(
-            args.contains(&flag),
-            "ci.yml tests must retain {flag}: {test}"
+            !args.contains(&narrowed),
+            "the only CI test run must not be narrowed by {narrowed}: {test}"
         );
     }
-    assert!(passthrough_args(&test).contains(&"--test-threads=2"));
 }
 
 #[test]
@@ -258,20 +254,6 @@ fn ci_lint_and_build_are_quiet_and_keep_existing_checks() {
         "ci.yml build must run quiet: {build}"
     );
     assert!(cargo_args(&build).contains(&"--lib"));
-}
-
-#[test]
-fn ci_cargo_install_is_quiet_locked_and_keeps_the_existing_pin() {
-    let body = read_repo_file(".github/workflows/ci.yml");
-    let install = required_workflow_command(&body, "ci.yml", "cargo install")
-        .expect("ci.yml must install cargo-outdated");
-    assert!(
-        is_quiet_locked_pinned_install(&install),
-        "ci.yml tool install must be quiet, locked and pinned: {install}"
-    );
-    let args = cargo_args(&install);
-    assert!(args.contains(&"cargo-outdated"));
-    assert!(args.windows(2).any(|pair| pair == ["--version", "0.16.0"]));
 }
 
 #[test]
@@ -322,29 +304,32 @@ fn coverage_llvm_cov_quiets_cargo_and_keeps_test_threads_two() {
 }
 
 // ============================================================================
-// 3. security.yml: both cargo install steps run quiet, locked and pinned.
+// 3. No workflow compiles a cargo plugin: prebuilt binaries only.
 // ============================================================================
 
+/// Compiling cargo-outdated, cargo-audit and cargo-deny from source took about
+/// eleven minutes of every PR (Issue #2653).
 #[test]
-fn security_workflow_cargo_installs_are_quiet_locked_and_pinned() {
-    let body = read_repo_file(".github/workflows/security.yml");
-    let installs: Vec<String> = workflow_run_commands(&body)
-        .into_iter()
-        .filter(|command| command.starts_with("cargo install"))
-        .collect();
-    assert!(
-        installs.len() >= 2,
-        "security.yml must install cargo-audit and cargo-deny; found {} install step(s) \
-         (Issue #2555)",
-        installs.len()
-    );
-    for install in &installs {
-        assert!(
-            is_quiet_locked_pinned_install(install),
-            "every security.yml `cargo install` must carry `-q`, `--locked` and \
-             `--version X` (Issue #2555): {install}"
-        );
+fn workflows_install_cargo_tools_as_prebuilt_binaries() {
+    let workflows = repo_root().join(".github/workflows");
+    let mut scanned = 0usize;
+    for entry in fs::read_dir(&workflows).expect("read .github/workflows") {
+        let path = entry.expect("readable directory entry").path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("yml") {
+            continue;
+        }
+        let body = fs::read_to_string(&path).expect("readable workflow");
+        for command in workflow_run_commands(&body) {
+            assert!(
+                !command.lines().any(|line| line.contains("cargo install")),
+                "{} compiles a cargo tool; use the pinned taiki-e/install-action \
+                 (Issue #2653): {command}",
+                path.display()
+            );
+        }
+        scanned += 1;
     }
+    assert!(scanned >= 5, "expected several workflows, saw {scanned}");
 }
 
 // ============================================================================
@@ -398,21 +383,6 @@ fn libtest_quiet_detector_rejects_a_loud_command() {
     assert!(
         !has_libtest_quiet("cargo test -q --lib"),
         "`-q` before `--` is cargo's flag, not the test binary's"
-    );
-}
-
-#[test]
-fn install_detector_rejects_an_unquiet_or_unpinned_install() {
-    assert!(
-        is_quiet_locked_pinned_install("cargo install -q --locked --version 0.22.1 cargo-audit"),
-        "positive control"
-    );
-    assert!(!is_quiet_locked_pinned_install(
-        "cargo install --locked --version 0.22.1 cargo-audit"
-    ));
-    assert!(
-        !is_quiet_locked_pinned_install("cargo install -q cargo-audit"),
-        "no --locked and no --version pin"
     );
 }
 

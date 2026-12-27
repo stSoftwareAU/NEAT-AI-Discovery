@@ -45,8 +45,10 @@ jobs:
           persist-credentials: false
       # actions/setup-node@v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        # An exact patched release, never a floating major (Issue #2650). Must
+        # satisfy the pinned renovate CLI's `engines.node` (^24.11.0).
         with:
-          node-version: "22"
+          node-version: "24.24.0"
       - name: Install renovate CLI
         # Version-pinned and lifecycle scripts disabled to harden the supply
         # chain (Issue #1484): a poisoned release cannot silently bump the

@@ -77,7 +77,6 @@ const GUARDED_STEPS: &[&str] = &[
     "Check for source changes and increment version",
     "Check if there are changes",
     "Free up runner disk space",
-    "Clean intermediate artefacts before tests",
     "Check for required files",
     "Validate Cargo.toml",
     "Check documentation",
