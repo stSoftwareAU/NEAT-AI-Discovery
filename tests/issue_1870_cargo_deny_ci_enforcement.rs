@@ -66,9 +66,8 @@ fn security_workflow_installs_cargo_deny_pinned() {
         "the install action must be pinned to a commit SHA: {action}"
     );
     let tools = line("tool:");
-    let version = tools
+    let (_, version) = tools
         .split_once("cargo-deny@")
-        .map(|(_, version)| version)
         .unwrap_or_else(|| panic!("cargo-deny must pin an exact version: {tools}"));
     assert!(
         version.starts_with(|c: char| c.is_ascii_digit()) && version.matches('.').count() == 2,
