@@ -216,15 +216,11 @@ the gate runs on milestone sub-issue PRs too, not just the rollup into `Develop`
   `fuzz/Cargo.lock` via `quality/fuzz_lockfile.sh sync` (Issue #2573), and the
   lockfile diff is guarded: the job fails if `fuzz/Cargo.lock` changes beyond
   the path package's `version` line
-- `quality` — fmt check, Clippy, library build (`cargo build -q --lib`), an
-  intermediate-artefact cleanup, then tests. It runs **neither** `cargo check`
-  nor a doc build: no workflow builds the docs (see
-  [`docs/ci-doc-build-step.md`](docs/ci-doc-build-step.md)), so run
-  `./scripts/doc-check.sh` — or the full `./quality.sh` — locally. Its test
-  command is
-  `cargo test -q --lib --tests --bins --all-features -- --test-threads=2`
-  — against the documented local command, CI adds `--bins`, which selects
-  nothing because the crate declares no `[[bin]]` targets
+- `quality` — fmt check, Clippy and library build (`cargo build -q --lib`).
+  It runs **neither** `cargo check` nor a doc build: no workflow builds the
+  docs (see [`docs/ci-doc-build-step.md`](docs/ci-doc-build-step.md)), so run
+  `./scripts/doc-check.sh` — or the full `./quality.sh` — locally. The test
+  suite runs once per PR, in the `Coverage` check below (Issue #2652)
 - `spell-check` — runs codespell on the codebase. codespell is installed with
   `pip install --quiet --user --require-hashes -r
   .github/requirements/codespell-requirements.txt`, so the version and the
@@ -256,10 +252,13 @@ the gate runs on milestone sub-issue PRs too, not just the rollup into `Develop`
   otherwise auto-migrate. Note that `packageRules` **ordering is load-bearing**
   — the last matching rule wins, so the internal `stSoftwareAU/*` bypass must
   stay the final entry
-- `Coverage` (separate workflow `.github/workflows/cargo-quality.yml`) — builds
-  and uploads Codecov coverage. It carries no fmt or Clippy step: those live in
-  `ci.yml/quality` and running them twice doubled CI time for an identical
-  result (Issue #1636)
+- `Coverage` (separate workflow `.github/workflows/cargo-quality.yml`) — runs
+  the full test suite and uploads Codecov coverage. It is the only CI run of
+  the suite, so a test failure shows here (Issue #2652). Its command is
+  `cargo llvm-cov --all-features --lcov --output-path lcov.info -- --test-threads=2`,
+  which selects the same tests as the local command. It carries no fmt or
+  Clippy step: those live in `ci.yml/quality` and running them twice doubled CI
+  time for an identical result (Issue #1636)
 - `MSRV` (separate workflow `.github/workflows/msrv.yml`) — checks every
   target with the toolchain Cargo.toml declares as `rust-version` (1.95), so
   code needing a newer rustc fails on the PR rather than on fleet hosts. The

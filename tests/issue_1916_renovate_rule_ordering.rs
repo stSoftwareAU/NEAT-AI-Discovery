@@ -357,4 +357,15 @@ fn ci_validates_the_renovate_config() {
         "the renovate CLI must be installed at a pinned version with \
          lifecycle scripts disabled (Issue #1484)"
     );
+    // A floating major runs whatever Node the runner has cached (Issue #2650).
+    let node = body
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("node-version: "))
+        .expect("the workflow must pin its Node.js version")
+        .trim_matches('"');
+    let parts: Vec<&str> = node.split('.').collect();
+    assert!(
+        parts.len() == 3 && parts.iter().all(|part| part.parse::<u32>().is_ok()),
+        "node-version must be an exact release, not a floating line: {node}"
+    );
 }

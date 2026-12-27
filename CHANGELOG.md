@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+#### CI runs the test suite once and compiles no cargo tools (Issues #2650, #2651, #2652, #2653)
+
+- The `quality` job no longer repeats the test suite. The required `Coverage`
+  check already runs the same tests with the same features (Issue #2652).
+- `cargo-outdated`, whose output nothing read, is gone from the version bump,
+  and `cargo-audit` and `cargo-deny` install as pinned, checksum-verified
+  binaries instead of being compiled on every PR (Issue #2653).
+- CodeQL also scans pull requests into `milestone/*` (Issue #2651).
+- The Renovate config check runs on an exact patched Node.js 24, the line the
+  pinned Renovate CLI requires, instead of a floating Node.js 22 (Issue #2650).
+
 #### A crashed Semgrep scan fails its check (NEAT-AI#4425)
 
 `semgrep ci` exits 0 by default when Semgrep itself fails, so the check could
