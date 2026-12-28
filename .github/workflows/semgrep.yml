@@ -22,28 +22,13 @@ jobs:
   semgrep:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    # SAST scan over the tree — light job, 10 minute cap
-    # (Issue #1287).
-    timeout-minutes: 10
-    container:
-      # Pinned to semgrep/semgrep 1.163.0 (Issue #1258), carrying BOTH the
-      # release tag and the multi-arch manifest digest (Issue #2035). The
-      # digest is what the runner resolves, so the image stays immutable;
-      # the tag is the version an updater resolves a bump *from* — a bare
-      # digest names no version, so Renovate's github-actions manager,
-      # Dependabot's docker ecosystem and bump-deps.sh alike have nothing
-      # to key a rotation off and the pin freezes forever. Both parts must
-      # move together: `tests/issue_2035_container_image_tag_pin.rs`
-      # enforces the shape.
-      image: semgrep/semgrep:1.163.0@sha256:7cad2bc2d1e44f87f0bf4be6d1fa23aa90fb72015bebc89fb91385d813987a03
+    timeout-minutes: 20
     steps:
-      # Pinned to actions/checkout v6.0.2 (Node.js 24). Replaces v4.2.2.
-      # persist-credentials: false — this job only reads the tree for the
-      # SAST scan; it never pushes back or fetches private submodules, so
-      # the GITHUB_TOKEN must not be written to .git/config (Issue #1648).
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
+      # The scan and its one pinned Semgrep version are NEAT-AI-core's composite
+      # action, shared by the whole family (NEAT-AI-core#1106). It checks the
+      # tree out without persisted credentials, and it fails when Semgrep itself
+      # fails. A new Semgrep version arrives as a bump of this pin.
+      #
       # Exclude renovate-missing-minimum-release-age (Issue #1490): this
       # repo enforces a deliberate, tested supply-chain quarantine of
       # >=24h (Issue #1234) via an explicit
@@ -64,14 +49,8 @@ jobs:
       # `a_new_zero_age_rule_outside_the_internal_bypass_is_detected`
       # pin the failure modes. Only the stSoftwareAU/* bypass rule may
       # set 0. bump-deps.sh enforces the same window at bump time.
-      #
-      # Issue #2558: `semgrep ci` rejects an app token combined with an
-      # explicit `--config`, so this step is a plain scan. No app token is
-      # in scope at step, job or workflow level. `--no-suppress-errors` makes the
-      # job fail when Semgrep itself fails; by default `semgrep ci` exits 0
-      # there, so a crashed scan would pass.
-      - run: |
-          set -euo pipefail
-          semgrep ci --config p/default --no-suppress-errors \
-            --exclude-rule package_managers.renovate.renovate-missing-minimum-release-age.renovate-missing-minimum-release-age \
-            --exclude-rule renovate-missing-minimum-release-age
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/semgrep@02b576d512f8c638f9839d4ab398fdd2267a1e5b # v0.48.5
+        with:
+          exclude-rules: >-
+            package_managers.renovate.renovate-missing-minimum-release-age.renovate-missing-minimum-release-age
+            renovate-missing-minimum-release-age

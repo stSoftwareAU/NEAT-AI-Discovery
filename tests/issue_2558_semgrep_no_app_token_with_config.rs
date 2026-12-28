@@ -1,7 +1,8 @@
 //! Issue #2558: the `semgrep` scan in `.github/workflows/semgrep.yml` must not
 //! have `SEMGREP_APP_TOKEN` in scope. `semgrep ci` rejects an app token combined
 //! with an explicit `--config`, so the scan step is a plain scan with no app
-//! token at step, job or workflow level.
+//! token at step, job or workflow level. The scan itself is NEAT-AI-core's
+//! shared action (NEAT-AI-core#1106), which sees any `env:` set above it.
 //!
 //! This test reads the workflow as plain text (no YAML parser is in the
 //! dependency tree). A line counts as carrying the token when its non-comment
@@ -44,10 +45,18 @@ fn token_in_scope_lines(yaml: &str) -> Vec<usize> {
         .collect()
 }
 
-/// True when a non-comment line carries the explicit scan invocation.
-fn has_semgrep_ci_config_invocation(yaml: &str) -> bool {
+/// The `uses:` references of the workflow's steps, comments cut off.
+fn step_actions(yaml: &str) -> Vec<&str> {
     yaml.lines()
-        .any(|line| code_part(line).contains("semgrep ci --config"))
+        .filter_map(|line| {
+            let code = code_part(line).trim_start();
+            code.strip_prefix("- ")
+                .unwrap_or(code)
+                .trim_start()
+                .strip_prefix("uses:")
+        })
+        .map(str::trim)
+        .collect()
 }
 
 #[test]
@@ -60,29 +69,23 @@ fn real_semgrep_yml_puts_no_app_token_in_scope() {
          `semgrep ci` rejects an app token with an explicit --config \
          (Issue #2558); offending lines: {hits:?}",
     );
-    // Positive control: the scan must still be present, so an emptied file
-    // cannot pass the check above.
-    assert!(
-        has_semgrep_ci_config_invocation(&body),
-        "semgrep.yml must still contain the non-comment `semgrep ci --config` \
-         invocation (Issue #2558 positive control)",
-    );
 }
 
-/// `semgrep ci` exits 0 by default when Semgrep itself fails, so without
-/// `--no-suppress-errors` a crashed scan passes (NEAT-AI#4425).
+/// The one step is the family's shared scan at a commit, so an emptied file
+/// cannot pass the check above. Any commit SHA passes: Dependabot moves it.
 #[test]
-fn real_semgrep_yml_fails_when_semgrep_itself_fails() {
+fn real_semgrep_yml_runs_the_shared_scan_at_a_commit() {
     let body = load_semgrep_yml();
-    let scans: Vec<&str> = body
-        .lines()
-        .map(code_part)
-        .filter(|line| line.contains("semgrep ci"))
-        .collect();
-    assert_eq!(scans.len(), 1, "expected one `semgrep ci` call: {scans:?}");
+    let actions = step_actions(&body);
+    let [action] = actions.as_slice() else {
+        panic!("semgrep.yml must have exactly one `uses:` step: {actions:?}");
+    };
+    let sha = action
+        .strip_prefix("stSoftwareAU/NEAT-AI-core/.github/actions/semgrep@")
+        .unwrap_or_else(|| panic!("semgrep.yml must run core's shared scan, not `{action}`"));
     assert!(
-        scans[0].contains("--no-suppress-errors"),
-        "`semgrep ci` must pass --no-suppress-errors: {scans:?}",
+        sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+        "the shared scan must be pinned to a 40-character commit SHA, not `{sha}`"
     );
 }
 
