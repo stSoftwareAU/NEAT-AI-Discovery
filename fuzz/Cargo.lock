@@ -628,9 +628,9 @@ dependencies = [
 
 [[package]]
 name = "flate2"
-version = "1.1.11"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+checksum = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7"
 dependencies = [
  "zlib-rs",
 ]
@@ -1083,12 +1083,12 @@ dependencies = [
 
 [[package]]
 name = "neat-compact-f32"
-version = "0.50.0"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.50.0#6cecdd36dbd6706e423c9ab640fc34e14858c074"
+version = "0.50.3"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.50.3#d48e933ea752456721fef3d2750cc7d604b90535"
 
 [[package]]
 name = "neat_ai_discovery"
-version = "0.74.408"
+version = "0.74.409"
 dependencies = [
  "anyhow",
  "arrow",
@@ -1375,9 +1375,9 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
