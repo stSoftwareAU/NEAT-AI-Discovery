@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+#### Gradient flow takes its slopes from core (NEAT-AI-core#1103)
+
+The focus analysis kept its own table of activation slopes. It now asks
+NEAT-AI-core, as training does. The old table did not know the 14 names that
+core stores in mixed case, such as `Softplus`, `Swish`, `Mish` and `ReLU6`, and
+took their slope to be 1. It also gave `SQUARE` a negative size below zero. The
+gradient figures of neurons with those activations change, and a `ReLU6` neuron
+can now be reported dead or saturated.
+
 #### Bot commits go through core's shared push (NEAT-AI-core#1105)
 
 The version bump, the formatting fixes and the family sync now commit and push

@@ -12,10 +12,13 @@
 //! reads from a parquet file.
 
 #![allow(clippy::cast_possible_truncation)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
+use neat_ai_discovery::activations::apply_scalar_squash;
 use neat_ai_discovery::focus::{GradientFlowStats, compute_gradient_flow_stats};
 use neat_ai_discovery::parquet_format::write_records_to_parquet;
 use neat_ai_discovery::types::DiscoverRecord;
 use neat_ai_discovery::{CreatureJson, NeuronJson, SynapseJson};
+use neat_compact_f32::squash::{SquashType, squash_name};
+use std::collections::BTreeSet;
 use tempfile::NamedTempFile;
 
 /// Build a creature with the given hidden neurons (each with a specified squash)
@@ -398,4 +401,69 @@ fn elu_negative_values_have_non_zero_gradient() {
         "ELU should have positive gradient for negative values, got {}",
         elu_stats.avg_gradient_magnitude
     );
+}
+
+// =============================================================================
+// Every activation: the slope is the one that core trains with
+// (NEAT-AI-core#1103)
+// =============================================================================
+
+/// The gradient, saturation and dead ratio of one neuron that saw `values`.
+fn flow_of(squash: &str, values: &[f32]) -> GradientFlowStats {
+    let creature = make_creature_with_squashes(&[("h", squash)]);
+    let records: Vec<(f32, f32)> = values.iter().map(|&value| (value, 0.0)).collect();
+    let file = write_temp_parquet(&make_records("h", &records));
+    let stats = compute_gradient_flow_stats(file.path().to_str().unwrap(), &creature)
+        .expect("compute gradient stats");
+    *stats.get("h").expect("stats for h")
+}
+
+#[test]
+fn the_gradient_is_the_slope_of_the_activation() {
+    // Not where a function has a corner, a step or a cap.
+    const VALUES: [f32; 4] = [-1.2, -0.4, 0.3, 1.1];
+    const STEP: f32 = 0.01;
+
+    let names = (0..=u8::MAX).map(|code| squash_name(SquashType::from(code)));
+    let names: BTreeSet<&str> = names.collect();
+    let mut checked = 0;
+    for name in names {
+        for value in VALUES {
+            let gradient = flow_of(name, &[value]).avg_gradient_magnitude;
+            let expected = match name {
+                "MINIMUM" | "MAXIMUM" | "IF" => 1.0,
+                // Core trains `1 / x` with the slope of `1 / (1 + |x|)`.
+                "StdInverse" => (1.0 + value.abs()).powi(-2),
+                _ => {
+                    let at = |x| apply_scalar_squash(name, x).expect("a scalar activation");
+                    ((at(value + STEP) - at(value - STEP)) / (2.0 * STEP)).abs()
+                }
+            };
+            let tolerance = 0.005 * expected.max(1.0);
+            assert!(
+                (gradient - expected).abs() < tolerance,
+                "{name} at {value}: {gradient}, and its slope is {expected}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 30 * VALUES.len(), "only {checked} were checked");
+}
+
+#[test]
+fn a_name_is_read_the_same_in_any_case() {
+    for (stored, upper) in [("ReLU6", "RELU6"), ("Softplus", "SOFTPLUS")] {
+        let values = [-2.0, 0.5, 7.0];
+        let (stored, upper) = (flow_of(stored, &values), flow_of(upper, &values));
+        assert_eq!(stored.avg_gradient_magnitude, upper.avg_gradient_magnitude);
+        assert_eq!(stored.saturation_ratio, upper.saturation_ratio);
+        assert_eq!(stored.dead_ratio, upper.dead_ratio);
+    }
+    assert!(flow_of("ReLU6", &[-2.0]).dead_ratio > 0.99);
+    assert!(flow_of("RELU", &[-2.0]).dead_ratio > 0.99);
+}
+
+#[test]
+fn a_name_that_nobody_knows_lets_the_gradient_through() {
+    assert_eq!(flow_of("NO_SUCH", &[0.7]).avg_gradient_magnitude, 1.0);
 }

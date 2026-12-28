@@ -27,6 +27,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use neat_compact_f32::derivative::apply_derivative;
 use neat_compact_f32::squash::{SquashType, apply_squash, squash_name, squash_type_from_name};
 
 /// Uppercase, canonical-ish name for an activation.
@@ -88,6 +89,14 @@ pub fn is_known_squash_name(name: &str) -> bool {
 /// Returns true if the squash is an *aggregate* neuron (not a pure `f(value)`).
 pub fn is_aggregate_squash(name: &str) -> bool {
     parse_squash(name).is_some_and(SquashType::is_aggregate)
+}
+
+/// The slope of `name` at `x`, as NEAT-AI-core has it for training.
+///
+/// Returns `None` for an aggregate squash and for a name that core doesn't know.
+pub fn scalar_slope(name: &str, x: f32) -> Option<f32> {
+    let squash = parse_squash(name).filter(|squash| !squash.is_aggregate())?;
+    Some(apply_derivative(squash, x))
 }
 
 /// Apply a scalar squash `f(x)` for the given activation name.
