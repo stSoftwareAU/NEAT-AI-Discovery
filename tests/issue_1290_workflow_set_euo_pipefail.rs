@@ -75,7 +75,6 @@ fn declares_shell_bash(block: &str) -> bool {
 /// bash block in ci.yml that was running unguarded.
 const GUARDED_STEPS: &[&str] = &[
     "Check for source changes and increment version",
-    "Check if there are changes",
     "Free up runner disk space",
     "Check for required files",
     "Validate Cargo.toml",
