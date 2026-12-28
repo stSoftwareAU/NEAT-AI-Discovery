@@ -15,10 +15,10 @@
 //!   2. The block sets `contents: read`.
 //!   3. Issue #2102: the jobs that push commits (`version-increment` and
 //!      `auto-format` in ci.yml, `family-sync` in family-sync.yml) grant the
-//!      `GITHUB_TOKEN` no write scope. They push with the `ACTIONS_PUSH` PAT
-//!      through an explicit remote URL and check out with
-//!      `persist-credentials: false`, so a write grant would be unused
-//!      privilege.
+//!      `GITHUB_TOKEN` no write scope. They push through core's `bot-push`
+//!      action with the push App's token or the `ACTIONS_PUSH` PAT, never the
+//!      `GITHUB_TOKEN`, and check out with `persist-credentials: false`, so a
+//!      write grant would be unused privilege.
 
 use std::fs;
 use std::path::Path;
@@ -134,6 +134,11 @@ fn pat_pushing_jobs_grant_github_token_no_write() {
             block.contains("secrets.ACTIONS_PUSH") && block.contains("persist-credentials: false"),
             "job `{job_name}` in {file} must push via the ACTIONS_PUSH PAT with \
              `persist-credentials: false` (Issue #1868)",
+        );
+        assert!(
+            block.contains("allow-github-token: \"false\""),
+            "job `{job_name}` in {file} must not let bot-push fall back to the \
+             GITHUB_TOKEN, which may not write here (NEAT-AI-core#1105)",
         );
         assert!(
             write_scopes(block).is_empty(),

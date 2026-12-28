@@ -9,8 +9,8 @@
 //! access via the PAT.
 //!
 //! The fix keeps the credential off disk: every checkout in `ci.yml` sets
-//! `persist-credentials: false`, and the PAT reaches only the individual steps
-//! that talk to the remote, through an `env:` block.
+//! `persist-credentials: false`, and the PAT reaches only core's shared
+//! `bot-push` action, which does every commit and push (NEAT-AI-core#1105).
 //!
 //! This test reads `ci.yml` as plain text (no YAML parser is in the dependency
 //! tree).
@@ -71,59 +71,62 @@ fn actions_push_pat_is_never_handed_to_checkout() {
         assert!(
             !(trimmed.starts_with("token:") && trimmed.contains("secrets.ACTIONS_PUSH")),
             "ci.yml:{} passes the write-capable ACTIONS_PUSH PAT to a checkout step; \
-             supply it via an `env:` block on the step that pushes instead (Issue #1868)",
+             pass it to core's bot-push action instead (Issue #1868)",
             lineno + 1,
         );
     }
 }
 
 #[test]
-fn actions_push_pat_is_only_exposed_as_a_step_env_var() {
+fn actions_push_pat_reaches_only_the_shared_bot_push_action() {
     let body = load_ci_yml();
-    let mut references = 0_usize;
-    for line in body.lines() {
-        if !line.contains("secrets.ACTIONS_PUSH") {
+    let mut pushes = Vec::new();
+    for (name, block) in steps(&body) {
+        if !block.contains("secrets.ACTIONS_PUSH") {
             continue;
         }
-        references += 1;
-        let trimmed = line.trim();
         assert!(
-            trimmed.starts_with("ACTIONS_PUSH_TOKEN:"),
-            "ACTIONS_PUSH must only be bound to the `ACTIONS_PUSH_TOKEN` env var of a \
-             remote-facing step, found: `{trimmed}` (Issue #1868)",
+            block.contains("uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@"),
+            "step `{name}` is given the ACTIONS_PUSH PAT but is not core's bot-push \
+             action (Issue #1868, NEAT-AI-core#1105)",
         );
+        assert!(
+            block.contains("push-pat: ${{ secrets.ACTIONS_PUSH }}"),
+            "step `{name}` must pass the ACTIONS_PUSH PAT as `push-pat`, so its push \
+             re-triggers workflows (AGENTS.md, Issue #1868)",
+        );
+        pushes.push(name);
     }
-    assert!(
-        references > 0,
-        "ci.yml must still use the ACTIONS_PUSH PAT for its pushes so they re-trigger \
-         workflows (AGENTS.md, Issue #1868)",
+    assert_eq!(
+        pushes,
+        [
+            "Commit and push the version bump",
+            "Commit and push the formatting fixes",
+        ],
     );
 }
 
+/// A step's own push could report success when nothing reached the branch, and
+/// would put the credential in git's arguments (NEAT-AI-core#1105).
 #[test]
-fn remote_facing_steps_authenticate_with_an_explicit_url() {
-    let body = load_ci_yml();
-    let authenticated: Vec<(String, String)> = steps(&body)
-        .into_iter()
-        .filter(|(_, block)| block.contains("ACTIONS_PUSH_TOKEN:"))
-        .collect();
-
-    assert!(
-        !authenticated.is_empty(),
-        "no step binds ACTIONS_PUSH_TOKEN — the pushes would fail without the PAT \
-         (Issue #1868)",
-    );
-
-    for (name, block) in authenticated {
-        assert!(
-            block.contains("https://x-access-token:${ACTIONS_PUSH_TOKEN}@github.com/"),
-            "step `{name}` binds ACTIONS_PUSH_TOKEN but does not use it in an \
-             authenticated remote URL (Issue #1868)",
-        );
-        assert!(
-            !block.contains("git remote set-url"),
-            "step `{name}` must not write the credential back into `.git/config` \
-             (Issue #1868)",
-        );
+fn no_workflow_has_its_own_push() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let mut read = 0_usize;
+    for entry in fs::read_dir(&dir).expect("read .github/workflows") {
+        let path = entry.expect("read a workflow entry").path();
+        let body =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        read += 1;
+        for (lineno, line) in body.lines().enumerate() {
+            let code = line.trim_start();
+            assert!(
+                code.starts_with('#')
+                    || !(code.contains("git push") || code.contains("x-access-token")),
+                "{}:{} must leave the push to core's bot-push action",
+                path.display(),
+                lineno + 1,
+            );
+        }
     }
+    assert!(read > 0, "no workflow was read from {}", dir.display());
 }
