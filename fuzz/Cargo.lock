@@ -1088,7 +1088,7 @@ source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.50.5#925d6e742
 
 [[package]]
 name = "neat_ai_discovery"
-version = "0.74.409"
+version = "0.74.410"
 dependencies = [
  "anyhow",
  "arrow",
