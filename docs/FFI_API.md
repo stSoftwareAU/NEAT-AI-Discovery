@@ -402,6 +402,17 @@ those threads may keep the host process alive after all FFI work has finished.
 - **Output**: no return value
 - **Idempotent**: safe to call multiple times and from any thread.
 
+### Library Stays Loaded on Linux (Issue #2662)
+
+On Linux the library is linked with `-z nodelete` (from `build.rs`), so
+`Deno.dlopen`'s close, including the one when the worker that opened it ends,
+leaves the code mapped until the process exits and Rust's thread-exit clean-up
+never runs unmapped code. A later open in the same process reuses the same
+mapping and its global state, so a rebuilt library is picked up only by a new
+process. Other platforms are linked without the flag, and the ordering in the
+[GPU lifecycle contract](#gpu-lifecycle-contract-issue-2588) still applies
+everywhere.
+
 ### Discovery Directory Cleanup (`cleanup_discovery_dir`, Issue #1100)
 
 Atomically remove a single discovery temp directory tree in one recursive call,

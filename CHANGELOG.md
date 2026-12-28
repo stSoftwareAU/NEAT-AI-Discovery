@@ -141,6 +141,13 @@ detection behaviour are unchanged.
 
 ### Fixed
 
+#### The library stays in memory on Linux after its worker ends (Issue #2662)
+
+Closing the library, as Deno does when the worker that opened it ends, unmapped
+it while Rust's thread-exit clean-up could still be due to run in it, which
+could crash the whole process. On Linux the cdylib is now linked with
+`-z nodelete`, so a rebuilt library is picked up only by a new process.
+
 #### Sentinel detectors judge an input by the outputs' errors (Issue #2637)
 
 Sentinel gating and observation range judged an input by the input's own
