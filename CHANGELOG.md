@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+#### Bot commits go through core's shared push (NEAT-AI-core#1105)
+
+The version bump, the formatting fixes and the family sync now commit and push
+with NEAT-AI-core's `bot-push` action in place of three steps of their own. An
+unreachable GitHub or a refused push fails the job, and Dependabot moves the pin.
+
 #### The Semgrep check runs NEAT-AI-core's shared scan (NEAT-AI-core#1106)
 
 Semgrep moves from 1.163.0 to the family's 1.175.0, which one shared action now

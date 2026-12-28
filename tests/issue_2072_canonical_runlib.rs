@@ -483,47 +483,54 @@ fn family_sync_fails_the_job_when_the_canonical_copy_cannot_be_fetched() {
     );
 }
 
-/// A drifted copy must be refreshed on the PR branch, rebasing first so a
-/// branch another job moved is not rejected as a non-fast-forward.
+/// A drifted copy must be refreshed on the PR branch by core's shared push,
+/// which rebases first and fails when the push does (NEAT-AI-core#1105).
 #[test]
 fn family_sync_commits_and_pushes_the_refreshed_copy() {
-    for path in [
-        "scripts/runlib.sh",
-        "scripts/cargo-build-cleanup.sh",
-        "scripts/family-pins.sh",
-        "Cargo.toml",
-        "Cargo.lock",
-        "fuzz/Cargo.toml",
-        "fuzz/Cargo.lock",
+    let (_, commit) = FAMILY_SYNC
+        .split_once("uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@")
+        .expect("family-sync must push through core's bot-push action");
+    let (_, paths) = commit
+        .split_once("add-paths: >-\n")
+        .expect("family-sync must name the files its patch may change");
+    let paths: Vec<&str> = paths
+        .lines()
+        .map(str::trim)
+        .take_while(|line| !line.contains(':'))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "scripts/runlib.sh",
+            "scripts/cargo-build-cleanup.sh",
+            "scripts/family-pins.sh",
+            "Cargo.toml",
+            "Cargo.lock",
+            "fuzz/Cargo.toml",
+            "fuzz/Cargo.lock",
+        ],
+        "family-sync must commit canonical helpers and both checked dependency graphs together"
+    );
+    for required in [
+        "branch: ${{ github.head_ref }}",
+        "patch-artifact: family-sync",
+        "commit-message: \"chore: sync canonical scripts and checked family dependencies\"",
     ] {
         assert!(
-            FAMILY_SYNC.contains(&format!("--include={path} ")),
-            "family-sync must commit canonical helpers and both checked dependency graphs together: {path}"
+            commit.contains(required),
+            "family-sync's bot-push step must set `{required}`"
         );
     }
     for required in [
         "./bump-deps.sh",
         "cargo test --lib --tests --all-features -- --test-threads=2",
+        "name: family-sync\n          path: ${{ runner.temp }}/change.patch",
     ] {
         assert!(
             FAMILY_SYNC.contains(required),
-            "family-sync must retain the dependency and full-test gates: {required}"
+            "family-sync must retain the dependency and full-test gates and hand over its patch: {required}"
         );
     }
-    assert!(
-        FAMILY_SYNC.contains(
-            "git commit -m \"chore: sync canonical scripts and checked family dependencies\""
-        ),
-        "family-sync must commit the refreshed copy"
-    );
-    assert!(
-        FAMILY_SYNC.contains("git rebase FETCH_HEAD"),
-        "family-sync must rebase onto the branch head before pushing"
-    );
-    assert!(
-        FAMILY_SYNC.contains("git push \"$REMOTE_URL\" \"HEAD:$HEAD_REF\""),
-        "family-sync must push the refreshed copy back to the PR branch"
-    );
 }
 
 /// The push credential posture must match `version-increment` in ci.yml: the
@@ -540,8 +547,8 @@ fn family_sync_keeps_the_push_token_off_disk_and_skips_forks() {
         "the ACTIONS_PUSH PAT must never be handed to actions/checkout"
     );
     assert!(
-        FAMILY_SYNC.contains("x-access-token:${ACTIONS_PUSH_TOKEN}@github.com"),
-        "the PAT must reach git only through an explicit authenticated remote URL"
+        FAMILY_SYNC.contains("push-pat: ${{ secrets.ACTIONS_PUSH }}"),
+        "the PAT must reach only core's bot-push action"
     );
     assert!(
         FAMILY_SYNC.contains("github.event.pull_request.head.repo.full_name == github.repository"),
