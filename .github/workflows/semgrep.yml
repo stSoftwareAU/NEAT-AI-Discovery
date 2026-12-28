@@ -49,7 +49,7 @@ jobs:
       # `a_new_zero_age_rule_outside_the_internal_bypass_is_detected`
       # pin the failure modes. Only the stSoftwareAU/* bypass rule may
       # set 0. bump-deps.sh enforces the same window at bump time.
-      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/semgrep@02b576d512f8c638f9839d4ab398fdd2267a1e5b # v0.48.5
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/semgrep@0e4e858a586d05a4b5e397e305eadf887896cf8c # v0.50.1
         with:
           exclude-rules: >-
             package_managers.renovate.renovate-missing-minimum-release-age.renovate-missing-minimum-release-age
