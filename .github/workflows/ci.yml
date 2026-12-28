@@ -31,8 +31,9 @@ concurrency:
 
 # Minimal top-level permissions — narrow the default GITHUB_TOKEN scope to
 # read-only for every job. The jobs that push (version-increment, auto-format)
-# push with the ACTIONS_PUSH PAT, not the GITHUB_TOKEN, so they need no write
-# grant either (Issue #2102).
+# push through core's bot-push action with the push App's token or the
+# ACTIONS_PUSH PAT, not the GITHUB_TOKEN, so they need no write grant either
+# (Issue #2102).
 permissions:
   contents: read
 
@@ -63,38 +64,13 @@ jobs:
       uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       with:
         ref: ${{ github.head_ref }}
+        # Every branch, so the version check below can read Develop's Cargo.toml.
         fetch-depth: 0
         # The write-capable ACTIONS_PUSH PAT is NOT handed to checkout: with
         # `persist-credentials: true` (the default) it lands in `.git/config`
-        # where any later step could read it. The PAT is supplied per-step via
-        # an authenticated remote URL instead (Issue #1868).
+        # where any later step could read it. Only the bot-push step at the end
+        # is given it (Issue #1868).
         persist-credentials: false
-
-    - name: Configure Git
-      run: |
-        set -euo pipefail
-        git config user.name "github-actions[bot]"
-        git config user.email "github-actions[bot]@users.noreply.github.com"
-
-    - name: Pull latest changes
-      env:
-        HEAD_REF: ${{ github.head_ref }}
-        ACTIONS_PUSH_TOKEN: ${{ secrets.ACTIONS_PUSH }}
-        REPOSITORY: ${{ github.repository }}
-      run: |
-        set -euo pipefail
-        git pull "https://x-access-token:${ACTIONS_PUSH_TOKEN}@github.com/${REPOSITORY}.git" "$HEAD_REF"
-
-    - name: Fetch base branch
-      env:
-        ACTIONS_PUSH_TOKEN: ${{ secrets.ACTIONS_PUSH }}
-        REPOSITORY: ${{ github.repository }}
-      run: |
-        set -euo pipefail
-        REMOTE_URL="https://x-access-token:${ACTIONS_PUSH_TOKEN}@github.com/${REPOSITORY}.git"
-        git fetch "$REMOTE_URL" "+Develop:refs/remotes/origin/Develop" \
-          || git fetch "$REMOTE_URL" "+develop:refs/remotes/origin/develop" \
-          || true
 
     - name: Install Rust toolchain
       # Shared bootstrap — the rationale and the rustup invocation live in
@@ -209,22 +185,22 @@ jobs:
           fi
         fi
 
-    - name: Check if there are changes
-      id: changes
-      shell: bash
-      env:
-        HEAD_REF: ${{ github.head_ref }}
-        ACTIONS_PUSH_TOKEN: ${{ secrets.ACTIONS_PUSH }}
-        REPOSITORY: ${{ github.repository }}
-      run: |
-        set -euo pipefail
-        if ! git diff --quiet; then
-          git add -A
-          git commit -m "chore: auto-increment versions for changed projects"
-          git push "https://x-access-token:${ACTIONS_PUSH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:$HEAD_REF"
-        else
-          echo "No version changes to commit"
-        fi
+    # Core's shared push: an unreachable GitHub or a refused push fails the job
+    # (NEAT-AI-core#1105).
+    - name: Commit and push the version bump
+      uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
+      with:
+        branch: ${{ github.head_ref }}
+        commit-message: "chore: auto-increment versions for changed projects"
+        add-paths: >-
+          Cargo.toml
+          Cargo.lock
+          fuzz/Cargo.lock
+        app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
+        app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
+        push-pat: ${{ secrets.ACTIONS_PUSH }}
+        # The jobs grant GITHUB_TOKEN no write, so never fall back to it.
+        allow-github-token: "false"
 
   # Lint and build only. The test suite runs once per PR, in the required
   # `Coverage` check (cargo-quality.yml); running it here as well repeated the
@@ -438,8 +414,8 @@ jobs:
       with:
         ref: ${{ github.head_ref }}
         fetch-depth: 0
-        # Keep the ACTIONS_PUSH PAT out of `.git/config`; the push step
-        # authenticates with an explicit remote URL instead (Issue #1868).
+        # Keep the ACTIONS_PUSH PAT out of `.git/config`; only the bot-push
+        # step is given it (Issue #1868).
         persist-credentials: false
 
     - name: Ensure bash scripts are executable
@@ -472,33 +448,17 @@ jobs:
     - name: Format Code
       run: cargo fmt
 
-    - name: Check for Changes
-      id: check_changes
-      run: |
-        set -euo pipefail
-        if git diff --quiet; then
-          echo "has_changes=false" >> "$GITHUB_OUTPUT"
-        else
-          echo "has_changes=true" >> "$GITHUB_OUTPUT"
-        fi
-
-    - name: Commit Changes
-      if: steps.check_changes.outputs.has_changes == 'true'
-      run: |
-        set -euo pipefail
-        git config user.name "github-actions[bot]"
-        git config user.email "github-actions[bot]@users.noreply.github.com"
-        git commit -am "chore: apply rustfmt fixes"
-
-    - name: Push Changes
-      if: steps.check_changes.outputs.has_changes == 'true'
-      env:
-        HEAD_REF: ${{ github.head_ref }}
-        ACTIONS_PUSH_TOKEN: ${{ secrets.ACTIONS_PUSH }}
-        REPOSITORY: ${{ github.repository }}
-      run: |
-        set -euo pipefail
-        git push "https://x-access-token:${ACTIONS_PUSH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:$HEAD_REF"
+    # No `add-paths`: every tracked file rustfmt or `chmod` changed is committed.
+    - name: Commit and push the formatting fixes
+      uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
+      with:
+        branch: ${{ github.head_ref }}
+        commit-message: "chore: apply rustfmt fixes"
+        app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
+        app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
+        push-pat: ${{ secrets.ACTIONS_PUSH }}
+        # The jobs grant GITHUB_TOKEN no write, so never fall back to it.
+        allow-github-token: "false"
 
   # Shell script linting is handled by .github/workflows/shellcheck.yml
   # (quality/shellcheck.sh), which is a strict superset of `bash -n`
