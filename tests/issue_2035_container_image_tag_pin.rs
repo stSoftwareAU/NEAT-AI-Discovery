@@ -16,8 +16,9 @@
 //!
 //! These tests parse the workflow files as plain text (no YAML parser is in
 //! the dependency tree, matching the sibling workflow tests) and enforce the
-//! contract for **every** container image in **every** workflow, not just the
-//! Semgrep one.
+//! contract for **every** container image in **every** workflow. No workflow
+//! declares one today (the Semgrep scan is NEAT-AI-core's shared action,
+//! NEAT-AI-core#1106), so the gate waits for the next one.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,34 +65,41 @@ struct ImageRef {
     image: String,
 }
 
-/// Collect every `image:` value declared across the workflow files. In GitHub
-/// Actions the key appears only under `jobs.<job>.container` and
+/// Collect every `image:` value declared in one workflow. In GitHub Actions the
+/// key appears only under `jobs.<job>.container` and
 /// `jobs.<job>.services.<id>`, both of which take a container image reference.
-fn container_images() -> Vec<ImageRef> {
+fn images_in(file: &str, yaml: &str) -> Vec<ImageRef> {
     let mut found = Vec::new();
-    for path in workflow_files() {
-        let file = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .expect("workflow file name")
-            .to_string();
-        for (idx, line) in read(&path).lines().enumerate() {
-            let code = strip_comment(line);
-            let Some(rest) = code.trim_start().strip_prefix("image:") else {
-                continue;
-            };
-            let image = rest.trim().trim_matches(['"', '\''].as_slice()).to_string();
-            if image.is_empty() {
-                continue;
-            }
-            found.push(ImageRef {
-                file: file.clone(),
-                line: idx + 1,
-                image,
-            });
+    for (idx, line) in yaml.lines().enumerate() {
+        let code = strip_comment(line);
+        let Some(rest) = code.trim_start().strip_prefix("image:") else {
+            continue;
+        };
+        let image = rest.trim().trim_matches(['"', '\''].as_slice()).to_string();
+        if image.is_empty() {
+            continue;
         }
+        found.push(ImageRef {
+            file: file.to_string(),
+            line: idx + 1,
+            image,
+        });
     }
     found
+}
+
+/// Every container image declared across the workflow files.
+fn container_images() -> Vec<ImageRef> {
+    workflow_files()
+        .iter()
+        .flat_map(|path| {
+            let file = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("workflow file name");
+            images_in(file, &read(path))
+        })
+        .collect()
 }
 
 /// Validate a container image reference: it must carry an explicit,
@@ -144,42 +152,35 @@ fn every_workflow_container_image_carries_a_tag_and_a_digest() {
     }
 }
 
+/// A parser that matches nothing would report success while enforcing nothing,
+/// so it must find both places a workflow can declare an image.
 #[test]
-fn container_image_gate_scans_at_least_one_image() {
-    // A gate that silently scans nothing reports success while enforcing
-    // nothing — the repository declares a container image, so finding none
-    // means the parser broke, not that the tree is clean.
-    let images = container_images();
-    assert!(
-        !images.is_empty(),
-        "no `image:` declaration found in any workflow — the parser in this \
-         test has stopped matching the workflow syntax (Issue #2035)"
-    );
-}
-
-#[test]
-fn semgrep_job_pins_the_semgrep_image_by_tag_and_digest() {
-    let images = container_images();
-    let semgrep: Vec<&ImageRef> = images
-        .iter()
-        .filter(|i| i.file == "semgrep.yml" && i.image.starts_with("semgrep/semgrep"))
+fn container_image_gate_finds_job_and_service_images() {
+    let yaml = r#"jobs:
+  scan:
+    container:
+      # image: commented/out:1.0.0
+      image: "example/tool:1.0.0" # trailing note
+    services:
+      db:
+        image: example/db:2.0.0
+"#;
+    let found: Vec<(usize, String)> = images_in("sample.yml", yaml)
+        .into_iter()
+        .map(|i| (i.line, i.image))
         .collect();
     assert_eq!(
-        semgrep.len(),
-        1,
-        "semgrep.yml must declare exactly one `semgrep/semgrep` container image \
-         (Issue #2035); found {}",
-        semgrep.len()
+        found,
+        vec![
+            (5, "example/tool:1.0.0".to_string()),
+            (8, "example/db:2.0.0".to_string()),
+        ]
     );
-    let image = &semgrep[0].image;
-    validate_image_pin(image).unwrap_or_else(|reason| {
-        panic!("semgrep.yml container image `{image}` is not tag+digest pinned (Issue #2035) — {reason}")
-    });
 }
 
 #[test]
 fn a_bare_digest_pin_is_rejected() {
-    // The exact pre-fix reference from semgrep.yml: immutable, but with no
+    // The Semgrep job's reference before Issue #2035: immutable, but with no
     // tag for any updater to resolve a bump from.
     let reason = validate_image_pin(
         "semgrep/semgrep@sha256:7cad2bc2d1e44f87f0bf4be6d1fa23aa90fb72015bebc89fb91385d813987a03",

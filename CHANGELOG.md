@@ -16,6 +16,11 @@ The version bump, the formatting fixes and the family sync now commit and push
 with NEAT-AI-core's `bot-push` action in place of three steps of their own. An
 unreachable GitHub or a refused push fails the job, and Dependabot moves the pin.
 
+#### The Semgrep check runs NEAT-AI-core's shared scan (NEAT-AI-core#1106)
+
+Semgrep moves from 1.163.0 to the family's 1.175.0, which one shared action now
+holds. Later versions arrive as Dependabot bumps of that action.
+
 #### CI runs the test suite once and compiles no cargo tools (Issues #2650, #2651, #2652, #2653)
 
 - The `quality` job no longer repeats the test suite. The required `Coverage`
