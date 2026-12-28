@@ -6,6 +6,7 @@
 
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use crate::CreatureJson;
+use crate::activations::{normalise_squash_name, scalar_slope};
 use crate::parquet_format::read_all_records_grouped_by_neuron;
 use crate::types::DiscoverRecord;
 use anyhow::{Context, Result};
@@ -99,244 +100,16 @@ mod saturation_thresholds {
     pub const GRADIENT_SATURATION_THRESHOLD: f32 = 0.01;
 }
 
-/// Compute the gradient (derivative) of an activation function at a given input value.
+/// The slope of `squash` at `value`, without its sign, and whether the sample is
+/// dead: a rectifier that gives nothing and learns nothing.
 ///
-/// Returns (gradient, `is_dead`) where:
-/// - gradient: The derivative f'(value)
-/// - `is_dead`: True if this is a "dead" neuron sample (zero gradient AND zero output)
-///
-/// # Arguments
-/// * `squash` - Uppercase squash function name
-/// * `value` - Pre-activation input value
+/// The slope is NEAT-AI-core's, the one that training uses. An aggregate
+/// function has none of its own, and neither has a name that nobody knows. For
+/// both, the gradient is taken to pass through.
 fn compute_activation_gradient(squash: &str, value: f32) -> (f32, bool) {
-    match squash {
-        // ReLU family - can have dead neurons
-        "RELU" => {
-            if value > 0.0 {
-                (1.0, false)
-            } else {
-                (0.0, true) // Dead: zero gradient AND zero output
-            }
-        }
-        "RELU6" => {
-            if value <= 0.0 {
-                (0.0, true) // Dead at negative end
-            } else if value >= 6.0 {
-                (0.0, false) // Saturated but not "dead" (output is 6)
-            } else {
-                (1.0, false)
-            }
-        }
-        "LEAKYRELU" => {
-            // LeakyReLU never truly dead - always has 0.01 gradient for negative inputs
-            if value >= 0.0 {
-                (1.0, false)
-            } else {
-                (0.01, false)
-            }
-        }
-        "ELU" => {
-            if value >= 0.0 {
-                (1.0, false)
-            } else {
-                // ELU'(x) = exp(x) for x < 0
-                (value.exp(), false)
-            }
-        }
-        "SELU" => {
-            const ALPHA: f32 = 1.673_263_2;
-            const LAMBDA: f32 = 1.050_701;
-            if value >= 0.0 {
-                (LAMBDA, false)
-            } else {
-                (LAMBDA * ALPHA * value.exp(), false)
-            }
-        }
-
-        // Sigmoid-family - can saturate
-        "TANH" => {
-            let tanh_val = value.tanh();
-            let gradient = 1.0 - tanh_val * tanh_val;
-            (gradient, false)
-        }
-        "LOGISTIC" => {
-            let sigmoid = if value >= 0.0 {
-                1.0 / (1.0 + (-value).exp())
-            } else {
-                let exp_x = value.exp();
-                exp_x / (1.0 + exp_x)
-            };
-            let gradient = sigmoid * (1.0 - sigmoid);
-            (gradient, false)
-        }
-        "HARD_TANH" | "CLIPPED" if value.abs() >= saturation_thresholds::HARD_TANH_THRESHOLD => {
-            (0.0, false) // Saturated but not "dead"
-        }
-        "HARD_TANH" | "CLIPPED" => (1.0, false),
-        "BIPOLAR_SIGMOID" => {
-            // 2 * sigmoid(x) - 1, derivative = 2 * sigmoid(x) * (1 - sigmoid(x))
-            let sigmoid = if value >= 0.0 {
-                1.0 / (1.0 + (-value).exp())
-            } else {
-                let exp_x = value.exp();
-                exp_x / (1.0 + exp_x)
-            };
-            (2.0 * sigmoid * (1.0 - sigmoid), false)
-        }
-        "SOFTSIGN" => {
-            // softsign'(x) = 1 / (1 + |x|)^2
-            let denom = 1.0 + value.abs();
-            (1.0 / (denom * denom), false)
-        }
-
-        // Other activations
-        "IDENTITY" => (1.0, false),
-        "ABSOLUTE" | "ABS" => {
-            if value != 0.0 {
-                (1.0, false) // |gradient| = 1 everywhere except at 0
-            } else {
-                (0.0, false) // Technically undefined at 0
-            }
-        }
-        "ARCTAN" => {
-            // arctan'(x) = 1 / (1 + x^2)
-            (1.0 / (1.0 + value * value), false)
-        }
-        "BENT_IDENTITY" => {
-            // bent_identity'(x) = x / (2 * sqrt(x^2 + 1)) + 1
-            ((value / (2.0 * (value * value + 1.0).sqrt())) + 1.0, false)
-        }
-        "CUBE" => {
-            // cube'(x) = 3x^2
-            (3.0 * value * value, false)
-        }
-        "SQUARE" => {
-            // square'(x) = 2x
-            (2.0 * value, false)
-        }
-        "GAUSSIAN" => {
-            // gaussian(x) = exp(-x^2), gaussian'(x) = -2x * exp(-x^2)
-            let safe_x = value.abs().min(100.0);
-            ((-2.0 * value * (-safe_x * safe_x).exp()).abs(), false)
-        }
-        "GELU" => {
-            // GELU gradient approximation
-            let x3 = value * value * value;
-            let tanh_arg = 0.797_884_6_f32 * (value + 0.044_715_f32 * x3);
-            let tanh_val = tanh_arg.tanh();
-            let sech2 = 1.0 - tanh_val * tanh_val;
-            let inner_deriv = 0.797_884_6_f32 * (1.0 + 3.0 * 0.044_715_f32 * value * value);
-            let gradient = 0.5 * (1.0 + tanh_val) + 0.5 * value * sech2 * inner_deriv;
-            (gradient, false)
-        }
-        "ISRU" => {
-            // ISRU(x) = x / sqrt(1 + x^2)
-            // ISRU'(x) = 1 / (1 + x^2)^(3/2)
-            let denom = (1.0 + value * value).powf(1.5);
-            (1.0 / denom, false)
-        }
-        "MISH" => {
-            // Mish(x) = x * tanh(softplus(x))
-            // Derivative is complex, approximate with numerical stability
-            let sp = if value > 20.0 {
-                value
-            } else {
-                (1.0 + value.exp()).ln()
-            };
-            let tanh_sp = sp.tanh();
-            let sech2_sp = 1.0 - tanh_sp * tanh_sp;
-            let sp_deriv = if value > 20.0 {
-                1.0
-            } else {
-                value.exp() / (1.0 + value.exp())
-            };
-            (tanh_sp + value * sech2_sp * sp_deriv, false)
-        }
-        "SOFTPLUS" => {
-            // softplus(x) = ln(1 + exp(x)), softplus'(x) = sigmoid(x)
-            let sigmoid = if value >= 0.0 {
-                1.0 / (1.0 + (-value).exp())
-            } else {
-                let exp_x = value.exp();
-                exp_x / (1.0 + exp_x)
-            };
-            (sigmoid, false)
-        }
-        "SWISH" => {
-            // Swish(x) = x * sigmoid(x)
-            // Swish'(x) = sigmoid(x) + x * sigmoid(x) * (1 - sigmoid(x))
-            let sigmoid = if value >= 0.0 {
-                1.0 / (1.0 + (-value).exp())
-            } else {
-                let exp_x = value.exp();
-                exp_x / (1.0 + exp_x)
-            };
-            (sigmoid + value * sigmoid * (1.0 - sigmoid), false)
-        }
-        "SINE" | "SINUSOID" => (value.cos().abs(), false),
-        "COSINE" => (value.sin().abs(), false),
-        "TAN" => {
-            let cos_val = value.cos();
-            if cos_val.abs() < 1e-6 {
-                (100.0, false) // Near asymptote, very high gradient
-            } else {
-                (1.0 / (cos_val * cos_val), false)
-            }
-        }
-        "EXPONENTIAL" => {
-            if value >= 88.0 {
-                (f32::MAX, false)
-            } else {
-                (value.exp(), false)
-            }
-        }
-        "LOGSIGMOID" => {
-            // logsigmoid(x) = -ln(1 + exp(-x))
-            // logsigmoid'(x) = 1 / (1 + exp(x)) = 1 - sigmoid(x)
-            let sigmoid = if value >= 0.0 {
-                1.0 / (1.0 + (-value).exp())
-            } else {
-                let exp_x = value.exp();
-                exp_x / (1.0 + exp_x)
-            };
-            (1.0 - sigmoid, false)
-        }
-        "SQRT" => {
-            if value > 0.0 {
-                (0.5 / value.sqrt(), false)
-            } else {
-                (0.0, false) // Undefined for negative, zero at boundary
-            }
-        }
-        "STDINVERSE" => {
-            // 1/x, derivative = -1/x^2
-            let eps = 1e-15_f32;
-            let safe_x = if value.abs() < eps { eps } else { value.abs() };
-            (1.0 / (safe_x * safe_x), false)
-        }
-        "COMPLEMENT" | "INVERSE" => {
-            // 1 - x, derivative = -1 (absolute value = 1)
-            (1.0, false)
-        }
-
-        // Threshold functions - gradient is zero almost everywhere
-        // but can still propagate useful information at the threshold
-        "STEP" | "BIPOLAR" => {
-            // Technically gradient = 0 everywhere except at threshold
-            // For gradient flow analysis, treat as having small gradient
-            (0.0, false)
-        }
-
-        // Aggregate functions - cannot compute scalar gradient
-        "MINIMUM" | "MAXIMUM" | "IF" | "MEAN" | "HYPOT" | "HYPOTV2" => {
-            // For aggregate functions, assume gradient passes through
-            // The actual gradient depends on which input "wins"
-            (1.0, false)
-        }
-
-        // Unknown activation - assume identity-like behaviour
-        _ => (1.0, false),
-    }
+    let gradient = scalar_slope(squash, value).map_or(1.0, f32::abs);
+    let is_rectifier = matches!(&*normalise_squash_name(squash), "RELU" | "RELU6");
+    (gradient, is_rectifier && value <= 0.0)
 }
 
 /// Check if a neuron sample is in a saturated region based on its activation function.
@@ -346,7 +119,7 @@ fn is_saturated(squash: &str, value: f32, gradient: f32) -> bool {
     use saturation_thresholds::*;
 
     // Use function-specific thresholds for common activations
-    let saturated_by_threshold = match squash {
+    let saturated_by_threshold = match &*normalise_squash_name(squash) {
         "TANH" => value.abs() > TANH_THRESHOLD,
         "LOGISTIC" => value.abs() > LOGISTIC_THRESHOLD,
         "HARD_TANH" | "CLIPPED" => value.abs() >= HARD_TANH_THRESHOLD,
@@ -474,7 +247,7 @@ pub fn compute_gradient_flow_stats(
 ///
 /// # Arguments
 /// * `neuron_uuid` - UUID of the neuron
-/// * `squash_map` - Map from neuron UUID to uppercase squash name
+/// * `squash_map` - Map from neuron UUID to squash name
 /// * `records` - Discovery records for this neuron
 ///
 /// # Returns
