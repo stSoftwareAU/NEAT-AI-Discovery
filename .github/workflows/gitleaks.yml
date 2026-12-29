@@ -1,3 +1,9 @@
+# Secret scan of every pull request's commits.
+#
+# The scan and its one pinned gitleaks are NEAT-AI-core's composite action,
+# shared by the whole family (NEAT-AI-core#1116). A secret fails the job, and so
+# does a scan that could not run. A new gitleaks arrives as a bump of the pin
+# below.
 name: Gitleaks
 
 on:
@@ -23,43 +29,9 @@ jobs:
     # Secret-scan over the PR diff — light job, 10 minute cap
     # (Issue #1287).
     timeout-minutes: 10
+    env:
+      # gitleaks looks for `.gitleaks.toml` at the root, which this repository
+      # ignores, so name the file here.
+      GITLEAKS_CONFIG: .github/gitleaks.toml
     steps:
-      # Pinned to actions/checkout v6.0.2 (Node.js 24). Replaces v4.2.2.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          fetch-depth: 0
-          # Do not persist GITHUB_TOKEN in .git/config — this job only
-          # scans the diff, it never pushes back (Issue #1645).
-          persist-credentials: false
-      - name: Install gitleaks
-        # Pin the version AND verify the artefact's SHA-256 before
-        # extracting it (Issue #1217). Without an integrity check, a
-        # tampered release tarball (compromised maintainer account,
-        # release-asset rewrite vulnerability) would execute inside CI
-        # with the runner's GITHUB_TOKEN. The expected hash is taken
-        # from the official gitleaks_8.24.3_checksums.txt published
-        # alongside the release.
-        run: |
-          set -euo pipefail
-          GITLEAKS_VERSION="8.24.3"
-          EXPECTED_SHA256="9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c"
-          # Retry the download so a transient network fault (e.g. curl exit
-          # 35 "Recv failure: Connection reset by peer") does not fail the
-          # whole job. --retry-all-errors is needed because a connection
-          # reset is not in curl's default transient-error set (Issue #1762).
-          curl -fsSLo /tmp/gitleaks.tar.gz \
-            --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 30 \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "${EXPECTED_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
-          gitleaks version
-      - name: Scan for secrets
-        run: |
-          set -euo pipefail
-          gitleaks detect \
-            --source . \
-            --config .github/gitleaks.toml \
-            --log-opts "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" \
-            --redact \
-            --verbose
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/gitleaks@b5dda65a4b072547b12a7beb50cd154adf21f489  # v0.50.14
