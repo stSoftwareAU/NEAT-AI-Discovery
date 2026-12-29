@@ -25,6 +25,13 @@ The version bump, the formatting fixes and the family sync now commit and push
 with NEAT-AI-core's `bot-push` action in place of three steps of their own. An
 unreachable GitHub or a refused push fails the job, and Dependabot moves the pin.
 
+#### The secret scan runs NEAT-AI-core's shared scan (NEAT-AI-core#1116)
+
+gitleaks moves from 8.24.3 to the family's 8.30.1, which one shared action now
+holds. Later versions arrive as Dependabot bumps of that action. A scan that
+cannot see the pull request's commits fails. The download checks and their tests
+now live in core.
+
 #### The Semgrep check runs NEAT-AI-core's shared scan (NEAT-AI-core#1106)
 
 Semgrep moves from 1.163.0 to the family's 1.175.0, which one shared action now
