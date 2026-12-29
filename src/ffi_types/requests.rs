@@ -2,7 +2,7 @@
 //!
 //! All `*Input` types used at the FFI boundary for deserialising JSON requests.
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::analysis;
 use crate::analysis::task_descriptor::TaskDescriptor;
@@ -88,7 +88,7 @@ pub struct RecordDiscoveryInput {
 /// [`crate::ffi_internal::analyze_parallel_internal`] — the parquet file,
 /// creature, focus neurons, and tuning knobs that govern combined
 /// synapse + neuron analysis.
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzeParallelInput {
     pub parquet_file: String,

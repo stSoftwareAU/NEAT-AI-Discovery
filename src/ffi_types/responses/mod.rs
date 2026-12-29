@@ -46,6 +46,23 @@ pub struct RecordDiscoveryOutput {
     pub retryable: Option<bool>,
 }
 
+impl RecordDiscoveryOutput {
+    /// The answer to a request that failed, with the classified error.
+    #[must_use]
+    pub fn failure(error: &anyhow::Error) -> Self {
+        let (message, error_kind, retryable) = super::error_fields_from_anyhow(error);
+        Self {
+            success: false,
+            schema_version: super::SCHEMA_VERSION.to_string(),
+            temp_dir: None,
+            file: None,
+            error: Some(message),
+            error_kind,
+            retryable,
+        }
+    }
+}
+
 /// FFI response payload returned by the `get_version` FFI entry point —
 /// the library crate version plus the FFI schema version.
 #[derive(Debug, Serialize)]
@@ -174,6 +191,37 @@ pub struct RankFocusNeuronsOutput {
     /// Whether this error is typically worth retrying (Issue #651).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retryable: Option<bool>,
+}
+
+impl RankFocusNeuronsOutput {
+    /// The answer to a request that failed, with the classified error.
+    ///
+    /// `budget_mb` is the caller's memory budget, where the request could be
+    /// read (Issue #4138).
+    #[must_use]
+    pub fn failure(error: &anyhow::Error, budget_mb: Option<u64>) -> Self {
+        let (message, error_kind, retryable) = super::error_fields_from_anyhow(error);
+        Self {
+            success: false,
+            schema_version: super::SCHEMA_VERSION.to_string(),
+            neurons: None,
+            focus_selection: None,
+            removal_candidates: None,
+            constant_neuron_removals: None,
+            max_output_error: None,
+            processed_neurons: None,
+            total_neurons: None,
+            duration_ms: None,
+            rejection_breakdown: None,
+            loading_mode: None,
+            lazy_reason: None,
+            budget_mb,
+            projected_mb: None,
+            error: Some(message),
+            error_kind,
+            retryable,
+        }
+    }
 }
 
 // ============================================================================

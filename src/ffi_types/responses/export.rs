@@ -62,6 +62,21 @@ pub struct MergeParquetOutput {
     pub retryable: Option<bool>,
 }
 
+impl MergeParquetOutput {
+    /// The answer to a request that failed, with the classified error.
+    #[must_use]
+    pub fn failure(error: &anyhow::Error) -> Self {
+        let (message, error_kind, retryable) = crate::ffi_types::error_fields_from_anyhow(error);
+        Self {
+            success: false,
+            output_file: None,
+            error: Some(message),
+            error_kind,
+            retryable,
+        }
+    }
+}
+
 // ============================================================================
 // Read discovery records types
 // ============================================================================
@@ -80,6 +95,21 @@ pub struct ReadDiscoveryOutput {
     /// Whether this error is typically worth retrying (Issue #651).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retryable: Option<bool>,
+}
+
+impl ReadDiscoveryOutput {
+    /// The answer to a request that failed, with the classified error.
+    #[must_use]
+    pub fn failure(error: &anyhow::Error) -> Self {
+        let (message, error_kind, retryable) = crate::ffi_types::error_fields_from_anyhow(error);
+        Self {
+            success: false,
+            records: None,
+            error: Some(message),
+            error_kind,
+            retryable,
+        }
+    }
 }
 
 /// JSON representation of `DiscoverRecord` for serialization

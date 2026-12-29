@@ -790,6 +790,35 @@ lands.
 
 ---
 
+## 🦀 Calling from Rust
+
+NEAT-AI's own Rust crate links this crate and does not go through the C ABI or
+JSON (stSoftwareAU/NEAT-AI#4471). Each call has a twin that takes and gives the
+types themselves:
+
+| JSON call | Rust call | Request | Answer |
+|-----------|-----------|---------|--------|
+| `record_discovery` | `record_discovery_typed` | `RecordDiscoveryInput` | `RecordDiscoveryOutput` |
+| `merge_discovery_parquet` | `merge_discovery_parquet_typed` | `MergeParquetInput` | `MergeParquetOutput` |
+| `read_discovery_records_ffi` | `read_discovery_records_typed` | `ReadDiscoveryInput` | `ReadDiscoveryOutput` |
+| `rank_focus_neurons` | `rank_focus_neurons_typed` | `RankFocusNeuronsInput` | `RankFocusNeuronsOutput` |
+| `analyze_parallel` | `analyze_parallel_typed` | `AnalyzeParallelInput` | `AnalyzeParallelOutput` |
+
+The JSON call parses its request, runs its twin and writes the answer, so both
+give the same answer. A failure is an answer too, with `success: false` and the
+same `error`, `error_kind` and `retryable`.
+
+Parsing refuses some requests, such as one with a numeric neuron id. A request
+built in Rust is never parsed, so each twin makes those checks itself, along
+with the ones under Validated FFI Surface (`src/ffi_types/admission.rs`).
+
+`open_gpu_process_lifecycle_internal` is the twin of
+`open_gpu_process_lifecycle`. It says what is wrong with a path that it refuses,
+where the C call can only give `0`. An analysis in such a lifecycle still
+reaches its worker process as JSON, because it leaves this process.
+
+---
+
 ## 📋 JSON Interface
 
 ### Input Format (record_discovery)
@@ -1655,13 +1684,13 @@ has no FFI entry point of its own and receives the tracker only through
 
 | FFI entry point | Accepts `CreatureJson` | Validates | Notes |
 |-----------------|------------------------|-----------|-------|
-| `record_discovery` | yes | yes | via `record_discovery_internal` |
+| `record_discovery` | yes | yes | via `record_discovery_typed` |
 | `start_discovery_session` | yes | yes | validated in the FFI handler before `streaming::start_session` (Issue #1188) |
 | `append_discovery_records` | no | n/a | references session by ID; creature is captured at session start |
 | `finish_discovery_session` | no | n/a | session ID only |
 | `cancel_discovery_session` | no | n/a | session ID only |
-| `analyze_parallel` | yes | yes | via `analyze_parallel_internal`; also runs `validate_module_outcome_tracker` on `moduleOutcomeTracker` (Issue #2170) |
-| `rank_focus_neurons` | yes | yes | via `rank_focus_neurons_internal` |
+| `analyze_parallel` | yes | yes | via `analyze_parallel_typed`; also runs `validate_module_outcome_tracker` on `moduleOutcomeTracker` (Issue #2170) |
+| `rank_focus_neurons` | yes | yes | via `rank_focus_neurons_typed` |
 | `export_visualisation_snapshot` | yes | yes | via `export_visualisation_snapshot_internal` (Issue #1188) |
 | `merge_discovery_parquet` | no | n/a | parquet I/O only |
 | `read_discovery_records_ffi` | no | n/a | parquet I/O only |

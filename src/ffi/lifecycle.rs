@@ -38,11 +38,7 @@ pub unsafe extern "C" fn open_gpu_process_lifecycle(executable: *const std::ffi:
         let Ok(path) = unsafe { std::ffi::CStr::from_ptr(executable) }.to_str() else {
             return 0;
         };
-        let path = std::path::PathBuf::from(path);
-        if !path.is_absolute() || !path.is_file() {
-            return 0;
-        }
-        crate::analysis::gpu::admission::open_lifecycle_with_process(Some(path))
+        crate::open_gpu_process_lifecycle_internal(std::path::Path::new(path)).unwrap_or(0)
     })
     .unwrap_or(0)
 }

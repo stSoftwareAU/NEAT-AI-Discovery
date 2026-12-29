@@ -9,11 +9,11 @@
 //! known at the call site. The string-based fallback handles third-party errors
 //! (wgpu, parquet, etc.) whose messages we cannot control.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Classification of discovery errors for retry decision-making.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiscoveryErrorKind {
     /// Transient GPU error (device lost, driver reset) — retryable.

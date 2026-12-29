@@ -3,7 +3,7 @@
 //! Contains [`CheckGpuOutput`], GPU timing JSON types, and adapter info JSON
 //! types, plus conversion helpers from internal analysis types.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::analysis;
 use crate::ffi_types::DiscoveryErrorKind;
@@ -13,7 +13,7 @@ use crate::ffi_types::DiscoveryErrorKind;
 // =============================================================================
 
 /// JSON representation of GPU adapter information.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuAdapterInfoJson {
     /// Human-readable name of the GPU (e.g., "Apple M4 Pro").
@@ -32,7 +32,7 @@ pub struct GpuAdapterInfoJson {
 // =============================================================================
 
 /// JSON representation of per-shader timing statistics.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ShaderTimingJson {
     /// Number of times this shader was executed.
@@ -44,7 +44,7 @@ pub struct ShaderTimingJson {
 }
 
 /// JSON representation of GPU-side timing breakdown.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuTimingBreakdownJson {
     /// Total time spent in shader execution (all shaders combined) in milliseconds.
@@ -53,12 +53,12 @@ pub struct GpuTimingBreakdownJson {
     pub buffer_transfer_ms: f64,
     /// Per-shader timing statistics.
     /// Keys are shader names: "helpful", "harmful", "relu", "activation", "bias"
-    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub shader_timings: std::collections::HashMap<String, ShaderTimingJson>,
 }
 
 /// JSON representation of CPU-side timing breakdown.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CpuTimingBreakdownJson {
     /// Time spent building samples for GPU evaluation in milliseconds.
@@ -70,7 +70,7 @@ pub struct CpuTimingBreakdownJson {
 /// JSON representation of complete timing data for an analysis run.
 ///
 /// Only populated when `NEAT_AI_DISCOVERY_GPU_TIMING=1` is set.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisTimingJson {
     /// Total wall-clock time for the analysis in milliseconds.

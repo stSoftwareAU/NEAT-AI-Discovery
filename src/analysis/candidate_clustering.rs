@@ -37,7 +37,7 @@
 
 #![allow(clippy::cast_precision_loss)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
 use crate::{CoordinatedStructuralCandidateJson, CoordinatedStructuralOpJson};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 /// Maximum ratio between the best and worst improvement within a cluster.
@@ -69,7 +69,7 @@ pub struct ClusterableCandidate {
 ///
 /// Tells the controller which candidates are redundant and can be skipped
 /// if the representative fails the ablation test.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidateClusterJson {
     /// Source UUID of the representative (highest-improvement) candidate.
