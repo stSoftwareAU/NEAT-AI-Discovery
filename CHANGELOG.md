@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+#### A program that links this library can ship its own GPU worker (NEAT-AI#4471)
+
+`gpu_worker::run` holds what the `neat_ai_discovery` program does, and that
+program now only calls it. NEAT-AI's Rust library can ship a worker built with
+it, which then always matches the version that it links.
+
 #### Gradient flow takes its slopes from core (NEAT-AI-core#1103)
 
 The focus analysis kept its own table of activation slopes. It now asks

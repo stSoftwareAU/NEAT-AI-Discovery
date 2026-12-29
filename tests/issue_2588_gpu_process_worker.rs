@@ -344,3 +344,21 @@ fn supervised_worker_round_trips_existing_cooldown_without_gpu() {
     }
     assert!(!tracker.is_in_cooldown_now("repeated-target"));
 }
+
+/// A program that links this crate starts its worker through the same call, so
+/// the version that it answers to is this crate's and not the program's own.
+#[test]
+fn a_worker_started_by_another_program_holds_to_this_crates_version() {
+    let refusal = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        neat_ai_discovery::gpu_worker::run(args.into_iter())
+            .unwrap_err()
+            .to_string()
+    };
+    let version = env!("CARGO_PKG_VERSION");
+
+    assert!(refusal(&["gpu-worker", "0.0.0", "probe"]).contains("version does not match"));
+    assert!(refusal(&["gpu-worker", version, "train"]).contains("probe or analyze"));
+    assert!(refusal(&["gpu-worker", version]).contains("probe or analyze"));
+    assert!(refusal(&["train"]).contains("expected gpu-worker"));
+}
