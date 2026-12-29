@@ -20,6 +20,7 @@ mod analysis;
 mod gpu;
 mod recording;
 mod utilities;
+mod worker_answer;
 
 pub use analysis::*;
 pub use gpu::*;

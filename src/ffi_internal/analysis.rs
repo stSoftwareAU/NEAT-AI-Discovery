@@ -15,7 +15,7 @@
 //! `CString` conversion — stay one layer up in `src/ffi/`.
 
 #![allow(clippy::cast_possible_truncation)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::analysis::utils::build_deadline;
 use crate::ffi_types::*;
@@ -108,8 +108,7 @@ fn analyse_typed_in_child(
 ) -> Result<AnalyzeParallelOutput> {
     input.gpu_lifecycle_id = None;
     let answer = analyse_in_child(child, &serde_json::to_string(&input)?)?;
-    serde_json::from_str(&answer)
-        .context("the GPU worker's answer is not one that this version can read")
+    super::worker_answer::read(&answer)
 }
 
 /// Runs the analysis in this process. The request has been admitted.
