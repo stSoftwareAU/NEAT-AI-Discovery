@@ -12,8 +12,8 @@
 # This script instead downloads the pinned `rustup-init` binary for the detected
 # host target and refuses to execute it unless its SHA-256 matches the digest
 # committed in scripts/rustup-init.sha256. Same posture as the gitleaks download
-# in .github/workflows/gitleaks.yml (Issue #1217), applied to a far more
-# privileged artefact.
+# in NEAT-AI-core's shared scan (Issue #1217), applied to a far more privileged
+# artefact.
 #
 # Fails closed: an unknown host target, a missing digest, a download failure, or
 # a digest mismatch all exit non-zero without executing anything.
