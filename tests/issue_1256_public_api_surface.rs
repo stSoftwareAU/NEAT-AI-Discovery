@@ -96,6 +96,12 @@ use neat_ai_discovery::{
     read_discovery_records, record_discovery_internal,
 };
 
+// The same calls without JSON, for callers in Rust (stSoftwareAU/NEAT-AI#4471).
+use neat_ai_discovery::{
+    analyze_parallel_typed, merge_discovery_parquet_typed, open_gpu_process_lifecycle_internal,
+    rank_focus_neurons_typed, read_discovery_records_typed, record_discovery_typed,
+};
+
 #[test]
 fn schema_version_re_exported_at_crate_root() {
     // Exercise one re-exported constant so the test actually runs the code.

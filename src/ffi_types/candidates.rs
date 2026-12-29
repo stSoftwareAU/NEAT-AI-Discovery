@@ -3,12 +3,12 @@
 //! Structs representing mutation candidates (synapse, neuron, coordinated)
 //! returned from analysis to the FFI boundary.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::NeuronStatsJson;
 
 /// Candidate to add a new synapse.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidateSynapseJson {
     pub from_neuron_uuid: String,
@@ -86,7 +86,7 @@ pub struct CandidateSynapseJson {
 ///
 /// This represents a *weight adjustment* (not a new connection). The prediction logic treats
 /// `delta_weight` as an additive correction to the existing synapse weight.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SynapseWeightUpdateCandidateJson {
     pub from_neuron_uuid: String,
@@ -114,8 +114,7 @@ pub struct SynapseWeightUpdateCandidateJson {
 }
 
 /// A single atomic operation inside a coordinated (grouped) candidate.
-#[derive(Debug, Serialize, Clone)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CoordinatedStructuralOpJson {
     RemoveSynapse {
@@ -194,7 +193,7 @@ pub enum CoordinatedStructuralOpJson {
 /// This is absent (`None`) for candidates with no variance-carrying survivor and
 /// for constant-neuron candidates, which route to the bias-fold path
 /// (Issue #1623) rather than being given a redistribution here.
-#[derive(Debug, Serialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoveNeuronCompensationJson {
     /// Downstream neuron that both the removed candidate and the chosen survivor
@@ -236,7 +235,7 @@ pub struct RemoveNeuronCompensationJson {
 /// `outgoing_weight × constant_activation` to each downstream target is folded
 /// into that target's bias so the removal is behaviour-preserving on the recorded
 /// window.
-#[derive(Debug, Serialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FoldedBiasDeltaJson {
     /// Downstream neuron whose bias absorbs the constant contribution.
@@ -260,7 +259,7 @@ pub struct FoldedBiasDeltaJson {
 /// #1559 weight-redistribution remedy ([`RemoveNeuronCompensationJson`]) instead,
 /// and for candidates the gate rejects (records vary over tolerance or none are
 /// recorded — rejected fail-loud, never folded blind).
-#[derive(Debug, Serialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ConstantNeuronBiasFoldJson {
     /// The mean activation used as the folded constant `c`.
@@ -279,7 +278,7 @@ pub struct ConstantNeuronBiasFoldJson {
 ///
 /// This supports "Coordinated Structural Discovery" (Issue #165): beneficial changes that are
 /// epistatic (no single edit improves fitness in isolation).
-#[derive(Debug, Serialize, Clone, Default)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CoordinatedStructuralCandidateJson {
     pub operations: Vec<CoordinatedStructuralOpJson>,
@@ -305,7 +304,7 @@ pub struct CoordinatedStructuralCandidateJson {
 
 /// JSON-serialisable `addNeuron` candidate: a proposed hidden neuron bridging a
 /// source and target, with its weights, activation, and expected-gain metrics.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidateNeuronJson {
     pub source_neuron_uuid: String,

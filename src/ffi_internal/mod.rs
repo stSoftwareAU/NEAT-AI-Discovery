@@ -20,11 +20,22 @@ mod analysis;
 mod gpu;
 mod recording;
 mod utilities;
+mod worker_answer;
 
 pub use analysis::*;
 pub use gpu::*;
 pub use recording::*;
 pub use utilities::*;
+
+/// Reads a JSON request. JSON that is not one becomes the typed input error
+/// that every entry point reports.
+fn parse_request<T: serde::de::DeserializeOwned>(
+    input_json: &str,
+) -> Result<T, crate::ffi_types::DiscoveryError> {
+    serde_json::from_str(input_json).map_err(|e| crate::ffi_types::DiscoveryError::InvalidInput {
+        detail: format!("Failed to parse input JSON: {e}"),
+    })
+}
 
 #[cfg(test)]
 mod tests {

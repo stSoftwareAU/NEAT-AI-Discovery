@@ -3,6 +3,7 @@
 //! All types in this module are used to serialise and deserialise data at the
 //! FFI boundary between this Rust library and the TypeScript/Deno controller.
 
+mod admission;
 mod candidates;
 mod cleanup;
 mod creature_bounds;
@@ -68,13 +69,17 @@ where
     D: Deserializer<'de>,
 {
     let raw = String::deserialize(deserialiser)?;
-    if is_numeric_id(&raw) {
-        return Err(serde::de::Error::custom(format!(
+    neuron_uuid_error(&raw).map_or(Ok(raw), |detail| Err(serde::de::Error::custom(detail)))
+}
+
+/// The Issue #952 rejection message for a purely numeric neuron identity.
+fn neuron_uuid_error(raw: &str) -> Option<String> {
+    is_numeric_id(raw).then(|| {
+        format!(
             "numeric integer neuron ID \"{raw}\" is not permitted in FFI payloads \
              (Issue #952). Use a stable UUID string instead."
-        )));
-    }
-    Ok(raw)
+        )
+    })
 }
 
 /// Deserialise a synapse UUID string, rejecting purely numeric identifiers.
@@ -85,13 +90,17 @@ where
     D: Deserializer<'de>,
 {
     let raw = String::deserialize(deserialiser)?;
-    if is_numeric_id(&raw) {
-        return Err(serde::de::Error::custom(format!(
+    synapse_uuid_error(&raw).map_or(Ok(raw), |detail| Err(serde::de::Error::custom(detail)))
+}
+
+/// The Issue #952 rejection message for a purely numeric synapse end.
+fn synapse_uuid_error(raw: &str) -> Option<String> {
+    is_numeric_id(raw).then(|| {
+        format!(
             "numeric integer synapse UUID \"{raw}\" is not permitted in FFI payloads \
              (Issue #952). Use a stable UUID string instead."
-        )));
-    }
-    Ok(raw)
+        )
+    })
 }
 
 // ============================================================================
@@ -298,15 +307,15 @@ where
     D: Deserializer<'de>,
 {
     let raw = String::deserialize(deserialiser)?;
+    Ok(normalise_squash(&raw).unwrap_or(raw))
+}
+
+/// The trimmed, ASCII-uppercase spelling of a squash name, or `None` when it is
+/// already spelt that way (Issue #753).
+fn normalise_squash(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(String::new());
-    }
-    // Fast path: already uppercase ASCII — avoid allocation.
-    if trimmed.bytes().all(|b| !b.is_ascii_lowercase()) {
-        return Ok(trimmed.to_string());
-    }
-    Ok(trimmed.to_ascii_uppercase())
+    let normalised = trimmed.len() == raw.len() && raw.bytes().all(|b| !b.is_ascii_lowercase());
+    (!normalised).then(|| trimmed.to_ascii_uppercase())
 }
 
 // ==== Synapse weight finitude validation (Issue #2132) ====
@@ -325,13 +334,17 @@ where
     D: Deserializer<'de>,
 {
     let raw = f32::deserialize(deserialiser)?;
-    if !raw.is_finite() {
-        return Err(serde::de::Error::custom(format!(
+    synapse_weight_error(raw).map_or(Ok(raw), |detail| Err(serde::de::Error::custom(detail)))
+}
+
+/// The Issue #2132 rejection message for a non-finite synapse weight.
+fn synapse_weight_error(raw: f32) -> Option<String> {
+    (!raw.is_finite()).then(|| {
+        format!(
             "synapse weight must be finite, got {raw} (Issue #2132). \
              Infinity and NaN are not permitted in FFI payloads."
-        )));
-    }
-    Ok(raw)
+        )
+    })
 }
 
 /// JSON representation of a single synapse on the FFI boundary — source
@@ -433,13 +446,17 @@ where
     D: Deserializer<'de>,
 {
     let raw = f32::deserialize(deserialiser)?;
-    if !raw.is_finite() {
-        return Err(serde::de::Error::custom(format!(
+    temperature_error(raw).map_or(Ok(raw), |detail| Err(serde::de::Error::custom(detail)))
+}
+
+/// The Issue #2136 rejection message for a non-finite temperature.
+fn temperature_error(raw: f32) -> Option<String> {
+    (!raw.is_finite()).then(|| {
+        format!(
             "temperature must be finite, got {raw} (Issue #2136). \
              Infinity and NaN are not permitted in FFI payloads."
-        )));
-    }
-    Ok(raw)
+        )
+    })
 }
 
 /// An absent or explicitly null `value` stays `None`; a present one must be
@@ -495,13 +512,19 @@ where
     let Some(raw) = Option::<f32>::deserialize(deserialiser)? else {
         return Ok(None);
     };
-    if !raw.is_finite() {
-        return Err(serde::de::Error::custom(format!(
+    cost_of_growth_error(raw).map_or(Ok(Some(raw)), |detail| {
+        Err(serde::de::Error::custom(detail))
+    })
+}
+
+/// The Issue #2137 rejection message for a non-finite cost of growth.
+fn cost_of_growth_error(raw: f32) -> Option<String> {
+    (!raw.is_finite()).then(|| {
+        format!(
             "costOfGrowth must be finite, got {raw} (Issue #2137). \
              Infinity and NaN are not permitted in FFI payloads."
-        )));
-    }
-    Ok(Some(raw))
+        )
+    })
 }
 
 /// Pre-computed neuron data for a single neuron
@@ -590,7 +613,7 @@ pub struct TrainingRecord {
 /// means and variances plus spike and activation-range counters. Attached to
 /// candidate payloads so the host can reason about target-neuron behaviour
 /// without re-reading parquet.
-#[derive(Debug, Serialize, Clone, Copy)]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
 pub struct NeuronStatsJson {
     pub mean_error: f32,

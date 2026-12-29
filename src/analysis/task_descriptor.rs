@@ -28,12 +28,12 @@
 //! yet. The remaining per-consumer wiring is tracked separately (see the
 //! consumer issues that reference #1312).
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::analysis::cost_function_hint::CostFunctionHint;
 
 /// Topology of the recorded targets vector for a single training sample.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TargetTopology {
     /// Each output is an independent scalar target (e.g. regression, BCE).
     Independent,
@@ -53,7 +53,7 @@ pub enum TargetTopology {
 }
 
 /// Numeric range the recorded targets can take.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TargetRange {
     /// Targets are unbounded reals.
     #[default]
@@ -68,7 +68,7 @@ pub enum TargetRange {
 
 /// Family of activation functions that is compatible with the loss on the
 /// final layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum OutputSquashFamily {
     /// Bounded, unipolar squash (range `[0, 1]`): LOGISTIC, `BIPOLAR_SIGMOID`
     /// rescaled to unipolar, etc.
@@ -90,7 +90,7 @@ pub enum OutputSquashFamily {
 /// Constructed via [`TaskDescriptor::from_name`] or
 /// [`TaskDescriptor::neutral`]. The struct is `Copy` and trivially cheap to
 /// pass by value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskDescriptor {
     /// Topology of the targets vector.

@@ -10,6 +10,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+#### Rust callers record and analyse without JSON (NEAT-AI#4471)
+
+`record_discovery_typed`, `merge_discovery_parquet_typed`,
+`read_discovery_records_typed`, `rank_focus_neurons_typed` and
+`analyze_parallel_typed` take and give the request and answer types themselves,
+and hold a request to the same rules as the JSON calls, which now run through
+them. `open_gpu_process_lifecycle_internal` opens a worker process and says why
+it refuses a path. The answer types can also be read back from JSON, for which
+`ZeroCandidateSummary::starvation_class` is now a `String`. A number that JSON
+cannot write, such as NaN, comes back from the worker process as NaN, so it
+spoils its own candidate and not the whole answer. The C calls and
+their JSON do not change.
+
 #### A program that links this library can ship its own GPU worker (NEAT-AI#4471)
 
 `gpu_worker::run` holds what the `neat_ai_discovery` program does, and that
