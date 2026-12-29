@@ -160,16 +160,22 @@ pub use ffi_types::{
 // on the `ffi_types` re-export above.
 pub use ffi_internal::{
     analyze_parallel_internal,
+    analyze_parallel_typed,
     check_gpu_available_in_lifecycle_internal,
     check_gpu_available_internal,
     export_visualisation_snapshot_internal,
     get_calibration_summary_internal,
     get_library_version_internal,
     merge_discovery_parquet_internal,
+    merge_discovery_parquet_typed,
     open_gpu_lifecycle_internal,
+    open_gpu_process_lifecycle_internal,
     rank_focus_neurons_internal,
+    rank_focus_neurons_typed,
     read_discovery_records,
+    read_discovery_records_typed,
     record_discovery_internal,
+    record_discovery_typed,
     // Issue #1800: the classifier-input breakdown assembly, exposed so the
     // fold ordering is testable without driving a full analysis pass.
     starvation_classifier_breakdown,

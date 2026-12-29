@@ -97,7 +97,7 @@
 //! `correction.get_correction(change_type)` before invoking the logistic /
 //! flat calibration function.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::analysis::constants::{is_risky_target_squash, risky_squash_prior};
@@ -192,7 +192,7 @@ pub const CHANGE_TYPE_REMOVE_NEURON: &str = "remove-neuron";
 /// `None` for legacy entries that omit it. When supplied it lets the
 /// calibration learn that, say, `add-neurons` against `SELU` targets needs a
 /// much smaller correction multiplier than the generic `add-neurons` group.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "FailureCacheEntryRaw")]
 pub struct FailureCacheEntry {
     /// Candidate classification (e.g., `add-neurons`, `add-synapses`,

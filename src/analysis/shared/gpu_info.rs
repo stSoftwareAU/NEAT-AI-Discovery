@@ -32,7 +32,7 @@ pub struct GpuAdapterInfo {
 }
 
 /// GPU device type classification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GpuDeviceType {
     /// Discrete GPU (separate VRAM, e.g., NVIDIA/AMD cards).

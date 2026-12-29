@@ -4,7 +4,8 @@
 //! recording path is reachable from Rust integration tests without crossing
 //! the C boundary.
 //!
-//! **Contract** — JSON in, JSON out. A caller-input failure (unparsable JSON,
+//! **Contract** — JSON in, JSON out; `record_discovery_typed` holds the logic
+//! and takes and returns the same types without the JSON. A caller-input failure (unparsable JSON,
 //! a creature rejected by `validate_creature`, an unwritable temp directory)
 //! is returned as a `success: false` payload carrying `error` and
 //! `error_kind`, never as a Rust `Err` handed back to the caller; `Err` is
@@ -22,76 +23,44 @@ use crate::record;
 /// Takes JSON input and returns JSON output for easy integration with TypeScript/DenoJS
 /// Always returns a JSON string, even on error (with success=false)
 ///
-/// This is the internal Rust function. For FFI, use `record_discovery`.
+/// This is the internal Rust function. For FFI, use `record_discovery`; from
+/// Rust, [`record_discovery_typed`] takes the same request without JSON.
 pub fn record_discovery_internal(input_json: &str) -> Result<String> {
-    // Parse input JSON - if this fails, return JSON error
-    let input: RecordDiscoveryInput = match serde_json::from_str(input_json) {
-        Ok(input) => input,
-        Err(e) => {
-            let typed = DiscoveryError::InvalidInput {
-                detail: format!("Failed to parse input JSON: {e}"),
-            };
-            let kind = typed.error_kind();
-            let output = RecordDiscoveryOutput {
-                success: false,
-                schema_version: SCHEMA_VERSION.to_string(),
-                temp_dir: None,
-                file: None,
-                error: Some(typed.to_string()),
-                error_kind: Some(kind),
-                retryable: Some(kind.is_retryable()),
-            };
-            return Ok(serde_json::to_string(&output)?);
-        }
+    let output = match super::parse_request(input_json) {
+        Ok(input) => record_discovery_typed(input),
+        Err(error) => RecordDiscoveryOutput::failure(&error.into()),
     };
+    Ok(serde_json::to_string(&output)?)
+}
 
+/// Records discovery data for a caller in Rust, with no JSON on the way in or
+/// out (stSoftwareAU/NEAT-AI#4471).
+///
+/// The request is held to the same rules as a JSON one. A failure is an answer
+/// with `success: false`, exactly as over FFI.
+#[must_use]
+pub fn record_discovery_typed(mut input: RecordDiscoveryInput) -> RecordDiscoveryOutput {
     // Issue #1184: Reject corrupt creatures carrying recurrent or
     // unresolved synapses before they reach the recording pipeline.
     // Issue #1867: and reject an out-of-range input-neuron count, which
     // would otherwise drive an unbounded allocation inside the pipeline.
-    if let Err(typed) = validate_creature(&input.creature) {
-        let kind = typed.error_kind();
-        let output = RecordDiscoveryOutput {
-            success: false,
-            schema_version: SCHEMA_VERSION.to_string(),
-            temp_dir: None,
-            file: None,
-            error: Some(typed.to_string()),
-            error_kind: Some(kind),
-            retryable: Some(kind.is_retryable()),
-        };
-        return Ok(serde_json::to_string(&output)?);
-    }
-
-    // Process discovery data - if this fails, return JSON error
-    let result = match record::record_discovery_data(&input) {
-        Ok(result) => result,
-        Err(e) => {
-            let (err_msg, error_kind, retryable) = error_fields_from_anyhow(&e);
-            let output = RecordDiscoveryOutput {
-                success: false,
+    let recorded = input
+        .admit()
+        .map_err(anyhow::Error::from)
+        .and_then(|()| record::record_discovery_data(&input));
+    match recorded {
+        Ok(result) => {
+            let (error_kind, retryable) = no_error_fields();
+            RecordDiscoveryOutput {
+                success: true,
                 schema_version: SCHEMA_VERSION.to_string(),
-                temp_dir: None,
-                file: None,
-                error: Some(err_msg),
+                temp_dir: Some(result.temp_dir),
+                file: Some(result.file),
+                error: None,
                 error_kind,
                 retryable,
-            };
-            return Ok(serde_json::to_string(&output)?);
+            }
         }
-    };
-
-    // Success case
-    let (error_kind, retryable) = no_error_fields();
-    let output = RecordDiscoveryOutput {
-        success: true,
-        schema_version: SCHEMA_VERSION.to_string(),
-        temp_dir: Some(result.temp_dir),
-        file: Some(result.file),
-        error: None,
-        error_kind,
-        retryable,
-    };
-
-    Ok(serde_json::to_string(&output)?)
+        Err(error) => RecordDiscoveryOutput::failure(&error),
+    }
 }

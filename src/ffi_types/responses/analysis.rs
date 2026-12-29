@@ -3,7 +3,7 @@
 //! Contains [`AnalyzeParallelOutput`], metadata JSON types, and diagnostic
 //! types for synapse and neuron analysis results.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::gpu::{AnalysisTimingJson, GpuAdapterInfoJson};
 use crate::analysis;
@@ -18,7 +18,7 @@ use crate::{
 /// [`crate::ffi_internal::analyze_parallel_internal`] — the helpful/harmful
 /// synapse and neuron candidates plus observability metadata serialised to
 /// the TypeScript host.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzeParallelOutput {
     pub success: bool,
@@ -175,7 +175,7 @@ impl AnalyzeParallelOutput {
 /// diagnostic, #1424 creature drought alarm) plus the #1421 environmental
 /// gate flags so the controller can print a single WARN line naming the
 /// dominant reason instead of hunting through JSON sidecars.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZeroCandidateSummary {
     /// Most-frequent rejection reason across synapse and neuron analysis, by
@@ -185,7 +185,7 @@ pub struct ZeroCandidateSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dominant_rejection_reason: Option<String>,
     /// Merged synapse + neuron rejection counts keyed by stable reason name.
-    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub rejection_breakdown: std::collections::HashMap<String, u32>,
     /// Drought diagnostic (Issue #1202), present only when the trailing-failure
     /// streak has crossed `NEAT_AI_DISCOVERY_DROUGHT_LOG_THRESHOLD`.
@@ -210,7 +210,7 @@ pub struct ZeroCandidateSummary {
     /// pass since Issue #1739 to gate novelty escalation, but was never
     /// surfaced — an operator looking at a barren run could see *which reason*
     /// dominated without being told *which of the two failure modes* it meant.
-    pub starvation_class: &'static str,
+    pub starvation_class: String,
     /// The counts behind [`ZeroCandidateSummary::starvation_class`]
     /// (Issue #1925).
     pub generation_signals: GenerationSignalsJson,
@@ -222,7 +222,7 @@ pub struct ZeroCandidateSummary {
 /// Each rejection reason belongs to exactly one of the three rejection buckets
 /// (pinned exhaustively by `candidate_starvation`'s partition test), so these
 /// four numbers account for every recorded rejection in the pass.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationSignalsJson {
     /// Candidates returned to the host (survived the Rust accept gate).
@@ -256,7 +256,7 @@ impl From<analysis::candidate_starvation::GenerationSignals> for GenerationSigna
 
 /// Host-environment gate flags surfaced inside [`ZeroCandidateSummary`]
 /// (Issue #1446 / #1421).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentalGatesJson {
     /// The Rust-side memory budget (`maxAnalysisMemoryMb`) was exceeded.
@@ -315,7 +315,7 @@ pub fn build_zero_candidate_summary(
         drought_diagnostic,
         creature_drought_alarm,
         environmental_gates,
-        starvation_class: starvation_class.as_str(),
+        starvation_class: starvation_class.as_str().to_string(),
         generation_signals: signals.into(),
     }
 }
@@ -328,7 +328,7 @@ pub fn build_zero_candidate_summary(
 /// Surfaces diagnostic information to help callers understand:
 /// - Whether prediction accuracy is degraded (missing `value` data)
 /// - Whether candidates were truncated by `maxCandidates`
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SynapseAnalysisMetadataJson {
     /// Whether `targetValue` (pre-activation) was available in the recorded data.
@@ -366,7 +366,7 @@ pub struct SynapseAnalysisMetadataJson {
     pub gpu_info: Option<GpuAdapterInfoJson>,
     /// Per-discovery-module statistics for the current run (Issue #485).
     /// Reports how many candidates each module produced and historical success rates.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub discovery_module_stats: Vec<analysis::module_weights::DiscoveryModuleStatsJson>,
     /// MCMC diagnostics: acceptance rates, proposal quality, diversity (Issue #1021).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -376,7 +376,7 @@ pub struct SynapseAnalysisMetadataJson {
     /// Keyed by the stable reason names in
     /// `analysis::diagnostics::rejection_reasons`. Populated even when
     /// `candidatesReturned == 0`.
-    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub rejection_breakdown: std::collections::HashMap<String, u32>,
     /// One-sentence summary naming the dominant rejection reason (Issue #1129).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -389,7 +389,7 @@ pub struct SynapseAnalysisMetadataJson {
     /// correction factors that multiplied the compiled
     /// `*_PREDICTION_CALIBRATION` constants for this run. Empty when no
     /// failure cache was supplied.
-    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub calibration_corrections: std::collections::HashMap<String, f32>,
     /// Current creature-level discovery mode (Issue #1132).
     ///
@@ -451,7 +451,7 @@ pub struct SynapseAnalysisMetadataJson {
 ///
 /// Reports acceptance rates per candidate type, proposal quality distribution,
 /// and source/target diversity metrics for chain mixing analysis.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McmcDiagnosticsJson {
     /// Synapse candidate acceptance rate.
@@ -486,7 +486,7 @@ pub struct McmcDiagnosticsJson {
 }
 
 /// JSON form of a single calibration mismatch (Issue #1165).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalibrationMissEntryJson {
     pub change_type: String,
@@ -500,7 +500,7 @@ pub struct CalibrationMissEntryJson {
 }
 
 /// Acceptance rate for a single candidate type (Issue #1021).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptanceRateJson {
     pub proposed: u32,
@@ -509,7 +509,7 @@ pub struct AcceptanceRateJson {
 }
 
 /// Distribution statistics for improvement values (Issue #1021).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProposalQualityJson {
     pub count: usize,
@@ -520,7 +520,7 @@ pub struct ProposalQualityJson {
 }
 
 /// Source/target diversity metrics (Issue #1021).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiversityMetricJson {
     pub evaluated_unique_sources: usize,
@@ -530,7 +530,7 @@ pub struct DiversityMetricJson {
 }
 
 /// JSON representation of neuron analysis metadata.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NeuronAnalysisMetadataJson {
     /// Total number of neuron candidates found during analysis (before truncation).
@@ -557,14 +557,14 @@ pub struct NeuronAnalysisMetadataJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_info: Option<GpuAdapterInfoJson>,
     /// Structured rejection-reason breakdown (Issue #1129).
-    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub rejection_breakdown: std::collections::HashMap<String, u32>,
     /// One-sentence summary naming the dominant rejection reason (Issue #1129).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_level_summary: Option<String>,
     /// Per-change-type calibration correction factors (Issue #1131). See
     /// `SynapseAnalysisMetadataJson::calibration_corrections` for full docs.
-    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub calibration_corrections: std::collections::HashMap<String, f32>,
     /// Current creature-level discovery mode (Issue #1132). See
     /// `SynapseAnalysisMetadataJson::discovery_mode` for full docs.
@@ -601,7 +601,7 @@ pub struct NeuronAnalysisMetadataJson {
 /// Per-target diagnostic surfaced in
 /// [`AnalyzeParallelOutput::synapse_diagnostics`] when synapse analysis
 /// produced no candidate for a focus neuron, explaining why.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SynapseDiagnosticJson {
     pub target_neuron_uuid: String,
@@ -615,7 +615,7 @@ pub struct SynapseDiagnosticJson {
 
 /// Stable reason code carried by [`SynapseDiagnosticJson::reason`] explaining
 /// why synapse analysis produced no candidate for a given focus neuron.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SynapseDiagnosticReasonJson {
     NoEligibleSources,
@@ -630,7 +630,7 @@ pub enum SynapseDiagnosticReasonJson {
 
 /// Optional detail attached to [`SynapseDiagnosticJson::detail`] — extra
 /// per-source observability for the closest-rejected synapse candidate.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SynapseDiagnosticDetailJson {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -654,7 +654,7 @@ pub struct SynapseDiagnosticDetailJson {
 /// Per-target diagnostic surfaced in
 /// [`AnalyzeParallelOutput::neuron_diagnostics`] when neuron analysis produced
 /// no candidate for a focus neuron, explaining why.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NeuronDiagnosticJson {
     pub target_neuron_uuid: String,
@@ -668,7 +668,7 @@ pub struct NeuronDiagnosticJson {
 
 /// Stable reason code carried by [`NeuronDiagnosticJson::reason`] explaining
 /// why neuron analysis produced no candidate for a given focus neuron.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NeuronDiagnosticReasonJson {
     NoEligibleSources,
@@ -695,7 +695,7 @@ pub enum NeuronDiagnosticReasonJson {
 
 /// Optional detail attached to [`NeuronDiagnosticJson::detail`] — extra
 /// per-source observability for the closest-rejected neuron candidate.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NeuronDiagnosticDetailJson {
     #[serde(skip_serializing_if = "Option::is_none")]

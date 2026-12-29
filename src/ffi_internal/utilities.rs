@@ -5,7 +5,8 @@
 //! Parquet and visualisation paths are reachable from Rust integration tests
 //! without crossing the C boundary.
 //!
-//! **Contract** — JSON in, JSON out. A caller-input failure (unparsable JSON,
+//! **Contract** — JSON in, JSON out; the `*_typed` functions hold the logic and
+//! take and return the same types without the JSON. A caller-input failure (unparsable JSON,
 //! a missing or corrupt Parquet file, an unwritable output path) is returned
 //! as a `success: false` payload carrying `error` and `error_kind`, never as a
 //! Rust `Err` handed back to the caller; `Err` is reserved for a failure to
@@ -21,63 +22,40 @@ use crate::{export, parquet_format};
 /// Merges multiple discovery Parquet recordings into one.
 ///
 /// Takes JSON input and returns JSON output for easy integration with TypeScript/DenoJS.
+/// From Rust, [`merge_discovery_parquet_typed`] takes the same request without JSON.
 pub fn merge_discovery_parquet_internal(input_json: &str) -> Result<String> {
-    let input: MergeParquetInput = match serde_json::from_str(input_json) {
-        Ok(input) => input,
-        Err(e) => {
-            let typed = DiscoveryError::InvalidInput {
-                detail: format!("Failed to parse input JSON: {e}"),
-            };
-            let kind = typed.error_kind();
-            let output = MergeParquetOutput {
-                success: false,
-                output_file: None,
-                error: Some(typed.to_string()),
-                error_kind: Some(kind),
-                retryable: Some(kind.is_retryable()),
-            };
-            return Ok(serde_json::to_string(&output)?);
-        }
+    let output = match super::parse_request(input_json) {
+        Ok(input) => merge_discovery_parquet_typed(input),
+        Err(error) => MergeParquetOutput::failure(&error.into()),
     };
+    Ok(serde_json::to_string(&output)?)
+}
 
+/// Merges recordings for a caller in Rust, with no JSON on the way in or out
+/// (stSoftwareAU/NEAT-AI#4471).
+///
+/// A failure is an answer with `success: false`, exactly as over FFI.
+#[must_use]
+pub fn merge_discovery_parquet_typed(input: MergeParquetInput) -> MergeParquetOutput {
     if input.input_files.is_empty() {
-        let typed = DiscoveryError::InvalidInput {
+        let error = DiscoveryError::InvalidInput {
             detail: "No discovery parquet files provided for merge".to_string(),
         };
-        let kind = typed.error_kind();
-        let output = MergeParquetOutput {
-            success: false,
-            output_file: None,
-            error: Some(typed.to_string()),
-            error_kind: Some(kind),
-            retryable: Some(kind.is_retryable()),
-        };
-        return Ok(serde_json::to_string(&output)?);
+        return MergeParquetOutput::failure(&error.into());
     }
 
     match parquet_format::merge_parquet_files(&input.output_file, &input.input_files) {
         Ok(()) => {
             let (error_kind, retryable) = no_error_fields();
-            let output = MergeParquetOutput {
+            MergeParquetOutput {
                 success: true,
                 output_file: Some(input.output_file),
                 error: None,
                 error_kind,
                 retryable,
-            };
-            Ok(serde_json::to_string(&output)?)
+            }
         }
-        Err(e) => {
-            let (err_msg, error_kind, retryable) = error_fields_from_anyhow(&e);
-            let output = MergeParquetOutput {
-                success: false,
-                output_file: None,
-                error: Some(err_msg),
-                error_kind,
-                retryable,
-            };
-            Ok(serde_json::to_string(&output)?)
-        }
+        Err(error) => MergeParquetOutput::failure(&error),
     }
 }
 
@@ -173,69 +151,47 @@ pub fn export_visualisation_snapshot_internal(input_json: &str) -> Result<String
 
 /// Read discovery records from Parquet file for a specific neuron
 ///
-/// Takes JSON input and returns JSON output for easy integration with TypeScript/DenoJS
+/// Takes JSON input and returns JSON output for easy integration with TypeScript/DenoJS.
+/// From Rust, [`read_discovery_records_typed`] takes the same request without JSON.
 pub fn read_discovery_records(input_json: &str) -> Result<String> {
-    use crate::parquet_format::read_records_from_parquet;
-    use crate::types::DiscoverRecord;
-
-    // Parse input JSON
-    let input: ReadDiscoveryInput = match serde_json::from_str(input_json) {
-        Ok(input) => input,
-        Err(e) => {
-            let typed = DiscoveryError::InvalidInput {
-                detail: format!("Failed to parse input JSON: {e}"),
-            };
-            let kind = typed.error_kind();
-            let output = ReadDiscoveryOutput {
-                success: false,
-                records: None,
-                error: Some(typed.to_string()),
-                error_kind: Some(kind),
-                retryable: Some(kind.is_retryable()),
-            };
-            return Ok(serde_json::to_string(&output)?);
-        }
+    let output = match super::parse_request(input_json) {
+        Ok(input) => read_discovery_records_typed(&input),
+        Err(error) => ReadDiscoveryOutput::failure(&error.into()),
     };
+    Ok(serde_json::to_string(&output)?)
+}
 
-    // Read records from Parquet
-    let records: Vec<DiscoverRecord> =
-        match read_records_from_parquet(&input.parquet_file, &input.neuron_uuid) {
-            Ok(records) => records,
-            Err(e) => {
-                let (err_msg, error_kind, retryable) = error_fields_from_anyhow(&e);
-                let output = ReadDiscoveryOutput {
-                    success: false,
-                    records: None,
-                    error: Some(err_msg),
-                    error_kind,
-                    retryable,
-                };
-                return Ok(serde_json::to_string(&output)?);
+/// Reads one neuron's records for a caller in Rust, with no JSON on the way in
+/// or out (stSoftwareAU/NEAT-AI#4471).
+///
+/// A failure is an answer with `success: false`, exactly as over FFI.
+#[must_use]
+pub fn read_discovery_records_typed(input: &ReadDiscoveryInput) -> ReadDiscoveryOutput {
+    let records = input.admit().map_err(anyhow::Error::from).and_then(|()| {
+        parquet_format::read_records_from_parquet(&input.parquet_file, &input.neuron_uuid)
+    });
+    match records {
+        Ok(records) => {
+            let (error_kind, retryable) = no_error_fields();
+            ReadDiscoveryOutput {
+                success: true,
+                records: Some(
+                    records
+                        .into_iter()
+                        .map(|r| DiscoverRecordJson {
+                            obs_index: r.obs_index,
+                            neuron_uuid: r.neuron_uuid,
+                            value: r.value,
+                            activation: r.activation,
+                            errors: r.errors,
+                        })
+                        .collect(),
+                ),
+                error: None,
+                error_kind,
+                retryable,
             }
-        };
-
-    // Convert to JSON format
-    let json_records: Vec<DiscoverRecordJson> = records
-        .into_iter()
-        .map(|r| DiscoverRecordJson {
-            obs_index: r.obs_index,
-            neuron_uuid: r.neuron_uuid,
-            value: r.value,
-            activation: r.activation,
-            errors: r.errors,
-        })
-        .collect();
-
-    let (error_kind, retryable) = no_error_fields();
-    let output = ReadDiscoveryOutput {
-        success: true,
-        records: Some(json_records),
-        error: None,
-        error_kind,
-        retryable,
-    };
-
-    let json_string = serde_json::to_string(&output)?;
-
-    Ok(json_string)
+        }
+        Err(error) => ReadDiscoveryOutput::failure(&error),
+    }
 }

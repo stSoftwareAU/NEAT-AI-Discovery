@@ -5,7 +5,8 @@
 //! code path is reachable from Rust integration tests without crossing the C
 //! boundary.
 //!
-//! **Contract** — JSON in, JSON out. A caller-input failure (unparsable JSON,
+//! **Contract** — JSON in, JSON out; the `*_typed` functions hold the logic and
+//! take and return the same types without the JSON. A caller-input failure (unparsable JSON,
 //! a creature rejected by `validate_creature`, an unreadable Parquet file) is
 //! returned as a `success: false` payload carrying `error` and `error_kind`,
 //! never as a Rust `Err` handed back to the caller; `Err` is reserved for a
@@ -14,7 +15,7 @@
 //! `CString` conversion — stay one layer up in `src/ffi/`.
 
 #![allow(clippy::cast_possible_truncation)] // Intentional numeric casts for GPU/neural network computation (Issue #873)
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::analysis::utils::build_deadline;
 use crate::ffi_types::*;
@@ -23,48 +24,46 @@ use crate::{analysis, focus};
 /// Runs parallel discovery analysis over recorded data.
 ///
 /// Takes JSON input and returns JSON output for easy integration with TypeScript/DenoJS.
+/// From Rust, [`analyze_parallel_typed`] takes the same request without JSON.
 pub fn analyze_parallel_internal(input_json: &str) -> Result<String> {
-    let input: AnalyzeParallelInput = match serde_json::from_str::<AnalyzeParallelInput>(input_json)
-    {
-        Ok(value) => value,
-        Err(e) => {
-            let typed = DiscoveryError::InvalidInput {
-                detail: format!("Failed to parse input JSON: {e}"),
-            };
-            let kind = typed.error_kind();
-            let output = AnalyzeParallelOutput {
-                success: false,
-                schema_version: SCHEMA_VERSION.to_string(),
-                helpful_synapses: None,
-                harmful_synapses: None,
-                synapse_diagnostics: None,
-                synapse_gpu_used: None,
-                synapse_metadata: None,
-                helpful_neurons: None,
-                synapse_weight_updates: None,
-                coordinated_structural_candidates: None,
-                candidate_clusters: None,
-                neuron_diagnostics: None,
-                neuron_gpu_used: None,
-                neuron_metadata: None,
-                neuron_fingerprints: None,
-                fingerprint_cache_hits: None,
-                fingerprint_cache_misses: None,
-                module_outcome_tracker: None,
-                memory_budget_exceeded: None,
-                cancelled: None,
-                memory_pressure_cancelled: None,
-                environmentally_disabled: None,
-                zero_candidate_summary: None,
-                experiments: None,
-                error: Some(typed.to_string()),
-                error_kind: Some(kind),
-                retryable: Some(kind.is_retryable()),
-            };
-            return Ok(serde_json::to_string(&output)?);
+    let mut input: AnalyzeParallelInput = match super::parse_request(input_json) {
+        Ok(input) => input,
+        Err(error) => {
+            return Ok(serde_json::to_string(&AnalyzeParallelOutput::failure(
+                &error.into(),
+            ))?);
         }
     };
+    if input.admit().is_ok()
+        && let Some(child) = child_lifecycle(&input)
+    {
+        // The child reads and answers in JSON, so both pass through as they are.
+        let mut payload: serde_json::Value = serde_json::from_str(input_json)?;
+        if let Some(object) = payload.as_object_mut() {
+            object.remove("gpuLifecycleId");
+            object.remove("gpu_lifecycle_id");
+        }
+        return match analyse_in_child(&child, &payload.to_string()) {
+            Ok(json) => Ok(json),
+            Err(error) => Ok(serde_json::to_string(&AnalyzeParallelOutput::failure(
+                &error,
+            ))?),
+        };
+    }
+    Ok(serde_json::to_string(&analyze_parallel_typed(input))?)
+}
 
+/// Runs parallel discovery analysis for a caller in Rust
+/// (stSoftwareAU/NEAT-AI#4471).
+///
+/// No JSON is made on the way in or out when the analysis runs in this process.
+/// A GPU lifecycle that owns a worker process (Issue #2588) still sends the
+/// request to that process, and its private pipe carries JSON.
+///
+/// The request is held to the same rules as a JSON one. A failure is an answer
+/// with `success: false`, exactly as over FFI.
+#[must_use]
+pub fn analyze_parallel_typed(mut input: AnalyzeParallelInput) -> AnalyzeParallelOutput {
     // Issue #1184: Reject corrupt creatures carrying recurrent or
     // unresolved synapses before they reach the analysis pipeline. The
     // downstream `target_analysis` filter silently drops back-edges, so
@@ -72,79 +71,59 @@ pub fn analyze_parallel_internal(input_json: &str) -> Result<String> {
     // `loadFrom` strip warnings) instead of letting it taint discovery.
     // Issue #1867: the same gate bounds the creature's input-neuron count,
     // which sizes per-input allocations downstream.
-    // Issue #2170: the caller's persisted tracker is untrusted too — reject
-    // stats that break the `record()` invariants rather than gate on them.
-    let validation = validate_creature(&input.creature).and_then(|()| {
-        input
-            .module_outcome_tracker
-            .as_ref()
-            .map_or(Ok(()), validate_module_outcome_tracker)
-    });
-    if let Err(typed) = validation {
-        let kind = typed.error_kind();
-        let output = AnalyzeParallelOutput {
-            success: false,
-            schema_version: SCHEMA_VERSION.to_string(),
-            helpful_synapses: None,
-            harmful_synapses: None,
-            synapse_diagnostics: None,
-            synapse_gpu_used: None,
-            synapse_metadata: None,
-            helpful_neurons: None,
-            synapse_weight_updates: None,
-            coordinated_structural_candidates: None,
-            candidate_clusters: None,
-            neuron_diagnostics: None,
-            neuron_gpu_used: None,
-            neuron_metadata: None,
-            neuron_fingerprints: None,
-            fingerprint_cache_hits: None,
-            fingerprint_cache_misses: None,
-            module_outcome_tracker: None,
-            memory_budget_exceeded: None,
-            cancelled: None,
-            memory_pressure_cancelled: None,
-            environmentally_disabled: None,
-            zero_candidate_summary: None,
-            experiments: None,
-            error: Some(typed.to_string()),
-            error_kind: Some(kind),
-            retryable: Some(kind.is_retryable()),
-        };
-        return Ok(serde_json::to_string(&output)?);
+    if let Err(refused) = input.admit() {
+        return AnalyzeParallelOutput::failure(&refused.into());
     }
+    match child_lifecycle(&input) {
+        Some(child) => analyse_typed_in_child(&child, input)
+            .unwrap_or_else(|error| AnalyzeParallelOutput::failure(&error)),
+        None => analyse_here(input),
+    }
+}
 
+/// The caller's GPU lifecycle, where it runs its work in a process of its own
+/// (Issue #2588).
+fn child_lifecycle(
+    input: &AnalyzeParallelInput,
+) -> Option<std::sync::Arc<analysis::gpu::admission::LifecycleEntry>> {
+    let entry = analysis::gpu::admission::resolve_lifecycle(input.gpu_lifecycle_id?).ok()?;
+    entry.process_executable().is_some().then_some(entry)
+}
+
+/// Sends a JSON request to the lifecycle's worker process and returns its JSON.
+///
+/// The child owns its own native state; a host lifecycle ID is not meaningful in
+/// that address space, so the payload must not carry one.
+fn analyse_in_child(
+    child: &std::sync::Arc<analysis::gpu::admission::LifecycleEntry>,
+    payload: &str,
+) -> Result<String> {
+    let _active_guard = crate::cancellation::AnalysisActiveGuard::new();
+    crate::gpu_process::run(child, "analyze", payload)
+}
+
+fn analyse_typed_in_child(
+    child: &std::sync::Arc<analysis::gpu::admission::LifecycleEntry>,
+    mut input: AnalyzeParallelInput,
+) -> Result<AnalyzeParallelOutput> {
+    input.gpu_lifecycle_id = None;
+    let answer = analyse_in_child(child, &serde_json::to_string(&input)?)?;
+    serde_json::from_str(&answer)
+        .context("the GPU worker's answer is not one that this version can read")
+}
+
+/// Runs the analysis in this process. The request has been admitted.
+fn analyse_here(input: AnalyzeParallelInput) -> AnalyzeParallelOutput {
     // Issue #2588: bind this call to the caller's GPU lifecycle so every native
     // GPU initialisation below is admitted (or refused) against it.
     let gpu_lifecycle_id = input.gpu_lifecycle_id;
-    if let Some(id) = gpu_lifecycle_id
-        && let Ok(entry) = analysis::gpu::admission::resolve_lifecycle(id)
-        && entry.process_executable().is_some()
-    {
-        let _active_guard = crate::cancellation::AnalysisActiveGuard::new();
-        // The child owns its own native state; a host lifecycle ID is not
-        // meaningful in that address space.
-        let mut payload: serde_json::Value = serde_json::from_str(input_json)?;
-        if let Some(object) = payload.as_object_mut() {
-            object.remove("gpuLifecycleId");
-            object.remove("gpu_lifecycle_id");
-        }
-        return match crate::gpu_process::run(&entry, "analyze", &payload.to_string()) {
-            Ok(json) => Ok(json),
-            Err(error) => Ok(serde_json::to_string(&AnalyzeParallelOutput::failure(
-                &error,
-            ))?),
-        };
-    }
     let combined_input = build_analyze_all_input_from_parallel(input);
     let _lifecycle_scope = match gpu_lifecycle_id {
         Some(id) => match analysis::gpu::admission::resolve_lifecycle(id) {
             Ok(entry) => Some(analysis::gpu::admission::enter_lifecycle(Some(entry))),
             Err(refusal) => {
                 let err = anyhow::Error::from(refusal.into_discovery_error());
-                return Ok(serde_json::to_string(&AnalyzeParallelOutput::failure(
-                    &err,
-                ))?);
+                return AnalyzeParallelOutput::failure(&err);
             }
         },
         None => None,
@@ -335,7 +314,7 @@ pub fn analyze_parallel_internal(input_json: &str) -> Result<String> {
                         // Issue #1925: which failure mode, and how many
                         // proposals were ever formed — the two facts that say
                         // whether the pass was starved or over-rejected.
-                        starvation_class = summary.starvation_class,
+                        starvation_class = summary.starvation_class.as_str(),
                         proposals_formed = summary.generation_signals.proposals_formed,
                         upstream_rejections = summary.generation_signals.upstream_rejections,
                         "Issue #1446: discovery pass produced 0 candidates — \
@@ -345,7 +324,7 @@ pub fn analyze_parallel_internal(input_json: &str) -> Result<String> {
                 Some(summary)
             };
 
-            let output = AnalyzeParallelOutput {
+            AnalyzeParallelOutput {
                 success: true,
                 schema_version: SCHEMA_VERSION.to_string(),
                 helpful_synapses: synapse.as_ref().map(|s| s.helpful_synapses.clone()),
@@ -447,8 +426,7 @@ pub fn analyze_parallel_internal(input_json: &str) -> Result<String> {
                 error: None,
                 error_kind: None,
                 retryable: None,
-            };
-            Ok(serde_json::to_string(&output)?)
+            }
         }
         Err(e) => {
             // Issue #1421: the GPU-unavailable early return is an environmental
@@ -470,11 +448,10 @@ pub fn analyze_parallel_internal(input_json: &str) -> Result<String> {
             };
             // Issue #1932: one place builds the failure shape, so a wedged GPU
             // reaches the host as `errorKind: "gpu_wedged"`, `retryable: false`.
-            let output = AnalyzeParallelOutput {
+            AnalyzeParallelOutput {
                 environmentally_disabled,
                 ..AnalyzeParallelOutput::failure(&e)
-            };
-            Ok(serde_json::to_string(&output)?)
+            }
         }
     }
 }
@@ -612,66 +589,29 @@ pub(crate) fn build_analyze_all_input_from_parallel(
 /// Ranks focus neurons for the next discovery pass.
 ///
 /// Takes JSON input and returns JSON output for easy integration with TypeScript/DenoJS.
+/// From Rust, [`rank_focus_neurons_typed`] takes the same request without JSON.
 pub fn rank_focus_neurons_internal(input_json: &str) -> Result<String> {
-    let input: RankFocusNeuronsInput = match serde_json::from_str(input_json) {
-        Ok(value) => value,
-        Err(e) => {
-            let typed = DiscoveryError::InvalidInput {
-                detail: format!("Failed to parse input JSON: {e}"),
-            };
-            let kind = typed.error_kind();
-            let output = RankFocusNeuronsOutput {
-                success: false,
-                schema_version: SCHEMA_VERSION.to_string(),
-                neurons: None,
-                focus_selection: None,
-                removal_candidates: None,
-                constant_neuron_removals: None,
-                max_output_error: None,
-                processed_neurons: None,
-                total_neurons: None,
-                duration_ms: None,
-                rejection_breakdown: None,
-                loading_mode: None,
-                lazy_reason: None,
-                // Parse failed before the caller budget was available (Issue #4138).
-                budget_mb: None,
-                projected_mb: None,
-                error: Some(typed.to_string()),
-                error_kind: Some(kind),
-                retryable: Some(kind.is_retryable()),
-            };
-            return Ok(serde_json::to_string(&output)?);
-        }
+    let output = match super::parse_request(input_json) {
+        Ok(input) => rank_focus_neurons_typed(input),
+        // Parse failed before the caller budget was available (Issue #4138).
+        Err(error) => RankFocusNeuronsOutput::failure(&error.into(), None),
     };
+    Ok(serde_json::to_string(&output)?)
+}
 
+/// Ranks focus neurons for a caller in Rust, with no JSON on the way in or out
+/// (stSoftwareAU/NEAT-AI#4471).
+///
+/// The request is held to the same rules as a JSON one. A failure is an answer
+/// with `success: false`, exactly as over FFI.
+#[must_use]
+pub fn rank_focus_neurons_typed(mut input: RankFocusNeuronsInput) -> RankFocusNeuronsOutput {
     // Issue #1184: Reject corrupt creatures carrying recurrent or
     // unresolved synapses before ranking touches the topology.
     // Issue #1867: the same gate bounds the creature's input-neuron count,
     // which sizes per-input allocations downstream.
-    if let Err(typed) = validate_creature(&input.creature) {
-        let kind = typed.error_kind();
-        let output = RankFocusNeuronsOutput {
-            success: false,
-            schema_version: SCHEMA_VERSION.to_string(),
-            neurons: None,
-            focus_selection: None,
-            removal_candidates: None,
-            constant_neuron_removals: None,
-            max_output_error: None,
-            processed_neurons: None,
-            total_neurons: None,
-            duration_ms: None,
-            rejection_breakdown: None,
-            loading_mode: None,
-            lazy_reason: None,
-            budget_mb: input.max_analysis_memory_mb,
-            projected_mb: None,
-            error: Some(typed.to_string()),
-            error_kind: Some(kind),
-            retryable: Some(kind.is_retryable()),
-        };
-        return Ok(serde_json::to_string(&output)?);
+    if let Err(refused) = input.admit() {
+        return RankFocusNeuronsOutput::failure(&refused.into(), input.max_analysis_memory_mb);
     }
 
     // Issue #1766: focus SELECTION is now structure-only. It never opens the
@@ -803,7 +743,7 @@ pub fn rank_focus_neurons_internal(input_json: &str) -> Result<String> {
     };
 
     let (error_kind, retryable) = no_error_fields();
-    let output = RankFocusNeuronsOutput {
+    RankFocusNeuronsOutput {
         success: true,
         schema_version: SCHEMA_VERSION.to_string(),
         neurons: Some(neurons),
@@ -840,8 +780,7 @@ pub fn rank_focus_neurons_internal(input_json: &str) -> Result<String> {
         error: None,
         error_kind,
         retryable,
-    };
-    Ok(serde_json::to_string(&output)?)
+    }
 }
 
 /// Returns a calibration summary from discovery history (Issue #605).

@@ -66,6 +66,29 @@ pub fn open_gpu_lifecycle_internal() -> u64 {
     analysis::gpu::admission::open_lifecycle()
 }
 
+/// Opens a GPU lifecycle that runs its work in a process of its own
+/// (Issue #2588), and returns its id (never 0).
+///
+/// `executable` is the absolute path to the installed `neat_ai_discovery`
+/// program of the same version. Any other path is refused here, before a
+/// request depends on it.
+pub fn open_gpu_process_lifecycle_internal(
+    executable: &std::path::Path,
+) -> Result<u64, DiscoveryError> {
+    if !executable.is_absolute() || !executable.is_file() {
+        return Err(DiscoveryError::InvalidInput {
+            detail: format!(
+                "the GPU worker must be the absolute path to the installed \
+                 neat_ai_discovery program, and {} is not a file at one",
+                executable.display()
+            ),
+        });
+    }
+    Ok(analysis::gpu::admission::open_lifecycle_with_process(Some(
+        executable.to_path_buf(),
+    )))
+}
+
 /// Tears down a GPU lifecycle (Issue #2588).
 ///
 /// Refuses every later GPU initialisation for that lifecycle, then waits at
