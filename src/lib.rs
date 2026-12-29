@@ -24,6 +24,7 @@ mod ffi_internal;
 pub mod ffi_types;
 pub mod focus;
 mod gpu_process;
+pub mod gpu_worker;
 pub mod intern;
 pub mod observability;
 pub mod parquet_format;

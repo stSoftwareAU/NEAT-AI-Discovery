@@ -23,6 +23,12 @@ cannot write, such as NaN, comes back from the worker process as NaN, so it
 spoils its own candidate and not the whole answer. The C calls and
 their JSON do not change.
 
+#### A program that links this library can ship its own GPU worker (NEAT-AI#4471)
+
+`gpu_worker::run` holds what the `neat_ai_discovery` program does, and that
+program now only calls it. NEAT-AI's Rust library can ship a worker built with
+it, which then always matches the version that it links.
+
 #### Gradient flow takes its slopes from core (NEAT-AI-core#1103)
 
 The focus analysis kept its own table of activation slopes. It now asks
@@ -37,6 +43,13 @@ can now be reported dead or saturated.
 The version bump, the formatting fixes and the family sync now commit and push
 with NEAT-AI-core's `bot-push` action in place of three steps of their own. An
 unreachable GitHub or a refused push fails the job, and Dependabot moves the pin.
+
+#### The secret scan runs NEAT-AI-core's shared scan (NEAT-AI-core#1116)
+
+gitleaks moves from 8.24.3 to the family's 8.30.1, which one shared action now
+holds. Later versions arrive as Dependabot bumps of that action. A scan that
+cannot see the pull request's commits fails. The download checks and their tests
+now live in core.
 
 #### The Semgrep check runs NEAT-AI-core's shared scan (NEAT-AI-core#1106)
 

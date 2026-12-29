@@ -662,7 +662,9 @@ confirmed. In-process closure cannot provide that guarantee.
   cancelled or failed child cannot overwrite the last returned tracker. Unlike
   the legacy process-global tracker, this state is worker-local and discarded
   when its lifecycle ends; callers needing cross-pass cooldown must reuse the
-  same lifecycle. The following legacy API remains available for Rust-native
+  same lifecycle. A program that links this crate can ship its own worker, whose
+  `main` calls `gpu_worker::run` and so always matches the linked version. The
+  following legacy API remains available for Rust-native
   and existing in-process callers, but does not provide process isolation.
 - `open_gpu_lifecycle() -> u64` — returns a fresh lifecycle id (never 0, never
   reused). `0` means the call itself failed. Open one per worker (or per
