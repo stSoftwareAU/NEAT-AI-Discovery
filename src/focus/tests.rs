@@ -293,7 +293,7 @@ fn seeded_cache_serves_neurons_without_invoking_loader() -> anyhow::Result<()> {
                 },
                 DiscoverRecord {
                     obs_index: 0,
-                    neuron_uuid: uuid.clone(),
+                    neuron_uuid: uuid,
                     value: None,
                     activation: 0.0,
                     errors: vec![0.0],

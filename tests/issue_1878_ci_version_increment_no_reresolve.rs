@@ -238,8 +238,7 @@ fn run_step(setup: Setup<'_>) -> Run {
     let log = tmp.path().join("cargo-invocations.log");
     let extra = setup
         .cargo_lock_mutation
-        .map(|expr| format!("  sed -i.bak '{expr}' Cargo.lock\n"))
-        .unwrap_or_default();
+        .map_or_default(|expr| format!("  sed -i.bak '{expr}' Cargo.lock\n"));
     write_stub(
         &bin,
         "cargo",

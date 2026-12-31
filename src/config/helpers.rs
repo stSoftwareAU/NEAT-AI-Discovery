@@ -51,9 +51,7 @@ pub(crate) fn warn_guard_invalid(env: &str, raw: &str, guard: &str) {
 ///
 /// Used only on the opt-out path, to name the value the operator actually set.
 pub(crate) fn env_trimmed(name: &str) -> String {
-    std::env::var(name)
-        .map(|v| v.trim().to_string())
-        .unwrap_or_default()
+    std::env::var(name).map_or_default(|v| v.trim().to_string())
 }
 
 /// Parse a raw boolean-style value (the pure seam behind [`parse_bool_env`]).

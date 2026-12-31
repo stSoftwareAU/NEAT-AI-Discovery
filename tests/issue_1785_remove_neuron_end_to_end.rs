@@ -353,7 +353,7 @@ fn focus(creature: &CreatureJson) -> Value {
 fn removal_targets_in_analysis_response(response: &Value) -> Vec<String> {
     response["coordinatedStructuralCandidates"]
         .as_array()
-        .map(|candidates| {
+        .map_or_default(|candidates| {
             candidates
                 .iter()
                 .filter_map(|c| c["operations"].as_array())
@@ -362,20 +362,18 @@ fn removal_targets_in_analysis_response(response: &Value) -> Vec<String> {
                 .filter_map(|op| op["neuronUuid"].as_str().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// Every neuron offered for removal in a `rank_focus_neurons` response.
 fn removal_targets_in_focus_response(response: &Value) -> Vec<String> {
     response["removalCandidates"]
         .as_array()
-        .map(|candidates| {
+        .map_or_default(|candidates| {
             candidates
                 .iter()
                 .filter_map(|c| c["neuronUuid"].as_str().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// The removal-related reason keys carrying a non-zero count in `breakdown`.

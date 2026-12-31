@@ -195,12 +195,8 @@ fn analyse_here(input: AnalyzeParallelInput) -> AnalyzeParallelOutput {
             let failure_cache = combined_input.failure_cache.as_deref().unwrap_or(&[]);
             let syn_identities = synapse
                 .as_ref()
-                .map(synapse_candidate_identities)
-                .unwrap_or_default();
-            let neu_identities = neuron
-                .as_ref()
-                .map(neuron_candidate_identities)
-                .unwrap_or_default();
+                .map_or_default(synapse_candidate_identities);
+            let neu_identities = neuron.as_ref().map_or_default(neuron_candidate_identities);
             let syn_suppressed =
                 analysis::failure_cache_handshake::count_suppressed(&syn_identities, failure_cache);
             let neu_suppressed =

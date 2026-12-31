@@ -315,8 +315,7 @@ pub fn detect_symmetric_neurons_observed(
             // Collect incoming weights for neuron B (the one we will perturb)
             let b_incoming = incoming_weights
                 .get(neuron_b.uuid.as_str())
-                .map(|ws| ws.iter().map(|(src, w)| (src.to_string(), *w)).collect())
-                .unwrap_or_default();
+                .map_or_default(|ws| ws.iter().map(|(src, w)| (src.to_string(), *w)).collect());
 
             candidates.push(SymmetricPairCandidate {
                 neuron_a_uuid: neuron_a.uuid.clone(),

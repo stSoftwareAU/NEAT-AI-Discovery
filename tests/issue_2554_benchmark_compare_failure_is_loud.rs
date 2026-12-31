@@ -253,6 +253,11 @@ impl Sandbox {
         missing_name: &[&str],
         noisy: &[&str],
     ) -> Output {
+        let wrapped = if args.contains(&"--bench") {
+            "suite_a"
+        } else {
+            ""
+        };
         Command::new("bash")
             .arg("benchmark_compare.sh")
             .args(args)
@@ -261,7 +266,7 @@ impl Sandbox {
             .env_remove("NEAT_CARGO_CLEANUP_ROOT")
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
             .env("STUB_FAIL_SUITES", failing.join(" "))
-            .env("STUB_WRAPPED_SUITES", if args.contains(&"--bench") { "suite_a" } else { "" })
+            .env("STUB_WRAPPED_SUITES", wrapped)
             .env("STUB_SKIP_SUITES", gpu_less.join(" "))
             .env("STUB_REGRESS_SUITES", regressing.join(" "))
             .env("STUB_MULTI_REGRESS_SUITES", multiple.join(" "))

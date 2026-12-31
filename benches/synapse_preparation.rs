@@ -115,7 +115,7 @@ fn simulate_per_target_uuid_cloning(creature: &CreatureJson, target_count: usize
             // 1. build_samples_for_locality_group clones uuid
             let source_uuid: String = neuron.uuid.clone();
             // 2. Consumer clones again for HelpfulWork
-            let _work_uuid: String = source_uuid.clone();
+            let _work_uuid: String = source_uuid.as_str().to_owned();
             black_box(&_work_uuid);
         }
     }

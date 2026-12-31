@@ -116,7 +116,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
-    /// is_known_squash_name must be case-insensitive.
+    /// `is_known_squash_name` must be case-insensitive.
     #[test]
     fn known_squash_case_insensitive(idx in 0..SCALAR_SQUASH_NAMES.len()) {
         let name = SCALAR_SQUASH_NAMES[idx];
@@ -197,7 +197,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
-    /// For all known scalar squash names, target_simulation_fn and apply_scalar_squash
+    /// For all known scalar squash names, `target_simulation_fn` and `apply_scalar_squash`
     /// must produce identical results for finite inputs.
     #[test]
     fn simulation_fn_consistent_with_apply(

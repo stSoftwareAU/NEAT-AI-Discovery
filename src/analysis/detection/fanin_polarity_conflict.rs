@@ -325,7 +325,7 @@ fn fanin_polarity_conflicts_to_coordinated_candidates_with_observer(
 
         // 3. Connect the new neuron to the original target
         operations.push(CoordinatedStructuralOpJson::AddSynapse {
-            from_neuron_uuid: new_neuron_uuid.clone(),
+            from_neuron_uuid: new_neuron_uuid,
             to_neuron_uuid: c.neuron_uuid.clone(),
             weight: 1.0,
         });

@@ -19,7 +19,7 @@ use proptest::prelude::*;
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
-    /// sample_count() must always equal positive_count() + negative_count().
+    /// `sample_count()` must always equal `positive_count()` + `negative_count()`.
     #[test]
     fn sample_count_equals_sum(
         positive in 0u32..1000,
@@ -34,7 +34,7 @@ proptest! {
         );
     }
 
-    /// improvement_ratio() must always be in [0.0, 1.0].
+    /// `improvement_ratio()` must always be in [0.0, 1.0].
     #[test]
     fn improvement_ratio_bounded(
         positive in 0u32..1000,
@@ -49,7 +49,7 @@ proptest! {
         );
     }
 
-    /// Empty evaluator must return 0.5 for improvement_ratio.
+    /// Empty evaluator must return 0.5 for `improvement_ratio`.
     #[test]
     fn empty_evaluator_neutral_ratio(_dummy in 0u8..1) {
         let eval = SequentialEvaluator::default();
@@ -59,7 +59,7 @@ proptest! {
         );
     }
 
-    /// is_strongly_beneficial and is_strongly_harmful must be mutually exclusive.
+    /// `is_strongly_beneficial` and `is_strongly_harmful` must be mutually exclusive.
     #[test]
     fn beneficial_harmful_mutually_exclusive(
         positive in 0u32..500,
@@ -73,7 +73,7 @@ proptest! {
         );
     }
 
-    /// Both is_strongly_beneficial and is_strongly_harmful must return false
+    /// Both `is_strongly_beneficial` and `is_strongly_harmful` must return false
     /// when total samples < 30 (the minimum sample threshold).
     #[test]
     fn strongly_requires_minimum_samples(
@@ -95,7 +95,7 @@ proptest! {
         );
     }
 
-    /// should_stop() must return Continue when sample_count < min_samples (30).
+    /// `should_stop()` must return Continue when `sample_count` < `min_samples` (30).
     #[test]
     fn should_stop_continues_below_minimum(
         positive in 0u32..15,
@@ -111,7 +111,7 @@ proptest! {
         );
     }
 
-    /// reset() must zero all counts and restore neutral ratio.
+    /// `reset()` must zero all counts and restore neutral ratio.
     #[test]
     fn reset_clears_state(
         positive in 0u32..1000,
@@ -129,7 +129,7 @@ proptest! {
         );
     }
 
-    /// add_sample(true) increments positive_count, add_sample(false) increments negative_count.
+    /// `add_sample(true)` increments `positive_count`, `add_sample(false)` increments `negative_count`.
     #[test]
     fn add_sample_increments_correctly(
         positives in prop::collection::vec(Just(true), 0..50),
