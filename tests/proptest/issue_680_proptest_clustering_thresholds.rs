@@ -55,7 +55,7 @@ proptest! {
         prop_assert!(result.is_empty());
     }
 
-    /// Every cluster must have member_count >= 2.
+    /// Every cluster must have `member_count` >= 2.
     #[test]
     fn cluster_min_size(
         candidates in prop::collection::vec(candidate_strategy("t1", "input"), 2..30),
@@ -70,7 +70,7 @@ proptest! {
         }
     }
 
-    /// member_count must equal member_from_uuids.len() for every cluster.
+    /// `member_count` must equal `member_from_uuids.len()` for every cluster.
     #[test]
     fn cluster_member_count_consistent(
         candidates in prop::collection::vec(candidate_strategy("t1", "input"), 2..30),
@@ -85,7 +85,7 @@ proptest! {
         }
     }
 
-    /// internal_correlation must be in [0.0, 1.0].
+    /// `internal_correlation` must be in [0.0, 1.0].
     #[test]
     fn cluster_correlation_bounded(
         candidates in prop::collection::vec(candidate_strategy("t1", "input"), 2..30),
@@ -100,7 +100,7 @@ proptest! {
         }
     }
 
-    /// Clusters must be sorted by representative_improvement in descending order.
+    /// Clusters must be sorted by `representative_improvement` in descending order.
     #[test]
     fn clusters_sorted_by_improvement(
         candidates in prop::collection::vec(candidate_strategy("t1", "input"), 2..30),
@@ -138,7 +138,7 @@ proptest! {
         }
     }
 
-    /// Candidates with different neuron_type targeting the same neuron
+    /// Candidates with different `neuron_type` targeting the same neuron
     /// should form separate clusters.
     #[test]
     fn different_types_separate_clusters(
@@ -194,7 +194,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(50))]
 
     /// Candidates with identical improvements targeting the same neuron should
-    /// produce a cluster with internal_correlation near 1.0.
+    /// produce a cluster with `internal_correlation` near 1.0.
     #[test]
     fn identical_improvements_high_correlation(
         improvement in 0.01f32..1.0,
@@ -326,7 +326,7 @@ proptest! {
         );
     }
 
-    /// Dynamic threshold must always be >= DEFAULT_CONSTANT_SOURCE_EFFECT_THRESHOLD (1e-7).
+    /// Dynamic threshold must always be >= `DEFAULT_CONSTANT_SOURCE_EFFECT_THRESHOLD` (1e-7).
     #[test]
     fn dynamic_threshold_above_minimum(input in -100.0f32..100.0) {
         let threshold = compute_dynamic_constant_source_threshold(input);
@@ -355,7 +355,7 @@ proptest! {
         );
     }
 
-    /// Higher source_std_dev_avg should yield higher or equal threshold (monotonicity).
+    /// Higher `source_std_dev_avg` should yield higher or equal threshold (monotonicity).
     #[test]
     fn dynamic_threshold_monotonic(
         low in 0.001f32..0.05,

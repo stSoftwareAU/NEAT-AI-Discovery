@@ -254,7 +254,7 @@ pub fn detect_redundant_neuron_pairs_with_threshold(
 
             // Refit in remove→keep orientation: a_remove ≈ α·a_keep + β.
             let oriented: Vec<(f64, f64)> = if remove_uuid == uuid_a {
-                pairs.clone()
+                pairs
             } else {
                 pairs.iter().map(|&(a, b)| (b, a)).collect()
             };

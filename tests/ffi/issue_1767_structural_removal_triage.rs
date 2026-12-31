@@ -71,12 +71,11 @@ fn rank(creature: &Value, parquet_file: &str) -> (Value, std::time::Duration) {
 fn removal_uuids(result: &Value) -> Vec<String> {
     result["removalCandidates"]
         .as_array()
-        .map(|arr| {
+        .map_or_default(|arr| {
             arr.iter()
                 .map(|c| c["neuronUuid"].as_str().unwrap().to_string())
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[test]

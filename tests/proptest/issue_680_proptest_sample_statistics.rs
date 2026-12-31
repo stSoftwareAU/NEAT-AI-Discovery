@@ -30,7 +30,7 @@ fn helpful_sample_strategy() -> impl Strategy<Value = HelpfulSample> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
-    /// total_count() must always equal positive_count + negative_count.
+    /// `total_count()` must always equal `positive_count` + `negative_count`.
     #[test]
     fn helpful_total_count_equals_sum(
         positive in 0u32..1000,
@@ -48,7 +48,7 @@ proptest! {
         );
     }
 
-    /// improvement_ratio() must always be in [0.0, 1.0].
+    /// `improvement_ratio()` must always be in [0.0, 1.0].
     #[test]
     fn helpful_ratio_bounded(
         positive in 0u32..1000,
@@ -66,7 +66,7 @@ proptest! {
         );
     }
 
-    /// improvement_ratio() must return 0.5 when total_count == 0.
+    /// `improvement_ratio()` must return 0.5 when `total_count` == 0.
     #[test]
     fn helpful_empty_ratio_neutral(_dummy in 0u8..1) {
         let stats = HelpfulStats::default();
@@ -76,7 +76,7 @@ proptest! {
         );
     }
 
-    /// is_strongly_beneficial and is_strongly_harmful must be mutually exclusive.
+    /// `is_strongly_beneficial` and `is_strongly_harmful` must be mutually exclusive.
     #[test]
     fn helpful_beneficial_harmful_exclusive(
         positive in 0u32..500,
@@ -93,8 +93,8 @@ proptest! {
         );
     }
 
-    /// Both is_strongly_beneficial and is_strongly_harmful must return false
-    /// when total_count < 30.
+    /// Both `is_strongly_beneficial` and `is_strongly_harmful` must return false
+    /// when `total_count` < 30.
     #[test]
     fn helpful_strongly_requires_min_samples(
         positive in 0u32..15,
@@ -109,7 +109,7 @@ proptest! {
         prop_assert!(!stats.is_strongly_harmful());
     }
 
-    /// merge() must be additive: merged total_count equals sum of both.
+    /// `merge()` must be additive: merged `total_count` equals sum of both.
     #[test]
     fn helpful_merge_additive(
         p1 in 0u32..500,
@@ -135,7 +135,7 @@ proptest! {
         prop_assert_eq!(stats1.total_count(), p1 + n1 + p2 + n2);
     }
 
-    /// merge() must accumulate improvement sums correctly.
+    /// `merge()` must accumulate improvement sums correctly.
     #[test]
     fn helpful_merge_sums(
         pos_sum1 in moderate_f32(),
@@ -176,14 +176,14 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
 
-    /// NeuronStats::from_samples must return None for empty input.
+    /// `NeuronStats::from_samples` must return None for empty input.
     #[test]
     fn neuron_stats_empty_returns_none(_dummy in 0u8..1) {
         let result = NeuronStats::from_samples(&[]);
         prop_assert!(result.is_none());
     }
 
-    /// NeuronStats variance must be non-negative.
+    /// `NeuronStats` variance must be non-negative.
     #[test]
     fn neuron_stats_variance_non_negative(
         samples in prop::collection::vec(helpful_sample_strategy(), 2..100),
@@ -202,7 +202,7 @@ proptest! {
         }
     }
 
-    /// NeuronStats activation_min must be <= activation_max.
+    /// `NeuronStats` `activation_min` must be <= `activation_max`.
     #[test]
     fn neuron_stats_min_leq_max(
         samples in prop::collection::vec(helpful_sample_strategy(), 2..100),
@@ -217,7 +217,7 @@ proptest! {
         }
     }
 
-    /// NeuronStats mean values must be finite for finite inputs.
+    /// `NeuronStats` mean values must be finite for finite inputs.
     #[test]
     fn neuron_stats_means_finite(
         samples in prop::collection::vec(helpful_sample_strategy(), 1..100),
@@ -236,7 +236,7 @@ proptest! {
         }
     }
 
-    /// NeuronStats must handle samples with NaN/Inf by filtering them out.
+    /// `NeuronStats` must handle samples with NaN/Inf by filtering them out.
     #[test]
     fn neuron_stats_filters_non_finite(
         finite_count in 2usize..20,
@@ -272,7 +272,7 @@ proptest! {
         }
     }
 
-    /// NeuronStats constant samples should produce near-zero variance.
+    /// `NeuronStats` constant samples should produce near-zero variance.
     /// Uses small values to avoid floating-point precision issues with
     /// E[X^2] - E[X]^2 computation (catastrophic cancellation for large means).
     #[test]

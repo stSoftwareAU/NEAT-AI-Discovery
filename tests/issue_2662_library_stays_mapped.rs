@@ -8,7 +8,9 @@
 
 use std::ffi::{CStr, CString};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+const LIBRARY: &str = "libneat_ai_discovery.so";
 
 /// Whether `/proc/self/maps` lists a mapping of exactly `library`.
 fn is_mapped(library: &Path) -> bool {
@@ -33,19 +35,36 @@ fn dl_error() -> String {
         .into_owned()
 }
 
+/// The library Cargo built for this test run.
+///
+/// Older Cargo leaves it beside the test binary in `deps`. Newer Cargo gives
+/// each build its own `build/<package>/<hash>/out` folder, so take the newest.
+fn built_library(test_binary: &Path) -> PathBuf {
+    let beside = test_binary.with_file_name(LIBRARY);
+    if beside.exists() {
+        return beside;
+    }
+    let package = test_binary
+        .ancestors()
+        .nth(3)
+        .expect("test binary is inside a target folder");
+    std::fs::read_dir(package)
+        .expect("read the package's build folder")
+        .flatten()
+        .map(|build| build.path().join("out").join(LIBRARY))
+        .filter_map(|library| {
+            let built = library.metadata().ok()?.modified().ok()?;
+            Some((built, library))
+        })
+        .max()
+        .unwrap_or_else(|| panic!("no {LIBRARY} beside {test_binary:?} or under {package:?}"))
+        .1
+}
+
 #[test]
 fn library_stays_mapped_after_the_worker_that_opened_it_ends() {
     let test_binary = std::env::current_exe().expect("path of the test binary");
-    let library = test_binary
-        .parent()
-        .expect("test binary has a parent directory")
-        .join("libneat_ai_discovery.so");
-    assert!(
-        library.exists(),
-        "cdylib not found at {}; cargo builds it with the lib for integration tests",
-        library.display()
-    );
-    let library = library
+    let library = built_library(&test_binary)
         .canonicalize()
         .expect("canonicalise the cdylib path");
 

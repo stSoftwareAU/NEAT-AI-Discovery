@@ -508,10 +508,7 @@ pub fn recommend_activation_function(
         return None;
     }
 
-    let neuron_uuid = records
-        .first()
-        .map(|r| r.neuron_uuid.clone())
-        .unwrap_or_default();
+    let neuron_uuid = records.first().map_or_default(|r| r.neuron_uuid.clone());
 
     // Analyse the input distribution
     let distribution = analyse_input_distribution(records);
@@ -657,10 +654,7 @@ pub fn recommend_activation_function_for_role(
         return None;
     }
 
-    let neuron_uuid = records
-        .first()
-        .map(|r| r.neuron_uuid.clone())
-        .unwrap_or_default();
+    let neuron_uuid = records.first().map_or_default(|r| r.neuron_uuid.clone());
 
     let distribution = analyse_input_distribution(records);
     if distribution.class == InputDistributionClass::Unknown {

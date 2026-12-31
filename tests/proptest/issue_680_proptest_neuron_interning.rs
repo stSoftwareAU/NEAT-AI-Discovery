@@ -94,7 +94,7 @@ proptest! {
         );
     }
 
-    /// len() must equal the count of distinct strings interned.
+    /// `len()` must equal the count of distinct strings interned.
     #[test]
     fn len_equals_unique_count(uuids in uuid_vec(0, 100)) {
         let mut index = NeuronIndex::new();
@@ -118,7 +118,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
 
-    /// get_uuid() must return None for out-of-bounds indices.
+    /// `get_uuid()` must return None for out-of-bounds indices.
     #[test]
     fn get_uuid_out_of_bounds(
         uuids in uuid_vec(0, 20),
@@ -138,7 +138,7 @@ proptest! {
         );
     }
 
-    /// get_index() must return None for strings not yet interned.
+    /// `get_index()` must return None for strings not yet interned.
     #[test]
     fn get_index_unknown_string(
         known in uuid_vec(0, 10),
@@ -160,7 +160,7 @@ proptest! {
         }
     }
 
-    /// After clear(), len() must be 0 and all previous lookups must return None.
+    /// After `clear()`, `len()` must be 0 and all previous lookups must return None.
     #[test]
     fn clear_resets_everything(uuids in uuid_vec(1, 30)) {
         let mut index = NeuronIndex::new();
@@ -197,7 +197,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
 
-    /// iter() must yield exactly len() items, all with valid round-trip lookups.
+    /// `iter()` must yield exactly `len()` items, all with valid round-trip lookups.
     #[test]
     fn iter_consistent_with_lookups(uuids in uuid_vec(1, 50)) {
         let mut index = NeuronIndex::new();

@@ -107,12 +107,11 @@ fn regression_harness_feature_is_off_by_default() {
     let default: Vec<String> = features
         .get("default")
         .and_then(|d| d.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|v| v.as_str().map(String::from))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     assert!(
         !default.iter().any(|f| f == "regression-harness"),
         "regression-harness must not be enabled by the default feature set, found: {default:?}",
@@ -131,14 +130,11 @@ fn harness_test_target_requires_the_feature() {
         .find(|t| t["name"] == "production_discovery_regression")
         .expect("the harness test target must be declared in Cargo.toml");
 
-    let required: Vec<String> = target["required-features"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
+    let required: Vec<String> = target["required-features"].as_array().map_or_default(|a| {
+        a.iter()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect()
+    });
     assert!(
         required.iter().any(|f| f == "regression-harness"),
         "the harness test target must require the regression-harness feature, found: {required:?}",

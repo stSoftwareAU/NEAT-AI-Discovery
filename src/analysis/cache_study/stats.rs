@@ -185,7 +185,7 @@ fn improved_share(entry: &CorpusEntry) -> Option<f64> {
     let total = entry
         .record
         .request_number(&["neuronCandidate", "totalCount"])?;
-    (total > 0.0).then(|| improved / total)
+    (total > 0.0).then_some(improved / total)
 }
 
 /// Builds the full study from a loaded corpus.

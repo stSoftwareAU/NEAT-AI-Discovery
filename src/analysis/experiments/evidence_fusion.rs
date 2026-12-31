@@ -791,7 +791,7 @@ impl<'a> Fitter<'a> {
                 .filter(|row| !row.held_out)
                 .map(|row| f64::from(row.inputs[input]).abs())
                 .fold(0.0, f64::max);
-            (largest > 0.0).then(|| self.tuning.scale / largest)
+            (largest > 0.0).then_some(self.tuning.scale / largest)
         };
         let factors = [factor(0)?, factor(1)?];
         let scaled = |row: &Row| [0, 1].map(|i| factors[i] * f64::from(row.inputs[i]));

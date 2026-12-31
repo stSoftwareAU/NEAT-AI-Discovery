@@ -311,7 +311,7 @@ fn each_swept_row_is_present_and_not_pending() {
     for row in &rows {
         let Some(first) = row.first() else { continue };
         let path = first.trim_matches('`');
-        let outcome = row.get(2).map(String::as_str).unwrap_or_default();
+        let outcome = row.get(2).map_or_default(String::as_str);
         if !outcome.contains("pending") {
             assert!(
                 SWEPT.contains(&path),
@@ -551,7 +551,7 @@ fn topology_diversification_unhealthy_intermediates_row_is_checked_and_the_code_
             })
         })
         .expect("the `has_unhealthy_intermediates` traversal row must exist");
-    let cancellation = unhealthy.get(4).map(String::as_str).unwrap_or_default();
+    let cancellation = unhealthy.get(4).map_or_default(String::as_str);
     assert!(
         cancellation.starts_with("yes — `deadline_passed`"),
         "the `has_unhealthy_intermediates` traversal row's Cancellation-checked? cell must start \
@@ -567,10 +567,7 @@ fn topology_diversification_unhealthy_intermediates_row_is_checked_and_the_code_
             }) && row.get(1).is_some_and(|kind| kind == "traversal")
         })
         .expect("the `input_reachable_hidden_depths` traversal row must exist");
-    let pass_cancellation = input_reachable
-        .get(4)
-        .map(String::as_str)
-        .unwrap_or_default();
+    let pass_cancellation = input_reachable.get(4).map_or_default(String::as_str);
     assert!(
         !pass_cancellation.is_empty() && !pass_cancellation.starts_with("yes"),
         "the `input_reachable_hidden_depths` traversal row's Cancellation-checked? cell must be \

@@ -516,9 +516,9 @@ fn bottleneck_rows_checked_since_audit_are_yes_and_the_code_checks_the_deadline(
         let symbol_needle = format!("`{base}::{name}`");
         let qualifier_needle = format!("({qualifier})");
         let found = rows.iter().any(|row| {
-            let symbol = row.first().map(String::as_str).unwrap_or_default();
-            let kind = row.get(1).map(String::as_str).unwrap_or_default();
-            let cancellation = row.get(4).map(String::as_str).unwrap_or_default();
+            let symbol = row.first().map_or_default(String::as_str);
+            let kind = row.get(1).map_or_default(String::as_str);
+            let cancellation = row.get(4).map_or_default(String::as_str);
             symbol.contains(&symbol_needle)
                 && symbol.contains(&qualifier_needle)
                 && kind == "pairwise loop"

@@ -472,9 +472,9 @@ fn every_traversal_symbol_has_a_row_marked_module_level_only() {
         let symbol_needle = format!("`{base}::{name}`");
         let qualifier_needle = format!("({qualifier})");
         let found = rows.iter().any(|row| {
-            let symbol = row.first().map(String::as_str).unwrap_or_default();
-            let kind = row.get(1).map(String::as_str).unwrap_or_default();
-            let cancellation = row.get(4).map(String::as_str).unwrap_or_default();
+            let symbol = row.first().map_or_default(String::as_str);
+            let kind = row.get(1).map_or_default(String::as_str);
+            let cancellation = row.get(4).map_or_default(String::as_str);
             let cancellation_ok = if CHECKED_SINCE_AUDIT.contains(&(*path, *qualifier)) {
                 cancellation.starts_with("yes — `deadline_passed`")
             } else {
@@ -707,8 +707,8 @@ fn synthetic_uuid_helpers_record_a_collision_verdict_cross_linked_to_2153() {
         let base = basename(path);
         let symbol_needle = format!("`{base}::{name}`");
         let found = rows.iter().any(|row| {
-            let symbol = row.first().map(String::as_str).unwrap_or_default();
-            let bound = row.get(3).map(String::as_str).unwrap_or_default();
+            let symbol = row.first().map_or_default(String::as_str);
+            let bound = row.get(3).map_or_default(String::as_str);
             symbol.contains(&symbol_needle)
                 && bound.contains("Collision verdict")
                 && bound.contains("#2153")

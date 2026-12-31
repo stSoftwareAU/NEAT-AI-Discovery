@@ -253,7 +253,7 @@ proptest! {
         prop_assert!(result.is_none());
     }
 
-    /// Constant data must have zero variance and zero std_dev.
+    /// Constant data must have zero variance and zero `std_dev`.
     #[test]
     fn error_distribution_constant_zero_variance(
         value in moderate_f32(),
@@ -352,7 +352,7 @@ proptest! {
         );
     }
 
-    /// FoldResult improvement_ratio must be in [0.0, 1.0].
+    /// `FoldResult` `improvement_ratio` must be in [0.0, 1.0].
     #[test]
     fn fold_result_ratio_bounded(
         positive in 0u32..100,
@@ -371,7 +371,7 @@ proptest! {
         );
     }
 
-    /// PerformanceVariance from identical folds should have zero variance.
+    /// `PerformanceVariance` from identical folds should have zero variance.
     #[test]
     fn performance_variance_identical_folds(
         positive in 1u32..100,
@@ -393,7 +393,7 @@ proptest! {
         );
     }
 
-    /// PerformanceVariance must have non-negative variance.
+    /// `PerformanceVariance` must have non-negative variance.
     #[test]
     fn performance_variance_non_negative(
         folds in prop::collection::vec(
@@ -442,7 +442,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
-    /// Optimal outgoing weight must be within [-MAX_OUTGOING_WEIGHT, MAX_OUTGOING_WEIGHT].
+    /// Optimal outgoing weight must be within [-`MAX_OUTGOING_WEIGHT`, `MAX_OUTGOING_WEIGHT`].
     #[test]
     fn optimal_weight_clamped(
         sum_ea in moderate_f32(),
@@ -487,7 +487,7 @@ proptest! {
         }
     }
 
-    /// Clamp weight delta: effective delta must equal new_weight - old_weight.
+    /// Clamp weight delta: effective delta must equal `new_weight` - `old_weight`.
     #[test]
     fn clamp_weight_delta_consistent(
         old_weight in -0.1f32..0.1,
@@ -503,7 +503,7 @@ proptest! {
         }
     }
 
-    /// Coordinated structural delta must be finite when inputs are finite and noisy_weight != 0.
+    /// Coordinated structural delta must be finite when inputs are finite and `noisy_weight` != 0.
     #[test]
     fn coordinated_delta_finite(
         trusted_activation in activation_f32(),
@@ -743,7 +743,7 @@ proptest! {
         );
     }
 
-    /// ErrorDistribution must handle NaN values in sample errors gracefully.
+    /// `ErrorDistribution` must handle NaN values in sample errors gracefully.
     #[test]
     fn error_distribution_nan_filtered(
         finite_count in 2usize..20,
@@ -813,7 +813,7 @@ proptest! {
         }
     }
 
-    /// EXPONENTIAL must not return Inf — it should clamp to JS_MAX_SAFE_INTEGER.
+    /// EXPONENTIAL must not return Inf — it should clamp to `JS_MAX_SAFE_INTEGER`.
     #[test]
     fn exponential_no_overflow(x in -1000.0f32..1000.0) {
         if let Some(y) = apply_scalar_squash("EXPONENTIAL", x) {
@@ -975,7 +975,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
-    /// cmp_f32_desc must provide a total order (no panics on NaN).
+    /// `cmp_f32_desc` must provide a total order (no panics on NaN).
     #[test]
     fn cmp_f32_desc_total_order(
         a in prop::num::f32::ANY,
@@ -985,7 +985,7 @@ proptest! {
         let _ = cmp_f32_desc(&a, &b);
     }
 
-    /// cmp_f32_asc must provide a total order (no panics on NaN).
+    /// `cmp_f32_asc` must provide a total order (no panics on NaN).
     #[test]
     fn cmp_f32_asc_total_order(
         a in prop::num::f32::ANY,
@@ -994,7 +994,7 @@ proptest! {
         let _ = cmp_f32_asc(&a, &b);
     }
 
-    /// Sorting with cmp_f32_desc and cmp_f32_asc must not panic even with NaN/Inf values.
+    /// Sorting with `cmp_f32_desc` and `cmp_f32_asc` must not panic even with NaN/Inf values.
     #[test]
     fn sort_with_nan_no_panic(
         values in prop::collection::vec(prop::num::f32::ANY, 2..50),

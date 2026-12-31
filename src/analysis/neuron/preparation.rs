@@ -660,10 +660,7 @@ pub(crate) fn compounds_target_clipping(candidate_squash: &str, target_squash: &
     };
     // ABSOLUTE outputs [0, ∞) — for targets with negative lower bound,
     // the positive-only output wastes the negative half of the target range.
-    if candidate_squash == "ABSOLUTE" && target_min < 0.0 {
-        return true;
-    }
-    false
+    candidate_squash == "ABSOLUTE" && target_min < 0.0
 }
 
 /// Compute the saturation state of a target neuron from its recorded data.
