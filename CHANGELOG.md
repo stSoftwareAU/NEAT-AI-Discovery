@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+#### NEAT-AI-core is now 0.51.0, up from 0.50.25 (NEAT-AI#4653)
+
+It is the version that the other engines take, so that NEAT-AI's library can
+hold them all with one copy of the core.
+
 #### Rust callers record and analyse without JSON (NEAT-AI#4471)
 
 `record_discovery_typed`, `merge_discovery_parquet_typed`,
