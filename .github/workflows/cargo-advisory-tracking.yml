@@ -4,8 +4,9 @@ name: Cargo Advisory Tracking
 # Cargo.lock files, and closes it once the advisory no longer applies. The audit
 # of each pull request is a separate workflow.
 #
-# This is the `track` job of the Vibe Coder fleet's cargo-audit template, so its
-# steps are not edited here. "Issue #" in them means stSoftwareAU/VibeCoder.
+# This is the `track` job of the Vibe Coder fleet's cargo-audit template. Only
+# its toolchain step is this repository's own, so the other steps are not edited
+# here. "Issue #" in them means stSoftwareAU/VibeCoder.
 
 on:
   schedule:
@@ -39,9 +40,9 @@ jobs:
         timeout-minutes: 4
         shell: bash
         run: bash .github/scripts/ensure-ubuntu-security-floors.sh
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: "1.99.1"
+      # This repository installs Rust without the third-party action the
+      # template uses (Issue #1891).
+      - uses: ./.github/actions/setup-rust
       - run: cargo install --locked cargo-audit --version 0.23.0
       # An advisory is tracked by marker "vibe-advisory-track" on the first
       # line of one open issue per advisory and crate for this workflow; issues
