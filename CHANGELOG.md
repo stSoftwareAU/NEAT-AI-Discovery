@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Reclaim owned Cargo build output on success, failure and interruption while preserving active builds, shared targets and reusable data.
 
+### Security
+
+- **Known advisories get a tracking issue, and privileged jobs update the
+  runner's packages first (#2673, #2674, #2675).** The weekly
+  `cargo-advisory-tracking.yml` keeps one open issue per RustSec advisory and
+  crate in `Cargo.lock`, and closes it once the advisory no longer applies.
+  The `version-increment`, `auto-format` and `security` jobs now bring the
+  Ubuntu runner's packages up to their security fixes before they do anything
+  else.
+
 ### Changed
 
 #### NEAT-AI-core is now 0.51.0, up from 0.50.25 (NEAT-AI#4653)

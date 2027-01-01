@@ -36,6 +36,12 @@ jobs:
         # it (Issue #1647).
         persist-credentials: false
 
+    - name: Verify Ubuntu advisory package floors
+      id: ubuntu_security_floors
+      timeout-minutes: 4
+      shell: bash
+      run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
     - name: Install Rust toolchain
       # Shared bootstrap — the rationale and the rustup invocation live in
       # .github/actions/setup-rust (Issues #1891, #2036). Local actions load
