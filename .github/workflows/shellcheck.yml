@@ -40,7 +40,6 @@ jobs:
     # (Issue #1287).
     timeout-minutes: 10
     steps:
-      # Pinned to actions/checkout v6.0.2 (Node.js 24). Replaces v4.2.2.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           # Do not persist GITHUB_TOKEN to .git/config — this job only lints
@@ -67,8 +66,8 @@ jobs:
       - name: Install ShellCheck (koalaman/shellcheck)
         if: steps.scope.outputs.run == 'true'
         # Pinned to a 40-char commit SHA (Issue #1215) to mitigate
-        # supply-chain risk from mutable upstream branches. Update via
-        # Renovate/Dependabot or by manually resolving the latest release.
+        # supply-chain risk from mutable upstream branches. Dependabot moves
+        # the pin.
         # The tool version is pinned too, so CI lints with a known binary.
         uses: taiki-e/install-action@7be9fd86bd1707236395105d6e9329dd1511a7e1 # v2.79.0
         with:

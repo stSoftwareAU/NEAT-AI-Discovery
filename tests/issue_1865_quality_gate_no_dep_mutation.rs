@@ -3,10 +3,10 @@
 //! `./quality.sh` is the documented pre-commit step (CONTRIBUTING.md). It used
 //! to run `cargo upgrade --incompatible` followed by `cargo update`, which
 //! re-resolved every direct and transitive dependency to the newest published
-//! version with **no** age check — bypassing both the Renovate
-//! `minimumReleaseAge` window and the `VIBE_BUMP_QUARANTINE_HOURS` gate in
-//! `bump-deps.sh`. A crate published minutes earlier was accepted, and its
-//! `build.rs` then executed on the contributor's machine.
+//! version with **no** age check — bypassing the
+//! `VIBE_BUMP_QUARANTINE_HOURS` gate in `bump-deps.sh`. A crate published
+//! minutes earlier was accepted, and its `build.rs` then executed on the
+//! contributor's machine.
 //!
 //! This test runs the real `quality.sh` with a stubbed `cargo` on `PATH` that
 //! records every invocation, and asserts the gate verifies the tree without

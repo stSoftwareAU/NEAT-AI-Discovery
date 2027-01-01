@@ -2,7 +2,7 @@
 //! the scripts that *enforce* the supply-chain controls, not just the policy
 //! files that *declare* them.
 //!
-//! `renovate.json` and `deny.toml` are owned, but `bump-deps.sh` — which
+//! `.github/dependabot.yml` and `deny.toml` are owned, but `bump-deps.sh` — which
 //! implements the `VIBE_BUMP_QUARANTINE_HOURS` gate (Issue #1234) — and
 //! `quality.sh` — the mandated pre-commit gate that runs `cargo deny check`
 //! (Issue #1865) — were not. Editing the enforcement script disables the
@@ -26,7 +26,7 @@ const ENFORCEMENT_PATHS: &[&str] = &[
 ];
 
 /// The policy file whose owners define the expected owner set for the block.
-const REFERENCE_POLICY_PATH: &str = "renovate.json";
+const REFERENCE_POLICY_PATH: &str = ".github/dependabot.yml";
 
 fn codeowners_path() -> PathBuf {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));

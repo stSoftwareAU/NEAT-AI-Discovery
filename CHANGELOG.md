@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **Dependabot now updates GitHub Actions and codespell, in place of Renovate.**
+  Renovate was configured but never opened a pull request here, so neither was
+  being updated. Each new external release waits seven days, and
+  security updates skip the wait. `bump-deps.sh` still moves the crates. The
+  Renovate config, its validation workflow and its tests are removed, and
+  Semgrep no longer needs a rule excluded.
 - **Known advisories get a tracking issue, and privileged jobs update the
   runner's packages first (#2673, #2674, #2675).** The weekly
   `cargo-advisory-tracking.yml` keeps one open issue per RustSec advisory and

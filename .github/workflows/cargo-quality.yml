@@ -41,7 +41,6 @@ jobs:
     # (Issue #1287).
     timeout-minutes: 45
     steps:
-      # Pinned to actions/checkout v6.0.2 (Node.js 24). Replaces v4.2.2.
       # Do not persist the GITHUB_TOKEN to .git/config: this job only reads
       # the checkout, builds coverage, and uploads to Codecov — it never
       # pushes back or fetches a private submodule, so keeping the token on
@@ -84,7 +83,7 @@ jobs:
       - name: Install cargo-llvm-cov
         # Pinned to the action's release SHA rather than the mutable
         # `@cargo-llvm-cov` shorthand tag (Issue #1216). The shorthand
-        # tag is re-pointable by upstream maintainers; v2.79.0 is
+        # tag is re-pointable by upstream maintainers; a release SHA is
         # immutable.
         uses: taiki-e/install-action@7be9fd86bd1707236395105d6e9329dd1511a7e1 # v2.79.0
         with:

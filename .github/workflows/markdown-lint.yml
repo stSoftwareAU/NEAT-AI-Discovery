@@ -31,8 +31,7 @@ jobs:
     # markdownlint-cli2 — light job, 10 minute cap (Issue #1287).
     timeout-minutes: 10
     steps:
-      # actions/checkout@v5
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         # This lint-only job never pushes back or fetches private submodules,
         # so the GITHUB_TOKEN must not be persisted to .git/config where a
         # later compromised step could read it (Issue #1646).

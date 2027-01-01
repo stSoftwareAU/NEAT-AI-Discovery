@@ -1,18 +1,15 @@
 //! Issue #2035: the Semgrep job pinned its container to a **bare digest** —
 //! `semgrep/semgrep@sha256:7cad2bc…` with no release tag beside it.
 //!
-//! A bare digest is immutable but untrackable. Both Renovate (`github-actions`
-//! manager) and Dependabot (`docker` ecosystem) resolve a bump from the *tag*
-//! and then rewrite the digest beside it; with no tag there is nothing to
-//! resolve, so the image freezes at whatever the tag pointed at on the day it
+//! A bare digest is immutable but untrackable. An updater resolves a bump from
+//! the *tag* and then rewrites the digest beside it; with no tag there is nothing
+//! to resolve, so the image freezes at whatever the tag pointed at on the day it
 //! was pinned and no updater — nor the repo's own `bump-deps.sh` — has a
 //! version string to key a bump off.
 //!
 //! The fix carries both: `name:<tag>@sha256:<digest>`. The digest keeps the
 //! image byte-for-byte immutable; the tag gives an updater the version to
-//! resolve from, and the existing `github-actions` packageRule in
-//! `renovate.json` then applies the same 24h quarantine as every other
-//! external dependency (Issue #1234).
+//! resolve from.
 //!
 //! These tests parse the workflow files as plain text (no YAML parser is in
 //! the dependency tree, matching the sibling workflow tests) and enforce the

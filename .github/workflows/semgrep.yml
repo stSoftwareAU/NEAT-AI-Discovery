@@ -28,29 +28,4 @@ jobs:
       # action, shared by the whole family (NEAT-AI-core#1106). It checks the
       # tree out without persisted credentials, and it fails when Semgrep itself
       # fails. A new Semgrep version arrives as a bump of this pin.
-      #
-      # Exclude renovate-missing-minimum-release-age (Issue #1490): this
-      # repo enforces a deliberate, tested supply-chain quarantine of
-      # >=24h (Issue #1234) via an explicit
-      # `minimumReleaseAge` on every packageRule. The rule's premise —
-      # "no minimum release age is set" — is false here; it fires only
-      # because it hardcodes a >=7 day threshold and cannot express the
-      # org's 24h standard, so no compliant value exists that also
-      # satisfies the 24h invariant.
-      #
-      # What replaces it (Issue #1915): the structural audit in
-      # tests/issue_1234_quarantine_enforcement.rs, which parses
-      # renovate.json rather than substring-matching it —
-      # `renovate_json_configures_minimum_release_age` requires every
-      # packageRule to carry a >=24h window and every covered class
-      # (cargo, github-actions, custom.regex) to be held, while
-      # `zeroing_a_covered_rule_is_detected`,
-      # `lowering_a_window_below_24h_is_detected` and
-      # `a_new_zero_age_rule_outside_the_internal_bypass_is_detected`
-      # pin the failure modes. Only the stSoftwareAU/* bypass rule may
-      # set 0. bump-deps.sh enforces the same window at bump time.
       - uses: stSoftwareAU/NEAT-AI-core/.github/actions/semgrep@0e4e858a586d05a4b5e397e305eadf887896cf8c # v0.50.1
-        with:
-          exclude-rules: >-
-            package_managers.renovate.renovate-missing-minimum-release-age.renovate-missing-minimum-release-age
-            renovate-missing-minimum-release-age

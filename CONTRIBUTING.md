@@ -174,8 +174,8 @@ Each stage prints its one-line header and the cargo steps run quiet (`-q`), so
 a passing run stays short (Issue #2555). A failing step keeps its full output:
 the failing test name, the assertion message and, when `RUST_BACKTRACE` is set,
 the backtrace. The GitHub Actions workflows that run these commands
-(`ci.yml`, `cargo-quality.yml`, `security.yml`, `markdown-lint.yml`,
-`renovate-validate.yml`) suppress successful progress in the same way
+(`ci.yml`, `cargo-quality.yml`, `security.yml`, `markdown-lint.yml`)
+suppress successful progress in the same way
 (Issue #2555), preserving the existing tool pins and install safeguards.
 The coverage workflow sets `CARGO_TERM_QUIET=true` so Cargo build progress is
 also quiet, while the coverage report and test failure diagnostics remain
@@ -190,10 +190,11 @@ minutes earlier and bypassed the 24h quarantine window. Bump dependencies with
 `./bump-deps.sh` — it age-checks every change to the resolved `Cargo.lock` and
 `fuzz/Cargo.lock`, transitive packages included (Issue #2545), plus every dependency table of every tracked
 manifest (`[build-dependencies]`, `[target.<spec>.*]` and `fuzz/Cargo.toml`
-included, Issue #1908) — or let Renovate raise the PR. `./bump-deps.sh`
-requires `cargo-deny`: its audit gate exits 9 rather than skipping when the tool
-is missing, so the bump can never pass unaudited (Issue #1870). When the gate
-rejects a tree it exits 7 and reports what cargo-deny actually said — the check
+included, Issue #1908). Dependabot raises crate PRs only for security
+advisories; it also moves the GitHub Actions and codespell pins
+(`.github/dependabot.yml`). `./bump-deps.sh` requires `cargo-deny`: its audit
+gate exits 9 rather than skipping when the tool is missing, so the bump can never
+pass unaudited (Issue #1870). When the gate rejects a tree it exits 7 and reports what cargo-deny actually said — the check
 that failed, its diagnostic, and the `file:line` it blamed — rather than naming
 the first crate in the inclusion graph (Issue #2054).
 
@@ -211,7 +212,7 @@ the gate runs on milestone sub-issue PRs too, not just the rollup into `Develop`
   exist (uses the `ACTIONS_PUSH` PAT so the push re-triggers workflows). It
   refreshes only this crate's own `Cargo.lock` entry (`cargo update
   --workspace`) and fails loud if any dependency resolution moves — dependency
-  bumps go through `./bump-deps.sh` or Renovate, which enforce the quarantine
+  bumps go through `./bump-deps.sh`, which enforces the quarantine
   window (Issue #1878). It also restamps this crate's version in
   `fuzz/Cargo.lock` via `quality/fuzz_lockfile.sh sync` (Issue #2573), and the
   lockfile diff is guarded: the job fails if `fuzz/Cargo.lock` changes beyond
@@ -224,8 +225,8 @@ the gate runs on milestone sub-issue PRs too, not just the rollup into `Develop`
 - `spell-check` — runs codespell on the codebase. codespell is installed with
   `pip install --quiet --user --require-hashes -r
   .github/requirements/codespell-requirements.txt`, so the version and the
-  SHA-256 of every artefact are pinned; Renovate's `pip_requirements` manager
-  keeps that file current under the standard 24h quarantine (Issue #1913)
+  SHA-256 of every artefact are pinned; Dependabot moves the pin after
+  a seven-day wait (Issue #1913)
 - `validation` — checks required files, `Cargo.toml`, and documentation (its
   `Check documentation` step asserts `README.md` is not a stub and warns when
   `src/lib.rs` carries no `///` comments — it does **not** build the docs)
@@ -242,16 +243,6 @@ the gate runs on milestone sub-issue PRs too, not just the rollup into `Develop`
   gate, the ShellCheck install and the lint unless `quality/lint_scope.sh
   shellcheck` finds a PR change to a `*.sh` file, `.shellcheckrc`, the workflow
   or the script itself. If the diff cannot be read, the gates run (Issue #2560)
-- `renovate-config-validator` (separate workflow
-  `.github/workflows/renovate-validate.yml`) — runs the upstream
-  `renovate-config-validator --strict` on PRs that touch `renovate.json`
-  (Issue #1916). `renovate.json` carries the 24h supply-chain quarantine, and a
-  deprecated or removed config key does not fail loudly: Renovate either
-  rejects the file or silently treats the rule as non-matching, so a control can
-  disappear without any signal. `--strict` also fails on keys Renovate would
-  otherwise auto-migrate. Note that `packageRules` **ordering is load-bearing**
-  — the last matching rule wins, so the internal `stSoftwareAU/*` bypass must
-  stay the final entry
 - `Coverage` (separate workflow `.github/workflows/cargo-quality.yml`) — runs
   the full test suite and uploads Codecov coverage. It is the only CI run of
   the suite, so a test failure shows here (Issue #2652). Its command is

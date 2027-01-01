@@ -52,11 +52,10 @@ echo "🧷 Syncing and checking fuzz/Cargo.lock..."
 
 # Dependency bumps deliberately do NOT happen here (Issue #1865). This gate is
 # the documented pre-commit step, so upgrading here pulled crates published
-# minutes earlier — bypassing both the Renovate `minimumReleaseAge` window and
-# the `VIBE_BUMP_QUARANTINE_HOURS` gate in ./bump-deps.sh, and executing a
-# freshly-poisoned crate's build.rs on the contributor's machine. A quality gate
-# verifies the tree; it must not mutate its dependency graph. Bump with
-# `./bump-deps.sh` (quarantine-gated) or let Renovate raise the PR.
+# minutes earlier — bypassing the `VIBE_BUMP_QUARANTINE_HOURS` gate in
+# ./bump-deps.sh, and executing a freshly-poisoned crate's build.rs on the
+# contributor's machine. A quality gate verifies the tree; it must not mutate its dependency graph. Bump with
+# `./bump-deps.sh` (quarantine-gated).
 
 # Licence and dependency audit
 echo "📜 Running licence and dependency audit..."
