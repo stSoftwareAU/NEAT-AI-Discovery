@@ -28,4 +28,4 @@ jobs:
       # action, shared by the whole family (NEAT-AI-core#1106). It checks the
       # tree out without persisted credentials, and it fails when Semgrep itself
       # fails. A new Semgrep version arrives as a bump of this pin.
-      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/semgrep@0e4e858a586d05a4b5e397e305eadf887896cf8c # v0.50.1
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/semgrep@462ff04a4cbe855174461fdb76c32eeb65c68ae0 # v0.51.7
