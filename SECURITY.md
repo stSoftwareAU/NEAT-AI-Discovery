@@ -30,6 +30,13 @@ already in place:
 - **Per-PR audit** — `cargo audit` and
   `actions/dependency-review-action` run on every pull request via
   `.github/workflows/security.yml` (invoked from `.github/workflows/ci.yml`).
+- **Advisory tracking** — each week `.github/workflows/cargo-advisory-tracking.yml`
+  keeps one open issue per RustSec advisory and crate in the committed lockfiles
+  (`fuzz/Cargo.lock` included), and closes it once the advisory no longer applies.
+- **Runner packages** — the jobs that hold a write token first run
+  `.github/scripts/ensure-ubuntu-security-floors.sh`, which brings the Ubuntu
+  runner's packages up to their security fixes. It is stSoftwareAU/VibeCoder's
+  script, copied unchanged, and runs without a credential.
 - **Quarantine window** — Renovate holds external crates.io and GitHub Actions
   updates for 24h after publish (`renovate.json`), and `bump-deps.sh` mirrors
   the same window locally via `VIBE_BUMP_QUARANTINE_HOURS` (default `24`). The
