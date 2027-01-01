@@ -75,7 +75,7 @@ jobs:
         # pinned binary as .github/workflows/shellcheck.yml. Without it the gate
         # lints with the runner's preinstalled ShellCheck and the verdict drifts
         # with the runner image (PR #1972).
-        uses: taiki-e/install-action@7be9fd86bd1707236395105d6e9329dd1511a7e1 # v2.79.0
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: shellcheck@0.11.0
 
@@ -85,7 +85,7 @@ jobs:
         # `@cargo-llvm-cov` shorthand tag (Issue #1216). The shorthand
         # tag is re-pointable by upstream maintainers; a release SHA is
         # immutable.
-        uses: taiki-e/install-action@7be9fd86bd1707236395105d6e9329dd1511a7e1 # v2.79.0
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-llvm-cov
 
