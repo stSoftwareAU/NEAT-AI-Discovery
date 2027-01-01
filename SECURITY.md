@@ -37,11 +37,12 @@ already in place:
   `.github/scripts/ensure-ubuntu-security-floors.sh`, which brings the Ubuntu
   runner's packages up to their security fixes. It is stSoftwareAU/VibeCoder's
   script, copied unchanged, and runs without a credential.
-- **Quarantine window** — Renovate holds external crates.io and GitHub Actions
-  updates for 24h after publish (`renovate.json`), and `bump-deps.sh` mirrors
-  the same window locally via `VIBE_BUMP_QUARANTINE_HOURS` (default `24`). The
-  local gate covers the resolved `Cargo.lock` and every dependency table of
-  every tracked manifest — `[build-dependencies]`, `[target.<spec>.*]` and
+- **Quarantine window** — `bump-deps.sh` moves the crates, and holds a new
+  crates.io release for 24h after publish (`VIBE_BUMP_QUARANTINE_HOURS`, default
+  `24`). Dependabot moves GitHub Actions and the hash-pinned codespell, and holds
+  a new release for seven days (`.github/dependabot.yml`). The `bump-deps.sh`
+  gate covers the resolved `Cargo.lock` and every dependency table of every
+  tracked manifest — `[build-dependencies]`, `[target.<spec>.*]` and
   `fuzz/Cargo.toml` included (Issue #1908).
 - **Internal deps** — first-party `stSoftwareAU/*` releases bypass the
   quarantine window.
@@ -58,12 +59,13 @@ already in place:
 ## Emergency dependency-bump runbook
 
 When an actively-exploited CVE requires an immediate dependency bump, use the
-existing fast-lane rather than waiting out the 24h quarantine window:
+existing fast-lane rather than waiting out the quarantine window:
 
-1. **Renovate security fast-lane (preferred).** Renovate raises security
-   update PRs immediately — `vulnerabilityAlerts` in `renovate.json` sets
-   `minimumReleaseAge: "0"`, so security advisories bypass the 24h quarantine.
-   Review and merge the PR once CI is green.
+1. **Dependabot security update (preferred).** Dependabot raises one as soon as
+   the advisory is in GitHub's database, for crates as well as actions, and its
+   `cooldown` never holds it. Review and merge the PR once CI is green. These
+   need **Settings → Advanced Security → Dependabot security updates** to stay
+   enabled.
 2. **Manual emergency bump.** If you must bump locally without waiting, run:
 
    ```bash
@@ -85,5 +87,5 @@ existing fast-lane rather than waiting out the 24h quarantine window:
    bump is merged.
 
 This runbook documents the human-facing procedure only; the configuration it
-references (`renovate.json`, `bump-deps.sh`, `deny.toml`,
+references (`.github/dependabot.yml`, `bump-deps.sh`, `deny.toml`,
 `.github/workflows/security.yml`) is the source of truth.

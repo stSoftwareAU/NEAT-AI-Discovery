@@ -12,9 +12,8 @@
 # Both hashes below are for codespell 2.4.3 — the wheel and the sdist — so the
 # pin holds whichever artefact pip selects.
 #
-# Renovate keeps this file current via the `pip_requirements` manager
-# configured in `renovate.json`, under the same 24h quarantine window as every
-# other external dependency.
+# Dependabot moves the pin and both hashes, after the seven-day wait in
+# `.github/dependabot.yml`.
 codespell==2.4.3 \
     --hash=sha256:af2505b335e8573dbd2d384d1c4ef498f4006f4ba2d6fceca01e55b91f52628a \
     --hash=sha256:cbe085e331227b37bb86ef8bddd08dc768c704ee9a07ca869852c093fa2793e2

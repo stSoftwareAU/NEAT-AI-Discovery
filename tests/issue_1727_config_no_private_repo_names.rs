@@ -8,13 +8,12 @@
 //! shell scripts, JSON/TOML config, and GitHub workflow YAML.
 //!
 //! Three files cited the private policy repository under the `stSoftwareAU`
-//! organisation by issue slug — `bump-deps.sh`, `renovate.json`, and
-//! `.github/workflows/semgrep.yml`. The cited issue is unreadable to the public,
-//! so the pointer explained nothing to public readers while naming a private
-//! repository (the `renovate.json` one even surfaces in dependency-dashboard
-//! UIs). The policy is now stated inline at concept level, and this suite is the
-//! regression gate that keeps the private name out. It fails loudly (Issue
-//! #3234) the moment the name reappears.
+//! organisation by issue slug — `bump-deps.sh`, the Renovate config since
+//! removed, and `.github/workflows/semgrep.yml`. The cited issue is unreadable
+//! to the public, so the pointer explained nothing to public readers while
+//! naming a private repository. The policy is now stated inline at concept
+//! level, and this suite is the regression gate that keeps the private name out.
+//! It fails loudly (Issue #3234) the moment the name reappears.
 
 use std::path::{Path, PathBuf};
 
@@ -52,7 +51,7 @@ fn scanned_files() -> Vec<PathBuf> {
     let root = repo_root();
     let mut files = Vec::new();
 
-    // Repository-root scripts and config files (bump-deps.sh, renovate.json, ...).
+    // Repository-root scripts and config files (bump-deps.sh, deny.toml, ...).
     let root_entries = std::fs::read_dir(&root)
         .unwrap_or_else(|e| panic!("failed to read repository root {}: {e}", root.display()));
     for entry in root_entries {
@@ -141,11 +140,7 @@ fn config_walk_covers_the_expected_files() {
         })
         .collect();
 
-    for expected in [
-        "bump-deps.sh",
-        "renovate.json",
-        ".github/workflows/semgrep.yml",
-    ] {
+    for expected in ["bump-deps.sh", "deny.toml", ".github/workflows/semgrep.yml"] {
         assert!(
             relative.iter().any(|p| p == expected),
             "config walk missed {expected}; found {} files",

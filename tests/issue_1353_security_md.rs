@@ -5,8 +5,8 @@
 //!      channel instead of falling back to public issues (premature
 //!      disclosure) or giving up.
 //!   2. A brief **emergency dependency-bump procedure** that ties together the
-//!      machinery that already exists — Renovate's security fast-lane
-//!      (`vulnerabilityAlerts` with no quarantine wait) and the manual
+//!      machinery that already exists — Dependabot's security updates, which
+//!      skip the quarantine wait, and the manual
 //!      `VIBE_BUMP_QUARANTINE_HOURS=0 ./bump-deps.sh` override — plus the
 //!      standing verification gate (`cargo audit` / `cargo deny check`).
 //!
@@ -51,11 +51,11 @@ fn security_md_names_disclosure_contact() {
 fn security_md_documents_emergency_bump_procedure() {
     let contents = read_security_md();
 
-    // The Renovate security fast-lane that bypasses the quarantine window.
+    // The security fast-lane that bypasses the quarantine window.
     assert!(
-        contents.contains("vulnerabilityAlerts"),
-        "SECURITY.md must point at Renovate's security fast-lane \
-         (vulnerabilityAlerts) for the emergency-bump procedure (Issue #1353)"
+        contents.contains("Dependabot security update"),
+        "SECURITY.md must point at Dependabot security updates for the \
+         emergency-bump procedure (Issue #1353)"
     );
 
     // The manual emergency override.

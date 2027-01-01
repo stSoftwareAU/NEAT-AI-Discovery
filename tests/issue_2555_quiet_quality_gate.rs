@@ -3,9 +3,9 @@
 //!
 //! A successful run used to print every `Compiling` and `Running` line. The
 //! cargo steps of `quality.sh` now run with `-q`, the coverage workflow sets
-//! `CARGO_TERM_QUIET=true` for Cargo and its test reporter, and the `npm install`
-//! steps run with `--loglevel=error`. These settings suppress successful progress without
-//! hiding a test name, assertion message or compiler error.
+//! `CARGO_TERM_QUIET=true` for Cargo and its test reporter. These settings suppress
+//! successful progress without hiding a test name, assertion message or compiler
+//! error.
 //!
 //! The assertions parse the `run:` command lines (never comments) and inspect
 //! their tokens, so a flag mentioned only in a comment cannot satisfy a check.
@@ -138,12 +138,6 @@ fn has_libtest_quiet(command: &str) -> bool {
     passthrough_args(command)
         .iter()
         .any(|token| matches!(*token, "-q" | "--quiet"))
-}
-
-/// True when an `npm install` reports only errors and skips lifecycle scripts.
-fn is_quiet_npm_install(command: &str) -> bool {
-    let args = tokens(command);
-    args.contains(&"--loglevel=error") && args.contains(&"--ignore-scripts")
 }
 
 // ============================================================================
@@ -333,27 +327,6 @@ fn workflows_install_cargo_tools_as_prebuilt_binaries() {
 }
 
 // ============================================================================
-// 4. renovate-validate.yml: npm installs are quiet and keep --ignore-scripts.
-//    markdown-lint.yml installs nothing itself since NEAT-AI-core#1079; core's
-//    Markdown lint action does.
-// ============================================================================
-
-#[test]
-fn npm_installs_are_quiet_and_skip_lifecycle_scripts() {
-    let relative = ".github/workflows/renovate-validate.yml";
-    let body = read_repo_file(relative);
-    let install = workflow_run_commands(&body)
-        .into_iter()
-        .find(|command| command.starts_with("npm install"))
-        .unwrap_or_else(|| panic!("{relative} must install a tool via npm (Issue #2555)"));
-    assert!(
-        is_quiet_npm_install(&install),
-        "the npm install in {relative} must carry `--loglevel=error` and \
-         `--ignore-scripts` (Issue #2555): {install}"
-    );
-}
-
-// ============================================================================
 // Negative capability checks: each detector must reject the wrong input, so a
 // check that is always true cannot pass unnoticed.
 // ============================================================================
@@ -383,21 +356,6 @@ fn libtest_quiet_detector_rejects_a_loud_command() {
     assert!(
         !has_libtest_quiet("cargo test -q --lib"),
         "`-q` before `--` is cargo's flag, not the test binary's"
-    );
-}
-
-#[test]
-fn npm_detector_rejects_a_loud_or_unguarded_install() {
-    assert!(
-        is_quiet_npm_install("npm install -g --loglevel=error --ignore-scripts renovate@44.7.2"),
-        "positive control"
-    );
-    assert!(!is_quiet_npm_install(
-        "npm install -g --ignore-scripts renovate@44.7.2"
-    ));
-    assert!(
-        !is_quiet_npm_install("npm install -g --loglevel=error renovate@44.7.2"),
-        "no --ignore-scripts"
     );
 }
 

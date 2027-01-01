@@ -3,10 +3,9 @@
 //! The job bumps the patch version in `Cargo.toml`, then commits and pushes the
 //! result with the `ACTIONS_PUSH` PAT. It used to run a bare `cargo update`,
 //! which re-resolves every direct **and transitive** dependency to the newest
-//! published version with no age check — bypassing both the Renovate
-//! `minimumReleaseAge` window and the `VIBE_BUMP_QUARANTINE_HOURS` gate in
-//! `bump-deps.sh`. A crate published minutes earlier landed in the committed
-//! lockfile on every PR. Same class of bypass as Issue #1865, on the CI path.
+//! published version with no age check — bypassing the
+//! `VIBE_BUMP_QUARANTINE_HOURS` gate in `bump-deps.sh`. A crate published
+//! minutes earlier landed in the committed lockfile on every PR. Same class of bypass as Issue #1865, on the CI path.
 //!
 //! These tests extract the real `run:` script from `.github/workflows/ci.yml`
 //! and execute it against a throwaway git repository with a stubbed `cargo` on
@@ -334,8 +333,8 @@ fn version_increment_step_fails_loud_when_dependencies_move() {
     assert!(
         !run.success,
         "step must fail loud when Cargo.lock changes beyond this crate's own \
-         version — dependency movement belongs to ./bump-deps.sh and Renovate, \
-         which enforce the quarantine window (Issue #1878)\nstdout:\n{}\nstderr:\n{}",
+         version — dependency movement belongs to ./bump-deps.sh, \
+         which enforces the quarantine window (Issue #1878)\nstdout:\n{}\nstderr:\n{}",
         run.stdout, run.stderr
     );
     let combined = format!("{}{}", run.stdout, run.stderr);

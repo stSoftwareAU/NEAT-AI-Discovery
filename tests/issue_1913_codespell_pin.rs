@@ -14,9 +14,8 @@
 //!   1. No workflow under `.github/workflows/` runs an unpinned `pip install`.
 //!   2. The codespell install reads a `--require-hashes` requirements file,
 //!      and that file pins an exact version with SHA-256 hashes.
-//!   3. `renovate.json` tracks the requirements file via the
-//!      `pip_requirements` manager, under the same 24h quarantine window as
-//!      every other external dependency.
+//!   3. `.github/dependabot.yml` moves the pin, after the same wait as every
+//!      other external release.
 //!   4. The spell-check job still invokes the installed binary.
 
 use std::fs;
@@ -184,41 +183,26 @@ fn requirements_file_pins_an_exact_version_with_hashes() {
 }
 
 #[test]
-fn renovate_tracks_the_codespell_requirements_file() {
-    let contents = read(&root().join("renovate.json"));
-    let config: serde_json::Value =
-        serde_json::from_str(&contents).expect("renovate.json must be valid JSON");
-
-    let patterns = config["pip_requirements"]["managerFilePatterns"]
-        .as_array()
-        .unwrap_or_else(|| {
-            panic!(
-                "renovate.json must configure `pip_requirements.managerFilePatterns` \
-                 so the codespell pin receives managed bumps (Issue #1913)"
-            )
-        });
+fn dependabot_tracks_the_codespell_requirements_file() {
+    // `tests/issue_1234_quarantine_enforcement.rs` checks the entry's wait.
+    let config = read(&root().join(".github/dependabot.yml"));
+    let directory = requirements_path()
+        .parent()
+        .and_then(|parent| parent.strip_prefix(root()).ok())
+        .expect("the requirements file lives inside the repository")
+        .display()
+        .to_string();
+    let mut lines = config.lines().map(|line| strip_comment(line).trim());
     assert!(
-        patterns
-            .iter()
-            .any(|p| p.as_str().is_some_and(|s| s.contains("requirements"))),
-        "the `pip_requirements` file patterns must cover the codespell \
-         requirements file (Issue #1913) — found: {patterns:?}"
+        lines.any(|line| line == "- package-ecosystem: \"pip\""),
+        ".github/dependabot.yml must register `pip` so the codespell pin \
+         receives managed bumps (Issue #1913)"
     );
-
-    let quarantined = config["packageRules"]
-        .as_array()
-        .expect("renovate.json must declare packageRules")
-        .iter()
-        .any(|rule| {
-            let matches_manager = rule["matchManagers"]
-                .as_array()
-                .is_some_and(|m| m.iter().any(|v| v.as_str() == Some("pip_requirements")));
-            matches_manager && rule["minimumReleaseAge"].as_str() == Some("24h")
-        });
-    assert!(
-        quarantined,
-        "renovate.json must hold `pip_requirements` bumps for the same 24h \
-         quarantine window as every other external dependency (Issue #1913)"
+    assert_eq!(
+        lines.next(),
+        Some(format!("directory: \"/{directory}\"").as_str()),
+        "the `pip` entry must read the codespell requirements file's directory \
+         (Issue #1913)"
     );
 }
 
