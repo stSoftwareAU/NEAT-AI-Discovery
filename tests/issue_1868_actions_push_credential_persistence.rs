@@ -1,16 +1,16 @@
-//! Issue #1868: the write-capable `ACTIONS_PUSH` PAT must never be persisted
-//! in `.git/config`.
+//! Issue #1868: no push credential may be persisted in `.git/config`.
 //!
 //! `actions/checkout` defaults `persist-credentials` to `true`, which writes the
 //! supplied token into `.git/config` as an auth extraheader that every later
-//! step in the job can read. The `version-increment` job then runs
-//! `cargo install cargo-outdated`, executing third-party `build.rs` code with
-//! filesystem access — turning a poisoned crate into persistent repository write
-//! access via the PAT.
+//! step in the job can read. The `version-increment` job ran third-party
+//! `build.rs` code with filesystem access, turning a poisoned crate into
+//! persistent repository write access via the long-lived `ACTIONS_PUSH` PAT.
 //!
-//! The fix keeps the credential off disk: every checkout in `ci.yml` sets
-//! `persist-credentials: false`, and the PAT reaches only core's shared
-//! `bot-push` action, which does every commit and push (NEAT-AI-core#1105).
+//! Current state: every checkout in `ci.yml` sets `persist-credentials: false`,
+//! and core's shared `bot-push` action does every commit and push
+//! (NEAT-AI-core#1105). Only that action is given the push App's secrets, and
+//! it pushes with the short-lived token it mints from them; the PAT is no longer
+//! used (Issue #2677).
 //!
 //! This test reads `ci.yml` as plain text (no YAML parser is in the dependency
 //! tree).
@@ -64,21 +64,22 @@ fn every_checkout_disables_credential_persistence() {
 }
 
 #[test]
-fn actions_push_pat_is_never_handed_to_checkout() {
+fn push_credentials_are_never_handed_to_checkout() {
     let body = load_ci_yml();
     for (lineno, line) in body.lines().enumerate() {
         let trimmed = line.trim();
+        // The prefix covers the PAT and the push App's secrets alike.
         assert!(
             !(trimmed.starts_with("token:") && trimmed.contains("secrets.ACTIONS_PUSH")),
-            "ci.yml:{} passes the write-capable ACTIONS_PUSH PAT to a checkout step; \
-             pass it to core's bot-push action instead (Issue #1868)",
+            "ci.yml:{} passes a push credential to a checkout step; only core's \
+             bot-push action may be given one (Issue #1868)",
             lineno + 1,
         );
     }
 }
 
 #[test]
-fn actions_push_pat_reaches_only_the_shared_bot_push_action() {
+fn push_app_secrets_reach_only_the_shared_bot_push_action() {
     let body = load_ci_yml();
     let mut pushes = Vec::new();
     for (name, block) in steps(&body) {
@@ -87,14 +88,19 @@ fn actions_push_pat_reaches_only_the_shared_bot_push_action() {
         }
         assert!(
             block.contains("uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@"),
-            "step `{name}` is given the ACTIONS_PUSH PAT but is not core's bot-push \
+            "step `{name}` is given a push credential but is not core's bot-push \
              action (Issue #1868, NEAT-AI-core#1105)",
         );
-        assert!(
-            block.contains("push-pat: ${{ secrets.ACTIONS_PUSH }}"),
-            "step `{name}` must pass the ACTIONS_PUSH PAT as `push-pat`, so its push \
-             re-triggers workflows (AGENTS.md, Issue #1868)",
-        );
+        for input in [
+            "app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}",
+            "app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}",
+        ] {
+            assert!(
+                block.contains(input),
+                "step `{name}` must pass `{input}`, so bot-push can mint the token \
+                 it pushes with (Issue #2677)",
+            );
+        }
         pushes.push(name);
     }
     assert_eq!(

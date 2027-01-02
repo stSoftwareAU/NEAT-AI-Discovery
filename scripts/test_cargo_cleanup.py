@@ -28,7 +28,8 @@ class CargoCleanup(unittest.TestCase):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text("#!/usr/bin/env bash\nexit 0\n")
                     target.chmod(0o755)
-            (checkout / "scripts/test_cargo_cleanup.py").write_text("# fixture test gate\n")
+            for gate in ("test_cargo_cleanup", "test-check-push-credentials", "check-push-credentials"):
+                (checkout / f"scripts/{gate}.py").write_text("# fixture test gate\n")
             helper = REPO / "scripts/cargo-build-cleanup.sh"
             if helper.exists():
                 shutil.copy(helper, checkout / "scripts/cargo-build-cleanup.sh")

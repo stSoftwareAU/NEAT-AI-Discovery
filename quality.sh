@@ -38,6 +38,11 @@ echo "🐚 Running shellcheck on bash scripts..."
 echo "📌 Checking cargo install pinning..."
 ./quality/cargo_install_pinning.sh .
 
+# Bot jobs push with the push App's token only (Issue #2677).
+echo "🔑 Checking bot push credentials..."
+python3 scripts/test-check-push-credentials.py
+python3 scripts/check-push-credentials.py
+
 # PR summaries must stay in their canonical archive dir (Issue #1613).
 echo "📄 Checking PR summary layout..."
 ./scripts/check-pr-summary-location.sh

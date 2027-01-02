@@ -533,9 +533,16 @@ fn family_sync_commits_and_pushes_the_refreshed_copy() {
     }
 }
 
+/// Whether `yaml` gives bot-push the push App's key, and no PAT (Issue #2677).
+fn pushes_with_the_app_key_only(yaml: &str) -> bool {
+    yaml.contains("app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}")
+        && yaml.contains("app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}")
+        && !yaml.contains("push-pat:")
+}
+
 /// The push credential posture must match `version-increment` in ci.yml: the
-/// PAT never lands in `.git/config`, and the job is skipped on fork PRs, which
-/// carry no push credential at all (Issues #1868, #2072).
+/// push credential never lands in `.git/config`, and the job is skipped on
+/// fork PRs, which carry no push credential at all (Issues #1868, #2072).
 #[test]
 fn family_sync_keeps_the_push_token_off_disk_and_skips_forks() {
     assert!(
@@ -543,12 +550,12 @@ fn family_sync_keeps_the_push_token_off_disk_and_skips_forks() {
         "family-sync's checkout must not persist the push credential"
     );
     assert!(
-        !FAMILY_SYNC.contains("token: ${{ secrets.ACTIONS_PUSH }}"),
-        "the ACTIONS_PUSH PAT must never be handed to actions/checkout"
+        !FAMILY_SYNC.contains("token: ${{ secrets.ACTIONS_PUSH"),
+        "no push credential may be handed to actions/checkout"
     );
     assert!(
-        FAMILY_SYNC.contains("push-pat: ${{ secrets.ACTIONS_PUSH }}"),
-        "the PAT must reach only core's bot-push action"
+        pushes_with_the_app_key_only(FAMILY_SYNC),
+        "core's bot-push action must be given the push App's key and no PAT"
     );
     assert!(
         FAMILY_SYNC.contains("github.event.pull_request.head.repo.full_name == github.repository"),
@@ -573,7 +580,7 @@ fn the_job_that_runs_the_fetched_scripts_never_sees_the_push_token() {
         "the job that runs the fetched scripts must be given no secret"
     );
 
-    assert!(pushes.contains("secrets.ACTIONS_PUSH"));
+    assert!(pushes_with_the_app_key_only(pushes));
     for run in ["./bump-deps.sh", "./scripts/", "uses: ./", "cargo "] {
         assert!(
             !pushes.contains(run),

@@ -33,7 +33,10 @@ already in place:
 - **Advisory tracking** — each week `.github/workflows/cargo-advisory-tracking.yml`
   keeps one open issue per RustSec advisory and crate in the committed lockfiles
   (`fuzz/Cargo.lock` included), and closes it once the advisory no longer applies.
-- **Runner packages** — the jobs that hold a write token first run
+- **Bot pushes** — bot jobs push only with a short-lived GitHub App token,
+  limited to this repository and `contents: write`, with no fallback credential
+  (see [Bot Push Credential](CONTRIBUTING.md#bot-push-credential)).
+- **Runner packages** — the jobs that can push or write issues first run
   `.github/scripts/ensure-ubuntu-security-floors.sh`, which brings the Ubuntu
   runner's packages up to their security fixes. It is stSoftwareAU/VibeCoder's
   script, copied unchanged, and runs without a credential.

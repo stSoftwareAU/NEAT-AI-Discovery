@@ -53,6 +53,8 @@ fn quality_sh_commands() -> Vec<String> {
             if command.starts_with("./quality/")
                 || command.starts_with("./scripts/")
                 || command.starts_with("cargo ")
+                // A Python checker is a step; its self-test is not a separate one.
+                || command.starts_with("python3 scripts/check-")
             {
                 // Drop the trailing `.` path argument the gate scripts take —
                 // the prose cites the script, not its argument.

@@ -20,7 +20,7 @@
 *                       @Green-Beret @nleck @stservice
 
 # CI/CD workflows and composite actions run with privileged secrets beyond the
-# default GITHUB_TOKEN — a write-capable PAT (ACTIONS_PUSH), plus
+# default GITHUB_TOKEN — the push App's private key, plus
 # CODECOV_TOKEN. A careless or malicious edit here is a
 # direct path to secret exfiltration or unauthorised pushes to protected
 # branches, so these paths demand maintainer review.
@@ -44,3 +44,4 @@
 /quality.sh             @Green-Beret @nleck @stservice
 /scripts/runlib.sh      @Green-Beret @nleck @stservice
 /scripts/fuzz-ci.sh     @Green-Beret @nleck @stservice
+/scripts/check-push-credentials.py @Green-Beret @nleck @stservice

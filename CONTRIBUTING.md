@@ -43,8 +43,8 @@ lives at `scripts/runlib.sh` on
 [`.github/workflows/family-sync.yml`](.github/workflows/family-sync.yml)
 re-copy it outward. That job fetches core's copy on every pull request and fails
 outright when core's copy cannot be fetched. It runs code nobody here has
-reviewed yet, so it is given no secret: the `commit` job beside it holds the push
-token and commits the patch onto the PR branch.
+reviewed yet, so it is given no secret: the `commit` job beside it holds the
+[push App's key](#bot-push-credential) and commits the patch onto the PR branch.
 
 The script bootstraps Rust and Cargo if `rustc` is missing (no sudo required),
 builds the library in release mode, installs it to `~/.cargo/lib/` with version
@@ -157,18 +157,22 @@ so do not skip this step. `./quality.sh` performs these checks in order:
    (hard-fails if `shellcheck` is not installed)
 3. `./quality/cargo_install_pinning.sh` — every `cargo install` call site must
    pass both `--locked` and `--version` (Issue #1912, enforcing Issue #1223)
-4. `./scripts/check-pr-summary-location.sh` — PR summaries must stay in
+4. `python3 scripts/test-check-push-credentials.py` and
+   `python3 scripts/check-push-credentials.py` — bot jobs push with the
+   [push App's token](#bot-push-credential) only (Issue #2677); CI's
+   `validation` job runs the same check
+5. `./scripts/check-pr-summary-location.sh` — PR summaries must stay in
    `docs/archive/pr-summaries/` (Issue #1613)
-5. `./quality/fuzz_lockfile.sh sync` — restamp the crate version in `fuzz/Cargo.lock` without re-resolving dependencies (Issue #2506)
-6. `./quality/fuzz_lockfile.sh check` — verify the lockfile with `cargo metadata --locked`
-7. `cargo deny check` (licence and dependency audit)
-8. `cargo build -q` (debug, quick feedback)
-9. `cargo fmt --all` (auto-formatting)
-10. `cargo clippy -q --all-targets --all-features -- -D warnings`
-11. `cargo check -q --all-targets --all-features`
-12. `cargo test -q --lib --tests --all-features -- --test-threads=2`
-13. `RUSTDOCFLAGS="-D warnings" cargo doc -q --no-deps` (documentation build)
-14. `cargo build -q --release --lib`
+6. `./quality/fuzz_lockfile.sh sync` — restamp the crate version in `fuzz/Cargo.lock` without re-resolving dependencies (Issue #2506)
+7. `./quality/fuzz_lockfile.sh check` — verify the lockfile with `cargo metadata --locked`
+8. `cargo deny check` (licence and dependency audit)
+9. `cargo build -q` (debug, quick feedback)
+10. `cargo fmt --all` (auto-formatting)
+11. `cargo clippy -q --all-targets --all-features -- -D warnings`
+12. `cargo check -q --all-targets --all-features`
+13. `cargo test -q --lib --tests --all-features -- --test-threads=2`
+14. `RUSTDOCFLAGS="-D warnings" cargo doc -q --no-deps` (documentation build)
+15. `cargo build -q --release --lib`
 
 Each stage prints its one-line header and the cargo steps run quiet (`-q`), so
 a passing run stays short (Issue #2555). A failing step keeps its full output:
@@ -209,7 +213,8 @@ the gate runs on milestone sub-issue PRs too, not just the rollup into `Develop`
 
 - `auto-format` — applies `rustfmt` and commits fixes
 - `version-increment` — auto-bumps the patch version on every PR when changes
-  exist (uses the `ACTIONS_PUSH` PAT so the push re-triggers workflows). It
+  exist (pushes with the [push App's short-lived token](#bot-push-credential),
+  so the push re-triggers workflows). It
   refreshes only this crate's own `Cargo.lock` entry (`cargo update
   --workspace`) and fails loud if any dependency resolution moves — dependency
   bumps go through `./bump-deps.sh`, which enforces the quarantine
@@ -229,7 +234,8 @@ the gate runs on milestone sub-issue PRs too, not just the rollup into `Develop`
   a seven-day wait (Issue #1913)
 - `validation` — checks required files, `Cargo.toml`, and documentation (its
   `Check documentation` step asserts `README.md` is not a stub and warns when
-  `src/lib.rs` carries no `///` comments — it does **not** build the docs)
+  `src/lib.rs` carries no `///` comments — it does **not** build the docs). It
+  also checks the bot push credentials (Issue #2677)
 - `security` — runs the security audit workflow: `cargo audit` (RustSec
   advisories), `cargo deny check` (the `deny.toml` licence, ban and
   dependency-source policy, enforced in CI since Issue #1870), and
@@ -315,6 +321,58 @@ exists — and the jobs' checkouts differ in `ref`, `fetch-depth` and `token`
 anyway.
 
 **Do NOT modify `.github/workflows/ci.yml` without explicit approval.**
+
+#### Bot Push Credential
+
+Three bot jobs push to a pull request's branch: `version-increment` and
+`auto-format` in `.github/workflows/ci.yml`, and `commit` in
+`.github/workflows/family-sync.yml`. Each pushes through NEAT-AI-core's
+`bot-push` action, which is given only the push App's client id and private key
+(the Actions secrets `ACTIONS_PUSH_APP_CLIENT_ID` and
+`ACTIONS_PUSH_APP_PRIVATE_KEY`) and `allow-github-token: "false"`
+(Issue #2677).
+
+For each push, `bot-push` mints a GitHub App token limited to this repository and
+`contents: write`. GitHub expires it within the hour, so there is no token to
+renew. A push made with it starts the pull request's checks, which a
+`GITHUB_TOKEN` push would not.
+
+There is no second credential. If the App's secrets are missing and there is a
+change to push, or GitHub refuses the token, the job fails and nothing is
+pushed. Missing secrets show as the `bot-push` error titled "No push
+credential". A job with nothing to push passes without them. The one exception
+is a run Dependabot started, where GitHub withholds the secrets: `bot-push`
+leaves the change out with a warning.
+
+`scripts/check-push-credentials.py` (tested by
+`scripts/test-check-push-credentials.py`) runs in `./quality.sh` and in the
+`validation` job of `ci.yml`. It fails if:
+
+- a workflow or local composite action reads `ACTIONS_PUSH`, or passes on
+  secrets it does not name
+- a `bot-push` step has a fallback credential, an `if:`, `continue-on-error`, or
+  sits in a job with an `environment:`
+- a pushing job is granted any write scope, or any job `contents: write`
+- `ci.yml` or `family-sync.yml` stops running on the pull request events it needs
+
+**One-off set-up (administrator).** Use a GitHub App with **Contents: read and
+write** and no other write permission, installed only on the repositories whose
+bot jobs use it. Store its client id and private key as the two Actions secrets
+above, so that this repository can read them. To list the secret names, without
+their values:
+
+```bash
+repo=stSoftwareAU/NEAT-AI-Discovery
+gh api "repos/$repo/actions/secrets" --jq '.secrets[].name'
+gh api "repos/$repo/actions/organization-secrets" --jq '.secrets[].name'
+```
+
+**Until that is done**, `Auto-increment Versions` and `Auto-format Code` are
+required checks, so a pull request that needs either push cannot merge. Include
+the changes in your own push: bump the version in `Cargo.toml`, run
+`cargo update --workspace` and `./quality/fuzz_lockfile.sh sync`, and commit the
+`cargo fmt --all` output. The jobs then have nothing to push and pass. The
+family-sync `commit` job is not a required check.
 
 ---
 
@@ -525,10 +583,11 @@ containing the following sections.
 High-blast-radius paths are owned by the admin maintainers
 (`@Green-Beret @nleck @stservice`) in
 [`.github/CODEOWNERS`](.github/CODEOWNERS): the CI workflows (which hold the
-`ACTIONS_PUSH` PAT and `CODECOV_TOKEN`; the Semgrep scan runs with no app
+push App's private key and `CODECOV_TOKEN`; the Semgrep scan runs with no app
 token), the dependency manifests (`Cargo.toml` / `Cargo.lock`), and the security policy.
 The same block also owns the scripts that *enforce* a supply-chain control —
-`bump-deps.sh` (the quarantine gate), `quality.sh` (the audit gate), and the
+`bump-deps.sh` (the quarantine gate), `quality.sh` (the audit gate),
+`scripts/check-push-credentials.py` (the bot push credential check), and the
 toolchain bootstraps `scripts/runlib.sh` and `scripts/fuzz-ci.sh` — because
 editing the enforcement is equivalent to editing the declaration (Issue #1914).
 The block's inclusion criterion is "files that enforce or bypass a supply-chain

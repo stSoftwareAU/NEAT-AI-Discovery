@@ -31,9 +31,11 @@ concurrency:
 
 # Minimal top-level permissions — narrow the default GITHUB_TOKEN scope to
 # read-only for every job. The jobs that push (version-increment, auto-format)
-# push through core's bot-push action with the push App's token or the
-# ACTIONS_PUSH PAT, not the GITHUB_TOKEN, so they need no write grant either
-# (Issue #2102).
+# push through core's bot-push action, not the GITHUB_TOKEN, so they need no
+# write grant either (Issue #2102). It pushes only with the push App token it
+# mints for each run (this repository only, contents: write only, expires within
+# the hour). There is no fallback: a missing credential fails the job
+# (Issue #2677).
 permissions:
   contents: read
 
@@ -50,7 +52,7 @@ jobs:
     # as fast failures rather than letting them tie up a runner for the
     # GitHub default 6h (Issue #1287).
     timeout-minutes: 15
-    # Read-only: the push authenticates with the ACTIONS_PUSH PAT, so a
+    # Read-only: the push authenticates with the push App token, so a
     # GITHUB_TOKEN write grant would be unused privilege (Issue #2102).
     permissions:
       contents: read
@@ -66,10 +68,10 @@ jobs:
         ref: ${{ github.head_ref }}
         # Every branch, so the version check below can read Develop's Cargo.toml.
         fetch-depth: 0
-        # The write-capable ACTIONS_PUSH PAT is NOT handed to checkout: with
-        # `persist-credentials: true` (the default) it lands in `.git/config`
-        # where any later step could read it. Only the bot-push step at the end
-        # is given it (Issue #1868).
+        # No push credential is handed to checkout: with
+        # `persist-credentials: true` (the default) a token lands in
+        # `.git/config` where any later step could read it. Only the bot-push
+        # step at the end is given the push App's key (Issue #1868).
         persist-credentials: false
 
     - name: Verify Ubuntu advisory package floors
@@ -156,7 +158,7 @@ jobs:
         cargo update --workspace
 
         # Fail loud rather than pushing an unquarantined dependency graph:
-        # this job commits whatever is in the tree with the ACTIONS_PUSH PAT,
+        # this job commits whatever is in the tree with the push App token,
         # so the lockfile diff must be exactly this crate's own version bump.
         LOCK_DIFF=$(git diff --unified=0 -- Cargo.lock | grep -E '^[-+][^-+]' || true)
         EXPECTED_DIFF=$(printf -- '-version = "%s"\n+version = "%s"' "$CURRENT_VERSION" "$NEW_VERSION")
@@ -204,7 +206,6 @@ jobs:
           fuzz/Cargo.lock
         app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
         app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-        push-pat: ${{ secrets.ACTIONS_PUSH }}
         # The jobs grant GITHUB_TOKEN no write, so never fall back to it.
         allow-github-token: "false"
 
@@ -359,6 +360,13 @@ jobs:
           echo "✅ All required files present"
         fi
 
+    - name: Validate bot push credentials
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 scripts/test-check-push-credentials.py
+        python3 scripts/check-push-credentials.py
+
     - name: Validate Cargo.toml
       shell: bash
       run: |
@@ -408,7 +416,7 @@ jobs:
     # rustfmt + commit-and-push; 15 minutes covers a cold toolchain
     # install while still bounding hangs (Issue #1287).
     timeout-minutes: 15
-    # Read-only: the push authenticates with the ACTIONS_PUSH PAT, so a
+    # Read-only: the push authenticates with the push App token, so a
     # GITHUB_TOKEN write grant would be unused privilege (Issue #2102).
     permissions:
       contents: read
@@ -420,8 +428,8 @@ jobs:
       with:
         ref: ${{ github.head_ref }}
         fetch-depth: 0
-        # Keep the ACTIONS_PUSH PAT out of `.git/config`; only the bot-push
-        # step is given it (Issue #1868).
+        # Keep any push credential out of `.git/config`; only the bot-push
+        # step is given the push App's key (Issue #1868).
         persist-credentials: false
 
     - name: Verify Ubuntu advisory package floors
@@ -468,7 +476,6 @@ jobs:
         commit-message: "chore: apply rustfmt fixes"
         app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
         app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-        push-pat: ${{ secrets.ACTIONS_PUSH }}
         # The jobs grant GITHUB_TOKEN no write, so never fall back to it.
         allow-github-token: "false"
 
