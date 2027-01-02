@@ -36,10 +36,11 @@ already in place:
 - **Bot pushes** — bot jobs push only with a short-lived GitHub App token,
   limited to this repository and `contents: write`, with no fallback credential
   (see [Bot Push Credential](CONTRIBUTING.md#bot-push-credential)).
-- **Runner packages** — the jobs that can push or write issues first run
-  `.github/scripts/ensure-ubuntu-security-floors.sh`, which brings the Ubuntu
-  runner's packages up to their security fixes. It is stSoftwareAU/VibeCoder's
-  script, copied unchanged, and runs without a credential.
+- **Runner packages** — the `ci.yml` jobs that push, and the jobs that can write
+  issues, first run `.github/scripts/ensure-ubuntu-security-floors.sh`, which
+  brings the Ubuntu runner's packages up to their security fixes. It is
+  stSoftwareAU/VibeCoder's script, copied unchanged, and runs without a
+  credential.
 - **Quarantine window** — `bump-deps.sh` moves the crates, and holds a new
   crates.io release for 24h after publish (`VIBE_BUMP_QUARANTINE_HOURS`, default
   `24`). Dependabot moves GitHub Actions and the hash-pinned codespell, and holds

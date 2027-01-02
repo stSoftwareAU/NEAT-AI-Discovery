@@ -9,13 +9,13 @@ checks. Given the shared ACTIONS_PUSH token, or left to fall back to
 GITHUB_TOKEN, the action would quietly push with that instead when it has no
 App token.
 
-Every workflow and local composite action:
+Every workflow, and every composite action under .github/actions:
   1. Reads no ACTIONS_PUSH, and passes on no secret it does not name
      (`secrets: inherit`, `toJSON(secrets)`, a computed `secrets[...]`).
 Every bot-push step:
   2. Is given the push App's client id and private key, no `push-pat`, and
-     `allow-github-token: "false"`, leaving no fallback: a change that cannot be
-     pushed fails the job, except on a run Dependabot started, which GitHub
+     `allow-github-token: "false"`, leaving no fallback: with no token, a change
+     to push fails the job, except on a run Dependabot started, which GitHub
      gives no secrets (CONTRIBUTING.md, Bot Push Credential).
   3. Has no `if:`, and neither it nor its job sets `continue-on-error`, which
      would hide that failure. Its job names no `environment:`, which can hold
@@ -34,7 +34,8 @@ ci.yml:
      a line of its `run`, with no `if:`, and neither it nor its job sets
      `continue-on-error`.
 
-A job's own `if:` and `needs:` are not inspected.
+A job's own `if:` and `needs:`, and a trigger's `branches:` and `paths:`
+filters, are not inspected.
 
 Usage: check-push-credentials.py [GITHUB_DIR]
 

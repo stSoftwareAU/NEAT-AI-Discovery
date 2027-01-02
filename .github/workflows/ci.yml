@@ -34,8 +34,8 @@ concurrency:
 # push through core's bot-push action, not the GITHUB_TOKEN, so they need no
 # write grant either (Issue #2102). It pushes only with the push App token it
 # mints for each run (this repository only, contents: write only, expires within
-# the hour). There is no fallback: a change that cannot be pushed fails the job,
-# except on a run Dependabot started, which GitHub gives no secrets
+# the hour). There is no fallback: with no token, a change to push fails the
+# job, except on a run Dependabot started, which GitHub gives no secrets
 # (CONTRIBUTING.md, Bot Push Credential; Issue #2677).
 permissions:
   contents: read

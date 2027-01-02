@@ -346,14 +346,15 @@ change to push, or GitHub refuses the token, the job fails and nothing is
 pushed. Missing secrets show as the `bot-push` error titled "No push
 credential". A job with nothing to push passes without them. The one exception
 is a run Dependabot started, where GitHub withholds the secrets: `bot-push`
-leaves the change out with a warning.
+leaves the change out with a warning. If the branch has been deleted by the time
+of the push, the job passes with a notice.
 
 `scripts/check-push-credentials.py` (tested by
 `scripts/test-check-push-credentials.py`) runs in `./quality.sh` and in the
 `validation` job of `ci.yml`. It fails if:
 
-- a workflow or local composite action reads `ACTIONS_PUSH`, or passes on
-  secrets it does not name
+- a workflow, or a composite action under `.github/actions/`, reads
+  `ACTIONS_PUSH`, or passes on secrets it does not name
 - a `bot-push` step is not given the two App secrets, has a fallback credential,
   an `if:` or `continue-on-error`, or sits in a job that sets
   `continue-on-error` or names an `environment:`
@@ -363,9 +364,12 @@ leaves the change out with a warning.
   `contents: write`
 - `ci.yml` or `family-sync.yml` is missing, or stops running on the pull request
   events it needs
-- no step of `ci.yml` runs the check, or that step can be skipped or its failure
-  ignored
+- no step of `ci.yml` runs the check, or that step has an `if:` or
+  `continue-on-error`, or its job sets `continue-on-error`
 - there is no workflow to check, or a workflow or action file cannot be read
+
+It does not inspect a job's own `if:` or `needs:`, or a trigger's `branches:` and
+`paths:` filters.
 
 **One-off set-up (administrator).** Use a GitHub App with **Contents: read and
 write** and no other write permission, installed only on the repositories whose

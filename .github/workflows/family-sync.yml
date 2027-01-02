@@ -21,7 +21,7 @@
 # reaches only the one step that pushes, core's bot-push action
 # (Issue #1868, NEAT-AI-core#1105). It pushes only with the App token it mints
 # for each run (this repository only, contents: write only, expires within the
-# hour). There is no fallback: a change that cannot be pushed fails the job,
+# hour). There is no fallback: with no token, a change to push fails the job,
 # except on a run Dependabot started, which GitHub gives no secrets
 # (CONTRIBUTING.md, Bot Push Credential; Issue #2677).
 name: Family Sync
