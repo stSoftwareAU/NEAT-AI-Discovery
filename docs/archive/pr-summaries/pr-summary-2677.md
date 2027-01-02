@@ -45,8 +45,9 @@ Closes #2677
 - Triggers, job order, required check names, action pins and job permissions are
   unchanged. The pushing jobs already had `contents: read` only.
 - The check is adapted from the one merged for the same issue in
-  NEAT-AI-Backpropagation (#283). It parses the YAML, and it fails if `ci.yml`
-  stops running it.
+  NEAT-AI-Backpropagation (#283). It parses the YAML, and it fails unless a
+  `ci.yml` step runs exactly the check and its tests. Any extra shell line there
+  is refused, because it could skip the check.
 
 ### Undiscoverable Facts
 
@@ -71,17 +72,15 @@ flowchart LR
 
 - On `Develop`'s workflows the new check reports the shared token and `push-pat`
   on all three pushing jobs. On this branch it reports nothing.
-- VibeCoder's own scanner lists `ci.yml` and `family-sync.yml` as reading the
+- From the earlier run on this branch: VibeCoder's own scanner lists `ci.yml` and `family-sync.yml` as reading the
   shared credential on `Develop`, and nothing on this branch. Its file-scoped
-  workflow checks report no finding on either.
-- NEAT-AI-core's tests of `bot-push` were run at the commit pinned here
-  (`6cecdd36`): all 16 pass. They cover a successful push, a failure when there
+  workflow checks report no finding on either. Only
+  comments in the workflows have changed since.
+- Also from that run: NEAT-AI-core's tests of `bot-push`, at the commit pinned here
+  (`6cecdd36`), all pass (16). They cover a successful push, a failure when there
   is no credential, and the Dependabot case.
-- `./quality.sh` reached its test stage and then hit my 29-minute limit while
-  still building test binaries. Every stage before that passed. I ran the
-  remaining stages with the same commands and all passed: the full test suite
-  (334 test binaries, no failures), the documentation build and the release
-  build.
+- `./quality.sh` passed in full on the final code, in 27 minutes. `actionlint`
+  reports nothing on either workflow.
 
 Not checked: a live push with the App token, because the App is not set up yet.
 
@@ -95,18 +94,17 @@ Not checked: a live push with the App token, because the App is not set up yet.
 - **met** — Add focused documentation if necessary and close on merged implementation. — evidence: `CONTRIBUTING.md` ("Bot Push Credential") — reviewer: met
 - **unrequested** — `.github/CODEOWNERS` covers the new check — reviewer: unrequested — reason: that file's own rule is to list scripts that enforce a supply-chain control
 - **unrequested** — crate version 0.74.421 → 0.74.422 — reviewer: unrequested — reason: every pull request needs a bump, and the job that adds it cannot push until the App is set up
+- **unrequested** — the "Runner packages" entry in `SECURITY.md` now names which jobs run the package script — reviewer: unrequested — reason: it said "jobs that hold a write token", and the pushing jobs are granted none
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — comments said a missing credential always fails the job — evidence: `.github/workflows/ci.yml:37`, `.github/workflows/family-sync.yml:24` — reason: fixed in this diff
-- **violation** — some outcomes of the new check had no test — evidence: `scripts/check-push-credentials.py:204` — reason: fixed in this diff
-- **violation** — nothing would notice the new CI step being removed — evidence: `.github/workflows/ci.yml:363` — reason: fixed in this diff
-- **clean** — edited tests still fail without the code they are named for, every checkout keeps credentials off disk, no secret is passed on unnamed, Australian English, version bumped in all three files
+- **violation** — the check accepted a `ci.yml` step whose command could never run, for example inside `if false; then … fi` — evidence: `scripts/check-push-credentials.py:231` — reason: fixed in this diff
+- **clean** — changed expectations in existing tests still fail without the code they are named for, every checkout keeps credentials off disk, no secret is passed on unnamed, no fallback is left, unreadable files fail, named tests exist, insertion points, Australian English, version bumped in all three files
 
-The reviewers read the diff before those three fixes, and the fixes were not
-sent back to them.
+The fix was not sent back to the reviewer. Four new test cases failed before it
+and pass after it.
 
 ## Test Plan
 
@@ -118,7 +116,8 @@ sent back to them.
   - a fallback credential, or missing or swapped App inputs;
   - a push that can be skipped, hidden or held for approval;
   - excess job rights, lost pull request events and unreadable files;
-  - `ci.yml` no longer running the check.
+  - `ci.yml` no longer running the check, including when the command is wrapped in
+    a condition or follows an early exit.
 - `tests/issue_1868_actions_push_credential_persistence.rs`: the test that
   required `push-pat` now requires the two App secrets, because the issue says
   workflows must "no longer depend on shared-credential paths". It still checks
@@ -129,6 +128,8 @@ sent back to them.
   fork-skip assertions remain.
 - `tests/issue_1992_ci_doc_accuracy.rs`: now counts a `python3 scripts/check-*`
   line in `quality.sh` as a step that `CONTRIBUTING.md` must list.
+- `tests/issue_1914_codeowners_enforcement_scripts.rs`: the new check joins the
+  scripts that must have the same owners as the supply-chain policy files.
 - `tests/issue_1865_quality_gate_no_dep_mutation.rs`,
   `tests/issue_2506_fuzz_lockfile_sync.rs` and `scripts/test_cargo_cleanup.py`:
   their fixtures run `quality.sh`, so they gain stand-ins for the two new
