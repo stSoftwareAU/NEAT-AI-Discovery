@@ -1,7 +1,7 @@
 //! Issue #1878: the CI `version-increment` job must not re-resolve `Cargo.lock`.
 //!
 //! The job bumps the patch version in `Cargo.toml`, then commits and pushes the
-//! result with the `ACTIONS_PUSH` PAT. It used to run a bare `cargo update`,
+//! result with the push App's minted token. It used to run a bare `cargo update`,
 //! which re-resolves every direct **and transitive** dependency to the newest
 //! published version with no age check — bypassing the
 //! `VIBE_BUMP_QUARANTINE_HOURS` gate in `bump-deps.sh`. A crate published

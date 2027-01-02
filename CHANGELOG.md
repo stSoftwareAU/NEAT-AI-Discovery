@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **Bot jobs push only with a short-lived GitHub App token (#2677).**
+  `version-increment`, `auto-format` and the family sync's `commit` job no longer
+  fall back to the shared `ACTIONS_PUSH` token. Without the App's secrets a job
+  that has something to push fails, and you push the change yourself. A run
+  Dependabot started, which GitHub gives no secrets, warns and leaves it out.
 - **Dependabot now updates GitHub Actions and codespell, in place of Renovate.**
   Renovate was configured but never opened a pull request here, so neither was
   being updated. Each new external release waits seven days, and

@@ -27,13 +27,17 @@ list is the `[licenses]` table in [`deny.toml`](deny.toml), enforced by
 ## Do Not Modify CI Without Approval
 
 **Do NOT modify `.github/workflows/ci.yml` without explicit approval.** The CI
-triggers, the auto-format job, and the `version-increment` job (which uses the
-`ACTIONS_PUSH` PAT so its push re-triggers workflows) are load-bearing.
+triggers, the auto-format job, and the `version-increment` job are load-bearing.
+Both jobs push with the push App's short-lived token, so their push re-triggers
+workflows.
 
-The PAT must stay off disk: every checkout sets `persist-credentials: false`, and
-only core's shared `bot-push` action is given the PAT (Issue #1868,
-NEAT-AI-core#1105). Do not reintroduce `token: ${{ secrets.ACTIONS_PUSH }}` on a
-checkout step, or a step with its own `git push`.
+No push credential touches disk: every checkout sets
+`persist-credentials: false`, and only core's shared `bot-push` action is given
+the App's secrets (Issue #1868, NEAT-AI-core#1105). Do not reintroduce the shared
+`ACTIONS_PUSH` token, `push-pat` or a `GITHUB_TOKEN` fallback (Issue #2677,
+enforced by `scripts/check-push-credentials.py`), a credential on a checkout
+step, or a step with its own `git push`. See
+[Bot Push Credential](CONTRIBUTING.md#bot-push-credential).
 
 ---
 
@@ -76,7 +80,8 @@ bump they keep running the old library. CI's `version-increment` job auto-bumps
 the patch version on every PR, but if you commit outside that flow you must bump
 it manually (e.g. `0.43.8` → `0.43.9`). Follow a manual bump with
 `./quality/fuzz_lockfile.sh sync` so `fuzz/Cargo.lock` records the new version
-(`./quality.sh` also does this). Confirm the loaded version with
+(`./quality.sh` also does this). If the job fails with "No push credential",
+bump manually the same way. Confirm the loaded version with
 `get_library_version()`.
 
 ---

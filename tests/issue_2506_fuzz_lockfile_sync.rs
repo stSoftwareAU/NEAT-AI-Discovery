@@ -35,6 +35,13 @@ fn copy_quality_gate(root: &Path) {
         fs::create_dir_all(dest.parent().expect("parent")).expect("create fixture dir");
         fs::copy(repo.join(rel), dest).expect("copy gate script");
     }
+    // The gate's Python checks are not under test here (Issue #2677).
+    for rel in [
+        "scripts/test-check-push-credentials.py",
+        "scripts/check-push-credentials.py",
+    ] {
+        fs::write(root.join(rel), "# fixture stub\n").expect("write gate stub");
+    }
     fs::create_dir_all(root.join("docs")).expect("create docs");
 }
 

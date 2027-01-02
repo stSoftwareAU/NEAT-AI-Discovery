@@ -8,7 +8,9 @@
 //! (Issue #1865) — were not. Editing the enforcement script disables the
 //! control just as effectively as editing the declaration, so an attacker
 //! targets the script first. `scripts/runlib.sh` and `scripts/fuzz-ci.sh`
-//! install toolchains from the network and belong in the same set.
+//! install toolchains from the network and belong in the same set, as does
+//! `scripts/check-push-credentials.py`, which enforces the bot push credential
+//! rules (Issue #2677).
 //!
 //! These tests assert on the real committed `CODEOWNERS` artefact — that each
 //! enforcement path is matched and assigned the same owners as the policy
@@ -23,6 +25,7 @@ const ENFORCEMENT_PATHS: &[&str] = &[
     "quality.sh",
     "scripts/runlib.sh",
     "scripts/fuzz-ci.sh",
+    "scripts/check-push-credentials.py",
 ];
 
 /// The policy file whose owners define the expected owner set for the block.

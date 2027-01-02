@@ -5,7 +5,7 @@
 //! Without `CODEOWNERS` coverage over `.github/workflows/`, a pull request that
 //! edits a workflow can be merged without review from a trusted maintainer. The
 //! CI workflows here run with privileged secrets beyond the default
-//! `GITHUB_TOKEN` — a write-capable PAT (`ACTIONS_PUSH`) plus
+//! `GITHUB_TOKEN` — the push App's private key plus
 //! `CODECOV_TOKEN` — so a careless or malicious
 //! workflow edit is a direct path to secret exfiltration or unauthorised pushes
 //! to protected branches. `CODEOWNERS` is the mechanism that pins owner review
@@ -114,7 +114,7 @@ fn covers_github_workflows() {
     assert!(
         covers(&rules, ".github") || covers(&rules, ".github/workflows"),
         "CODEOWNERS must cover the privileged CI paths under .github/ \
-         (workflows hold ACTIONS_PUSH / CODECOV_TOKEN) \
+         (workflows hold the push App's key / CODECOV_TOKEN) \
          (Issue #1486)"
     );
 }

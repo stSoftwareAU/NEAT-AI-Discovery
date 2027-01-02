@@ -9,17 +9,21 @@
 # The fetched scripts are code nobody here has reviewed yet, and the refreshed
 # graph runs its build scripts, so both run in a job that is given no secret. It
 # hands its change over as a patch, and the `commit` job, the only one that sees
-# the push token, commits that patch without running it
+# the push App's key, commits that patch without running it
 # (NEAT-AI-Backpropagation#258).
 #
 # A fetch that fails — an unreachable raw URL, an HTTP error, an empty or
 # non-script payload — fails the job. A stale copy must never pass by looking
 # synced.
 #
-# Push auth matches the `version-increment` job in ci.yml: the write-capable
-# ACTIONS_PUSH PAT is never handed to `actions/checkout` (`persist-credentials:
-# false`) and reaches only the one step that pushes, core's bot-push action
-# (Issue #1868, NEAT-AI-core#1105).
+# Push auth matches the `version-increment` job in ci.yml: nothing is handed to
+# `actions/checkout` (`persist-credentials: false`), and the push App's key
+# reaches only the one step that pushes, core's bot-push action
+# (Issue #1868, NEAT-AI-core#1105). It pushes only with the App token it mints
+# for each run (this repository only, contents: write only, expires within the
+# hour). There is no fallback: with no token, a change to push fails the job,
+# except on a run Dependabot started, which GitHub gives no secrets
+# (CONTRIBUTING.md, Bot Push Credential; Issue #2677).
 name: Family Sync
 
 on:
@@ -32,7 +36,7 @@ on:
       - "*"
       - milestone/*
 
-# Read-only throughout: the commit job pushes with the ACTIONS_PUSH PAT, not the
+# Read-only throughout: the commit job pushes with the push App token, not the
 # GITHUB_TOKEN, so it needs no write grant (Issue #2102).
 permissions:
   contents: read
@@ -180,8 +184,8 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # Holds the push token, so it runs none of the scripts above: it takes their
-  # patch, limited to the files the sync owns, and commits it.
+  # Holds the push App's key, so it runs none of the scripts above: it takes
+  # their patch, limited to the files the sync owns, and commits it.
   commit:
     name: Commit the synced scripts and dependencies
     needs: family-sync
@@ -218,6 +222,5 @@ jobs:
           patch-artifact: family-sync
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
           # The job grants GITHUB_TOKEN no write, so never fall back to it.
           allow-github-token: "false"
