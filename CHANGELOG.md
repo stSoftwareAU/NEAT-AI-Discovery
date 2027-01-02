@@ -26,6 +26,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+#### NEAT-AI-core is now 0.51.10, up from 0.51.7 (NEAT-AI-core#1166)
+
+NEAT-AI's library holds every engine with one copy of the core, so the engines
+move together.
+
 #### NEAT-AI-core is now 0.51.0, up from 0.50.25 (NEAT-AI#4653)
 
 It is the version that the other engines take, so that NEAT-AI's library can
