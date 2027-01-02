@@ -30,9 +30,10 @@ Each of ci.yml and family-sync.yml:
      ready for review (their jobs skip drafts), and each job named above has a
      bot-push step.
 ci.yml:
-  7. Runs this script: a step has `python3 scripts/check-push-credentials.py` as
-     a line of its `run`, with no `if:`, and neither it nor its job sets
-     `continue-on-error`.
+  7. Runs this script: a step's `run` is exactly `set -euo pipefail`,
+     `python3 scripts/test-check-push-credentials.py` and
+     `python3 scripts/check-push-credentials.py`, with no `if:`, and neither it
+     nor its job sets `continue-on-error`.
 
 A job's own `if:` and `needs:`, and a trigger's `branches:` and `paths:`
 filters, are not inspected.
@@ -59,8 +60,14 @@ WRITERS = {
 BOT_PUSH = re.compile(
     r"^stSoftwareAU/NEAT-AI-core/\.github/actions/bot-push@", re.IGNORECASE
 )
-# The line ci.yml must run, so that CI keeps holding these rules.
-RUN_CHECKER = "python3 scripts/check-push-credentials.py"
+# The whole script a ci.yml step must run, so that CI keeps holding these rules.
+# Matched exactly: anything else in it (a condition, an early exit) could skip
+# the check.
+CHECK_SCRIPT = (
+    "set -euo pipefail",
+    "python3 scripts/test-check-push-credentials.py",
+    "python3 scripts/check-push-credentials.py",
+)
 APP_INPUTS = {
     "app-client-id": "ACTIONS_PUSH_APP_CLIENT_ID",
     "app-private-key": "ACTIONS_PUSH_APP_PRIVATE_KEY",
@@ -209,7 +216,8 @@ def workflow_problems(workflow, writers):
 
 
 def runs_checker(workflow):
-    """Rule 7: some step runs this script and cannot skip or hide it."""
+    """Rule 7: a step runs just CHECK_SCRIPT, and neither it nor its job can
+    hide a failure. The step has no `if:`; the job's is not inspected."""
     jobs = workflow.get("jobs")
     for job in jobs.values() if isinstance(jobs, dict) else []:
         if not isinstance(job, dict) or job.get("continue-on-error", False) is not False:
@@ -220,10 +228,12 @@ def runs_checker(workflow):
                 isinstance(step, dict)
                 and "if" not in step
                 and step.get("continue-on-error", False) is False
-                and any(
-                    line.strip() == RUN_CHECKER
+                and tuple(
+                    line.strip()
                     for line in str(step.get("run", "")).splitlines()
+                    if line.strip()
                 )
+                == CHECK_SCRIPT
             ):
                 return True
     return False

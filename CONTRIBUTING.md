@@ -364,7 +364,8 @@ of the push, the job passes with a notice.
   `contents: write`
 - `ci.yml` or `family-sync.yml` is missing, or stops running on the pull request
   events it needs
-- no step of `ci.yml` runs the check, or that step has an `if:` or
+- no step of `ci.yml` runs exactly the test script and then the check under
+  `set -euo pipefail`, and nothing else, or that step has an `if:` or
   `continue-on-error`, or its job sets `continue-on-error`
 - there is no workflow to check, or a workflow or action file cannot be read
 

@@ -9,7 +9,7 @@
 # The fetched scripts are code nobody here has reviewed yet, and the refreshed
 # graph runs its build scripts, so both run in a job that is given no secret. It
 # hands its change over as a patch, and the `commit` job, the only one that sees
-# the push token, commits that patch without running it
+# the push App's key, commits that patch without running it
 # (NEAT-AI-Backpropagation#258).
 #
 # A fetch that fails — an unreachable raw URL, an HTTP error, an empty or
@@ -184,8 +184,8 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # Holds the push token, so it runs none of the scripts above: it takes their
-  # patch, limited to the files the sync owns, and commits it.
+  # Holds the push App's key, so it runs none of the scripts above: it takes
+  # their patch, limited to the files the sync owns, and commits it.
   commit:
     name: Commit the synced scripts and dependencies
     needs: family-sync

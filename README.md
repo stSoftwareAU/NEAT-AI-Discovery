@@ -613,8 +613,8 @@ All dependencies build automatically on remote, unattended machines.
   does it, provided it has its
   [push credential](CONTRIBUTING.md#bot-push-credential). If you commit
   **directly** (outside the PR workflow, where CI does not run), you **must**
-  manually increment the patch version so cached builds pick up your change. This is the single authoritative version-bump policy; other
-  docs link here.
+  manually increment the patch version so cached builds pick up your change.
+  This is the single authoritative version-bump policy; other docs link here.
 
 ```mermaid
 flowchart TD
