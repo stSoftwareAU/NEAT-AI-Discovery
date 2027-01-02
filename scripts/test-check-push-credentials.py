@@ -11,7 +11,10 @@ import sys
 import tempfile
 import unittest
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    sys.exit("FAIL: PyYAML is required (python3 -m pip install pyyaml)")
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "scripts/check-push-credentials.py"
@@ -25,6 +28,8 @@ WRITERS = ("ci.yml", "family-sync.yml")
 ACTION = "actions/setup-rust/action.yml"
 SHARED = "reads the shared ACTIONS_PUSH token"
 UNNAMED = "passes on secrets it does not name"
+RUN_CHECKER = "python3 scripts/check-push-credentials.py"
+NOT_RUN = "ci.yml: no job runs scripts/check-push-credentials.py"
 
 
 class PushCredentialTests(unittest.TestCase):
@@ -136,9 +141,37 @@ class PushCredentialTests(unittest.TestCase):
         path.write_text(yaml.safe_dump(action), encoding="utf-8")
         self.assert_rejected(f"action.yml: action: {SHARED}")
 
+    def add_action_push(self, extra, drop=()):
+        """Give a composite action a copy of a committed bot-push step."""
+        _, step = self.push(self.load("ci.yml"), "auto-format")
+        step["with"].update(extra)
+        for key in drop:
+            del step["with"][key]
+        path = self.github / ACTION
+        action = yaml.safe_load(path.read_text(encoding="utf-8"))
+        action["runs"]["steps"].append(step)
+        path.write_text(yaml.safe_dump(action), encoding="utf-8")
+
+    def test_accepts_a_correct_bot_push_in_a_composite_action(self):
+        self.add_action_push({})
+        self.assert_accepted()
+
+    def test_rejects_a_bad_bot_push_in_a_composite_action(self):
+        cases = {
+            "push-pat": ({"push-pat": "${{ github.token }}"}, ()),
+            "allow-github-token": ({}, ("allow-github-token",)),
+        }
+        for needle, (extra, drop) in cases.items():
+            with self.subTest(needle=needle):
+                self.setUp()
+                self.add_action_push(extra, drop)
+                self.assert_rejected(f"action.yml: composite action: {needle}")
+
     def test_rejects_secrets_it_does_not_name(self):
         for value in (
             "${{ toJSON(secrets) }}",
+            "${{ toJSON(secrets.*) }}",
+            "${{ join(secrets.*, ',') }}",
             "${{ secrets[format('ACTIONS_{0}', 'PUSH')] }}",
         ):
             with self.subTest(value=value):
@@ -302,12 +335,48 @@ class PushCredentialTests(unittest.TestCase):
         cases = {
             "omitted": lambda w: w[True]["pull_request"].pop("types"),
             "string trigger": lambda w: w.update({True: "pull_request"}),
+            "list trigger": lambda w: w.update({True: ["pull_request"]}),
         }
         for label, mutate in cases.items():
             with self.subTest(label=label):
                 self.setUp()
                 self.edit("ci.yml", mutate)
                 self.assert_rejected("types must include ready_for_review")
+
+    def test_rejects_a_string_of_types_naming_one_event(self):
+        self.edit("ci.yml", lambda w: w[True]["pull_request"].update({"types": "opened"}))
+        self.assert_rejected(*(
+            f"ci.yml: pull_request types must include {kind}"
+            for kind in ("synchronize", "reopened", "ready_for_review")
+        ))
+
+    def test_rejects_ci_no_longer_running_the_checker(self):
+        def replace(new):
+            def mutate(job, step):
+                self.assertIn(RUN_CHECKER, step["run"])
+                step["run"] = step["run"].replace(RUN_CHECKER, new)
+
+            return mutate
+
+        cases = {
+            "step removed": lambda j, s: j["steps"].remove(s),
+            "commented out": replace(f"# {RUN_CHECKER}"),
+            "failure ignored": replace(f"{RUN_CHECKER} || true"),
+            "step if:": lambda j, s: s.update({"if": "always()"}),
+            "step continue-on-error": lambda j, s: s.update({"continue-on-error": True}),
+            "job continue-on-error": lambda j, s: j.update({"continue-on-error": True}),
+        }
+        for label, change in cases.items():
+            with self.subTest(label=label):
+                def mutate(workflow):
+                    job = workflow["jobs"]["validation"]
+                    step = next(
+                        s for s in job["steps"] if RUN_CHECKER in s.get("run", ""))
+                    change(job, step)
+
+                self.setUp()
+                self.edit("ci.yml", mutate)
+                self.assert_rejected(NOT_RUN)
 
     def test_rejects_a_writer_not_run_on_pull_requests(self):
         self.edit("ci.yml", lambda w: w.update({True: "workflow_dispatch"}))

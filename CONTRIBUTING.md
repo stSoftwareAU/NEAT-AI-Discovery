@@ -25,6 +25,10 @@ from a digest-pinned `rustup-init`):**
   - **Fedora**: `sudo dnf groupinstall -y "Development Tools" && sudo dnf install -y gcc`
 - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
 
+**Contributors (used by `./quality.sh`):**
+- **PyYAML** — required by the bot push credential check:
+  `python3 -m pip install pyyaml`
+
 **GPU requirement**: This library requires a GPU (Metal on macOS, Vulkan on
 Linux). There is no CPU fallback. GPU-dependent tests are skipped automatically
 on machines without a GPU.
@@ -350,10 +354,18 @@ leaves the change out with a warning.
 
 - a workflow or local composite action reads `ACTIONS_PUSH`, or passes on
   secrets it does not name
-- a `bot-push` step has a fallback credential, an `if:`, `continue-on-error`, or
-  sits in a job with an `environment:`
-- a pushing job is granted any write scope, or any job `contents: write`
-- `ci.yml` or `family-sync.yml` stops running on the pull request events it needs
+- a `bot-push` step is not given the two App secrets, has a fallback credential,
+  an `if:` or `continue-on-error`, or sits in a job that sets
+  `continue-on-error` or names an `environment:`
+- one of the three jobs above has no `bot-push` step
+- a job's permissions do not list their scopes (`write-all`, `read-all` or the
+  repository's default), a pushing job is granted any write scope, or any job
+  `contents: write`
+- `ci.yml` or `family-sync.yml` is missing, or stops running on the pull request
+  events it needs
+- no step of `ci.yml` runs the check, or that step can be skipped or its failure
+  ignored
+- there is no workflow to check, or a workflow or action file cannot be read
 
 **One-off set-up (administrator).** Use a GitHub App with **Contents: read and
 write** and no other write permission, installed only on the repositories whose

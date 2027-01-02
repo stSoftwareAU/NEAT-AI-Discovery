@@ -14,7 +14,9 @@ Every workflow and local composite action:
      (`secrets: inherit`, `toJSON(secrets)`, a computed `secrets[...]`).
 Every bot-push step:
   2. Is given the push App's client id and private key, no `push-pat`, and
-     `allow-github-token: "false"`, so a missing credential fails the job.
+     `allow-github-token: "false"`, leaving no fallback: a change that cannot be
+     pushed fails the job, except on a run Dependabot started, which GitHub
+     gives no secrets (CONTRIBUTING.md, Bot Push Credential).
   3. Has no `if:`, and neither it nor its job sets `continue-on-error`, which
      would hide that failure. Its job names no `environment:`, which can hold
      the push for manual approval.
@@ -27,6 +29,10 @@ Each of ci.yml and family-sync.yml:
   6. Runs on pull requests as they are opened, updated, reopened and marked
      ready for review (their jobs skip drafts), and each job named above has a
      bot-push step.
+ci.yml:
+  7. Runs this script: a step has `python3 scripts/check-push-credentials.py` as
+     a line of its `run`, with no `if:`, and neither it nor its job sets
+     `continue-on-error`.
 
 A job's own `if:` and `needs:` are not inspected.
 
@@ -52,6 +58,8 @@ WRITERS = {
 BOT_PUSH = re.compile(
     r"^stSoftwareAU/NEAT-AI-core/\.github/actions/bot-push@", re.IGNORECASE
 )
+# The line ci.yml must run, so that CI keeps holding these rules.
+RUN_CHECKER = "python3 scripts/check-push-credentials.py"
 APP_INPUTS = {
     "app-client-id": "ACTIONS_PUSH_APP_CLIENT_ID",
     "app-private-key": "ACTIONS_PUSH_APP_PRIVATE_KEY",
@@ -199,6 +207,27 @@ def workflow_problems(workflow, writers):
                 yield f"job {name}: has no bot-push step"
 
 
+def runs_checker(workflow):
+    """Rule 7: some step runs this script and cannot skip or hide it."""
+    jobs = workflow.get("jobs")
+    for job in jobs.values() if isinstance(jobs, dict) else []:
+        if not isinstance(job, dict) or job.get("continue-on-error", False) is not False:
+            continue
+        steps = job.get("steps")
+        for step in steps if isinstance(steps, list) else []:
+            if (
+                isinstance(step, dict)
+                and "if" not in step
+                and step.get("continue-on-error", False) is False
+                and any(
+                    line.strip() == RUN_CHECKER
+                    for line in str(step.get("run", "")).splitlines()
+                )
+            ):
+                return True
+    return False
+
+
 def action_problems(action):
     yield from secret_problems("action", action)
     for step in bot_push_steps(action.get("runs")):
@@ -215,6 +244,8 @@ def file_problems(path, is_workflow):
         yield "the file must be a mapping"
     elif is_workflow:
         yield from workflow_problems(document, WRITERS.get(path.name, ()))
+        if path.name == "ci.yml" and not runs_checker(document):
+            yield "no job runs scripts/check-push-credentials.py"
     else:
         yield from action_problems(document)
 
